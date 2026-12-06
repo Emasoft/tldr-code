@@ -1,10 +1,10 @@
 ---
 trdd-id: J3RNWLAP
 title: tldr diff with an output file may ignore it under -f compact
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T00:11:23+0100
-updated: 2026-12-07T00:11:30+0100
+updated: 2026-12-07T00:58:02+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,7 +25,8 @@ In commands/remaining/diff.rs only the Json and Text arms write self.output; the
 
 - 2026-12-07T00:11:23+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07T00:11:30+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-07T00:58:02+0100 — COMPLETE by main-agent@tldr-code. fixed and tested.
 
 ## Acceptance
 
-- [ ] Fixed, with a test that fails before the fix
+- [x] Fixed, with a test that fails before the fix

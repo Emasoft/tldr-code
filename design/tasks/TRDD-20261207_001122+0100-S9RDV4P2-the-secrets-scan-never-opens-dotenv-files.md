@@ -4,7 +4,7 @@ title: The secrets scan never opens dotenv files
 column: dev
 status: tasked
 created: 2026-12-07T00:11:22+0100
-updated: 2026-12-07T00:11:29+0100
+updated: 2026-12-07T00:58:03+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -29,3 +29,11 @@ scan_secrets (crates/tldr-core/src/security/secrets.rs) filters by Path::extensi
 ## Acceptance
 
 - [ ] Fixed, with a test that fails before the fix
+- [ ] A project under a folder such as latest/ or mock-api/ is scanned (the test-file rule matched the absolute path, so nothing was scanned and nothing was said)
+- [ ] Below the scanned root only words that start at a boundary count as tests; parent folders never count (so scanning mock-api/ itself works)
+- [ ] A named key file such as aws.key is still checked for every pattern except entropy
+- [ ] A PEM with one byte that is not UTF-8 still reports its private key
+- [ ] A file name that is not UTF-8 is still scanned by extension
+- [ ] An unreadable file without extension is listed as skipped
+- [ ] The PGP PRIVATE KEY BLOCK header is found
+- [ ] When the test-file rule leaves no file to scan, the report says so
