@@ -1,10 +1,10 @@
 ---
 trdd-id: H5A8IN11
 title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-06T17:16:20+0100
+updated: 2026-12-06T17:17:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature

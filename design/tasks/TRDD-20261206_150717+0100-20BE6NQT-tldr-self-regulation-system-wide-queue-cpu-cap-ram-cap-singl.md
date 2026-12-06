@@ -1,10 +1,10 @@
 ---
 trdd-id: 20BE6NQT
 title: tldr self-regulation - system-wide queue, CPU cap, RAM cap, single shared model instance
-column: design
+column: dev
 status: tasked
 created: 2026-12-06T15:07:17+0100
-updated: 2026-12-06T17:16:14+0100
+updated: 2026-12-06T17:17:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
