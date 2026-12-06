@@ -2737,7 +2737,7 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     }
 
     if should_analyze_smell(smell_type, SmellType::DeadCode) {
-        collect_dead_code_smells(path, suggest, &mut all_smells, deep_language);
+        collect_dead_code_smells(path, suggest, &mut all_smells, &mut warnings, deep_language);
     }
 
     if should_analyze_smell(smell_type, SmellType::CodeClone) {
@@ -3024,9 +3024,14 @@ fn collect_dead_code_smells(
     path: &Path,
     suggest: bool,
     all_smells: &mut Vec<SmellFinding>,
+    warnings: &mut Vec<String>,
     language: Option<Language>,
 ) {
     if let Ok(dead_report) = crate::quality::dead_code::analyze_dead_code(path, language, &[]) {
+        // TRDD-KYHQ5IIX: files the dead-code pass could not analyse (including a
+        // symlink resolving outside the folder) reach the report, like the
+        // cohesion and complexity passes.
+        lift_analysis_warnings("dead", &dead_report.warnings, warnings);
         for func in &dead_report.dead_functions {
             all_smells.push(SmellFinding {
                 smell_type: SmellType::DeadCode,

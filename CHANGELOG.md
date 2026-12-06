@@ -956,7 +956,10 @@
   - `tldr health` counts and names the files its dead-code analysis could not read
     (`details.dead.details.files_skipped` and `warnings`), says `nothing was analyzed` when all
     failed, and prints a `Skipped:` line in text.
-  - `tldr smells --deep` lists files that its cohesion and complexity passes skipped.
+  - `tldr smells --deep` lists files that its cohesion, complexity and dead-code passes skipped, also
+    a link to a file outside the folder (TRDD-KYHQ5IIX). A broken file is listed once for each pass.
+  - `tldr dead --call-graph` no longer reports a `"use server"` or `"use client"` action as dead
+    because the file holds one byte that is not valid UTF-8 (TRDD-KYHQ5IIX).
   - `tldr smells --deep -l LANG` on a folder now applies `-l` to the deep passes too; they used to
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit

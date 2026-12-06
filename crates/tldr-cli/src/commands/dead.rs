@@ -303,7 +303,10 @@ fn collect_module_infos(
         }
         match extract_file(path, path.parent()) {
             Ok(mut info) => {
-                if let Ok(source) = std::fs::read_to_string(path) {
+                // Lossy read, as `parse_file` does: a stray invalid byte must not
+                // silently drop the directive tag (TRDD-KYHQ5IIX).
+                if let Ok(bytes) = std::fs::read(path) {
+                    let source = String::from_utf8_lossy(&bytes);
                     tag_directive_functions(&mut info, &source, path);
                 }
                 // Use filename only for single files (matches call graph convention)
@@ -355,7 +358,10 @@ fn collect_module_infos(
                         match extract_file(file_path, Some(path)) {
                             Ok(mut info) => {
                                 // Tag functions with framework directive from source
-                                if let Ok(source) = std::fs::read_to_string(file_path) {
+                                // (lossy read, as `parse_file` does: a stray invalid byte must not
+                                // silently drop the directive tag, TRDD-KYHQ5IIX)
+                                if let Ok(bytes) = std::fs::read(file_path) {
+                                    let source = String::from_utf8_lossy(&bytes);
                                     tag_directive_functions(&mut info, &source, file_path);
                                 }
                                 // Use relative path to match call graph edge convention

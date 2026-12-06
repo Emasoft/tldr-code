@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T00:35:17+0100
+updated: 2026-12-07T00:39:25+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -34,3 +34,8 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The tldr_secrets sentence in docs/MCP.md and its copy matches the skip fields, and SKILL.md shows --lang for vuln and secure
 - [ ] The tie-breaks of 4673d923 have a test
 - [ ] The six suites of a47cb0e7, make lint and cargo fmt --all --check pass on a tree without other uncommitted edits
+- [ ] tldr dead --call-graph FILE works or says that it needs a folder (now: Path not found, exit 2, for a file that exists)
+- [ ] The receiver type search of the generic resolver is probed on a line such as return x
+- [ ] The receiver type search respects scopes, or the limit is documented
+- [ ] A Go call through an interface reaches every implementor, or the limit is documented
+- [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented

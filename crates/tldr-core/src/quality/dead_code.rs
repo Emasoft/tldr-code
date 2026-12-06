@@ -153,6 +153,14 @@ pub struct DeadCodeReport {
     pub by_file: IndexMap<PathBuf, Vec<DeadFunction>>,
     /// Summary statistics
     pub summary: DeadCodeSummary,
+    /// Files that were not analysed (unparseable, or resolving outside the
+    /// scanned folder), TRDD-KYHQ5IIX. Omitted when zero.
+    #[serde(default, skip_serializing_if = "super::skipped_files::is_zero")]
+    pub files_skipped: usize,
+    /// One entry per such file, preceded by a "nothing was analyzed" entry when
+    /// every file failed. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl Default for DeadCodeReport {
@@ -164,6 +172,8 @@ impl Default for DeadCodeReport {
             dead_functions: Vec::new(),
             by_file: IndexMap::new(),
             summary: DeadCodeSummary::default(),
+            files_skipped: 0,
+            warnings: Vec::new(),
         }
     }
 }
@@ -236,7 +246,7 @@ pub fn analyze_dead_code(
     };
 
     // Collect module infos for function enumeration
-    let module_infos = collect_module_infos_for_dead(path, lang);
+    let (module_infos, failures) = collect_module_infos_for_dead(path, lang);
 
     // Build refcounts by walking and parsing all files
     let ref_counts = build_refcounts(path, lang);
@@ -257,7 +267,16 @@ pub fn analyze_dead_code(
     let core_report = dead_code_analysis_refcount(&all_functions, &ref_counts, entry_ref)?;
 
     // Transform to quality report format
-    transform_core_report(&core_report, &function_lines)
+    let mut report = transform_core_report(&core_report, &function_lines)?;
+    // TRDD-KYHQ5IIX: say which files were not analysed (unparseable, or
+    // resolving outside the folder), and "nothing was analyzed" when none was.
+    report.files_skipped = failures.len();
+    report.warnings = super::skipped_files::skipped_file_warnings(
+        "dead",
+        module_infos.len() + failures.len(),
+        failures,
+    );
+    Ok(report)
 }
 
 /// Analyze dead code using a pre-built call graph (backward-compatible)
@@ -414,6 +433,8 @@ fn transform_core_report(
             dead_public,
             dead_private,
         },
+        files_skipped: 0,
+        warnings: Vec::new(),
     })
 }
 
@@ -429,8 +450,10 @@ fn transform_core_report(
 /// the infallible-in-practice `extract_from_tree` (its only `?` is
 /// `extract_imports_from_tree_hosted`, which never returns `Err`), so a file
 /// rejected here is rejected by `extract_file` too; `health` reports that in
-/// `details.dead` and `smells` names it in its base scan, so a warning here
-/// would only repeat it.
+/// `details.dead` and the `smells --deep` dead pass in its `dead:` warnings
+/// (TRDD-KYHQ5IIX), so a warning here would only repeat it. This walk has no
+/// base-folder check: a symlink resolving outside the folder still contributes
+/// its identifier counts (never a function), which only rescues names.
 fn build_refcounts(path: &Path, language: Language) -> HashMap<String, usize> {
     let mut ref_counts: HashMap<String, usize> = HashMap::new();
 
@@ -470,18 +493,23 @@ fn build_refcounts(path: &Path, language: Language) -> HashMap<String, usize> {
 /// This replaces the call-graph-based `build_call_graph_and_collect` for the
 /// refcount path, collecting only the ModuleInfo data needed for function enumeration.
 ///
-/// TRDD-U7HXF1C9: failures are dropped silently here for the same reason as in
-/// `build_refcounts`; its only callers are `analyze_dead_code` (`smells --deep`)
-/// and `build_call_graph_and_collect`, which nothing calls. Known edge: with a
-/// base folder `extract_file` also rejects a file that resolves outside it (a
-/// symlink out of the tree) as a path-traversal error, which this walk drops
-/// without an entry; the result then covers one file fewer and says nothing.
-fn collect_module_infos_for_dead(path: &Path, language: Language) -> Vec<(PathBuf, ModuleInfo)> {
+/// Also returns the files whose extraction failed, as `(path, error text)`
+/// (TRDD-KYHQ5IIX): a file that cannot be parsed, or that resolves outside the
+/// base folder (a symlink out of the tree, rejected as a path traversal by
+/// `extract_file`), is not analysed and the caller must say so. Its only
+/// callers are `analyze_dead_code` (`smells --deep`) and
+/// `build_call_graph_and_collect`, which nothing calls.
+fn collect_module_infos_for_dead(
+    path: &Path,
+    language: Language,
+) -> (Vec<(PathBuf, ModuleInfo)>, Vec<(PathBuf, String)>) {
     let mut module_infos: Vec<(PathBuf, ModuleInfo)> = Vec::new();
+    let mut failures: Vec<(PathBuf, String)> = Vec::new();
 
     if path.is_file() {
-        if let Ok(info) = extract_file(path, path.parent()) {
-            module_infos.push((path.to_path_buf(), info));
+        match extract_file(path, path.parent()) {
+            Ok(info) => module_infos.push((path.to_path_buf(), info)),
+            Err(e) => failures.push((path.to_path_buf(), e.to_string())),
         }
     } else {
         let extensions = language.extensions();
@@ -491,8 +519,9 @@ fn collect_module_infos_for_dead(path: &Path, language: Language) -> Vec<(PathBu
                 if let Some(ext) = file_path.extension().and_then(|e| e.to_str()) {
                     let ext_with_dot = format!(".{}", ext);
                     if extensions.contains(&ext_with_dot.as_str()) {
-                        if let Ok(info) = extract_file(file_path, Some(path)) {
-                            module_infos.push((file_path.to_path_buf(), info));
+                        match extract_file(file_path, Some(path)) {
+                            Ok(info) => module_infos.push((file_path.to_path_buf(), info)),
+                            Err(e) => failures.push((file_path.to_path_buf(), e.to_string())),
                         }
                     }
                 }
@@ -500,7 +529,7 @@ fn collect_module_infos_for_dead(path: &Path, language: Language) -> Vec<(PathBu
         }
     }
 
-    module_infos
+    (module_infos, failures)
 }
 
 /// Build call graph and collect module info in one pass (backward compat for CG-based path)
@@ -510,7 +539,7 @@ fn build_call_graph_and_collect(
     language: Language,
 ) -> TldrResult<(ProjectCallGraph, Vec<(PathBuf, ModuleInfo)>)> {
     let call_graph = build_project_call_graph(path, language, None, true)?;
-    let module_infos = collect_module_infos_for_dead(path, language);
+    let (module_infos, _failures) = collect_module_infos_for_dead(path, language);
     Ok((call_graph, module_infos))
 }
 

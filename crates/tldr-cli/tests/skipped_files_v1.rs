@@ -237,6 +237,79 @@ fn health_names_a_symlink_that_resolves_outside_the_project() {
     assert!(has(&w, "link.py") && has(&w, "Path traversal"), "{w:?}");
 }
 
+/// `good.py` plus `link.py`, a symlink to a file in ANOTHER folder (so it
+/// resolves outside the scanned one). Both folders are returned: dropping the
+/// outside one would delete the link target.
+#[cfg(unix)]
+fn symlink_out_fixture() -> (TempDir, TempDir) {
+    let outside = fixture(&[("out.py", b"def outside_fn():\n    return 1\n")]);
+    let dir = fixture(&[("good.py", GOOD)]);
+    std::os::unix::fs::symlink(outside.path().join("out.py"), dir.path().join("link.py"))
+        .expect("symlink");
+    (outside, dir)
+}
+
+#[cfg(unix)]
+#[test]
+fn dead_default_path_analyses_a_symlink_that_resolves_outside_the_project() {
+    // TRDD-KYHQ5IIX, pins today's behaviour: the default `tldr dead` has never
+    // dropped such a file, it analyses it, so it reports no skip. The
+    // `--call-graph` path, `health` and `smells --deep` refuse it. Whether the
+    // default should refuse it too is open (TRDD-GLZM153O).
+    let (_outside, dir) = symlink_out_fixture();
+    let v = json_of(&["dead"], dir.path());
+    assert_eq!(v["files_skipped"], 0, "{v}");
+    assert!(warnings_of(&v).is_empty(), "{v}");
+    // good.py (class A with m, and f) plus outside_fn behind the link.
+    assert_eq!(v["functions_analyzed"], 3, "{v}");
+}
+
+#[cfg(unix)]
+#[test]
+fn dead_call_graph_path_keeps_refusing_and_naming_the_symlink() {
+    // Control: the refusal itself is unchanged on the call-graph path.
+    let (_outside, dir) = symlink_out_fixture();
+    let v = json_of(&["dead", "--call-graph"], dir.path());
+    assert_eq!(v["files_skipped"], 1, "{v}");
+    let w = warnings_of(&v);
+    assert!(has(&w, "link.py") && has(&w, "Path traversal"), "{w:?}");
+}
+
+#[test]
+fn dead_call_graph_path_keeps_the_directive_tag_of_a_file_with_a_stray_invalid_byte() {
+    // The call-graph path read the source strictly for the framework-directive
+    // tag, so one invalid byte silently dropped the tag of the whole file and
+    // its server action looked dead.
+    let dir = fixture(&[(
+        "action.js",
+        b"\"use server\";\nexport async function action() { return \"\x80\x81\"; }\n",
+    )]);
+    let v = json_of(&["dead", "--call-graph", "-l", "javascript"], dir.path());
+    let listed = |key: &str| {
+        v[key]
+            .as_array()
+            .is_some_and(|a| a.iter().any(|f| f["name"] == "action"))
+    };
+    assert!(
+        !listed("dead_functions") && !listed("possibly_dead"),
+        "a \"use server\" action is an entry point: {v}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn smells_deep_names_a_symlink_the_dead_pass_could_not_analyze() {
+    let (_outside, dir) = symlink_out_fixture();
+    let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
+    let w = warnings_of(&v);
+    assert!(
+        w.iter().any(|x| x.starts_with("dead: skipped ")
+            && x.contains("link.py")
+            && x.contains("Path traversal")),
+        "{w:?}"
+    );
+}
+
 #[test]
 fn smells_names_files_the_cohesion_pass_skipped() {
     // Cohesion cannot read BAD_UTF8, the smells scan itself can: before the
@@ -258,22 +331,29 @@ fn smells_clean_run_has_no_cohesion_warning() {
     let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
     let w = warnings_of(&v);
     assert!(
-        !w.iter()
-            .any(|x| x.starts_with("cohesion: ") || x.starts_with("complexity: ")),
+        !w.iter().any(|x| x.starts_with("cohesion: ")
+            || x.starts_with("complexity: ")
+            || x.starts_with("dead: ")),
         "{w:?}"
     );
 }
 
 #[test]
 fn smells_deep_lists_an_unreadable_file_once_per_pass_with_its_own_reason() {
-    // The base scan, the cohesion pass and the complexity pass each skip a
-    // UTF-16 file for their own reason; the report keeps one entry per pass
-    // (as `todo` does) instead of merging reasons.
+    // The base scan and the cohesion, complexity and dead-code passes each skip
+    // a UTF-16 file for their own reason; the report keeps one entry per pass
+    // (as `todo` does) instead of merging reasons. TRDD-KYHQ5IIX: the dead-code
+    // pass now reports too, so a broken file shows up four times, once each.
     let dir = fixture(&[("good.py", GOOD), ("m.py", WIDE)]);
     let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
     let w = warnings_of(&v);
     // Exactly one entry per prefix, each naming the file.
-    for prefix in ["Skipped ", "cohesion: skipped ", "complexity: skipped "] {
+    for prefix in [
+        "Skipped ",
+        "cohesion: skipped ",
+        "complexity: skipped ",
+        "dead: skipped ",
+    ] {
         let hits: Vec<&String> = w.iter().filter(|x| x.starts_with(prefix)).collect();
         assert_eq!(hits.len(), 1, "prefix {prefix:?} in {w:?}");
         assert!(hits[0].contains("m.py"), "{hits:?}");
