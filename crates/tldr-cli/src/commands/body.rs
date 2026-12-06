@@ -363,7 +363,11 @@ impl BodyArgs {
             if from < 1 {
                 anyhow::bail!("--from must be >= 1 (lines are 1-indexed), got {}.", from);
             }
-            if to < from {
+            // issue 24/31: `--to "$(grep -ac '' <file>)"` yields `--to 0` on an empty file, so
+            // `--from 1 --to 0` on a 0-line file is the whole-file recipe, not a reversed
+            // range: accept exactly that and print nothing. Any other reversed range stays an error.
+            let empty_file_recipe = total_lines == 0 && from == 1 && to == 0;
+            if to < from && !empty_file_recipe {
                 anyhow::bail!(
                     "--from must be <= --to for a contiguous range, got {}..{}.",
                     from,
@@ -380,7 +384,7 @@ impl BodyArgs {
                 ));
                 to = total_lines as u32;
             }
-            if (from as usize) > total_lines {
+            if (from as usize) > total_lines && !empty_file_recipe {
                 anyhow::bail!(
                     "--from {} is past the end of '{}' ({} lines).",
                     from,
@@ -457,7 +461,8 @@ impl BodyArgs {
             language: language_str,
             line_start,
             line_end,
-            line_count: line_end - line_start + 1,
+            // saturating form: the empty-file recipe has line_end 0 < line_start 1 (issue 24/31)
+            line_count: (line_end + 1).saturating_sub(line_start),
             byte_count: body_bytes.len(),
             body: String::from_utf8_lossy(body_bytes).into_owned(),
             encoding_lossy,

@@ -756,6 +756,12 @@
 
 ### Fixed
 
+- **`tldr body <empty file> --from 1 --to 0` now prints nothing and exits 0**
+  (body-empty-file-v1, `crates/tldr-cli/src/commands/body.rs`, issues #24 and #31). On a
+  0-line file the whole-file recipe `--to "$(grep -ac '' <file>)"` yields `--to 0`, which was
+  rejected as a reversed range ("--from must be <= --to ... got 1..0"). Only that exact case
+  (0 lines, `--from 1 --to 0`) is accepted now: text mode prints nothing, JSON carries an empty
+  body with `line_count` 0. A reversed range on a non-empty file is still an error.
 - **The bugbot timeout watchdog can no longer kill an unrelated process via a stale/recycled
   PID** (watchdog-kill-identity-guard-v1, `commands/bugbot/kill_guard.rs` + both watchdog sites
   (`runner.rs`, `l2/engines/tldr_differential.rs`), issue #55). The watchdogs signalled the
