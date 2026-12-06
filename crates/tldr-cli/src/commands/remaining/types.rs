@@ -919,6 +919,11 @@ pub struct DefinitionResult {
     /// Type definition location (for types)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub type_definition: Option<Location>,
+    /// True when the answer is only the import line that binds the symbol,
+    /// not the definition behind it (the import could not be followed).
+    /// Additive: omitted from the JSON when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub import_only: bool,
 }
 
 // =============================================================================
@@ -1883,6 +1888,7 @@ mod unit_types_tests {
             symbol: SymbolInfo::new("my_func", SymbolKind::Function),
             definition: Some(Location::new("file.py", 10)),
             type_definition: None,
+            import_only: false,
         };
 
         let json = serde_json::to_string(&result).unwrap();

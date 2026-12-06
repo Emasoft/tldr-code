@@ -37,6 +37,18 @@ use tldr_core::Language;
 // Constants
 // =============================================================================
 
+/// The by-name form of the command, quoted in the errors that show a user
+/// who passed a NAME where a LINE was expected (issue 17, TRDD-PF1Z7QBY).
+const SYMBOL_LOOKUP_FORM: &str = "tldr definition --symbol <name> --file <file> [--project <dir>]";
+
+/// Parse the LINE / COLUMN positionals. Same rule as the default `u32`
+/// parser, but the error also names the by-name form: `definition NAME DIR`
+/// lands here with NAME in the LINE slot. clap keeps exit code 2.
+fn parse_position_number(s: &str) -> Result<u32, String> {
+    s.parse::<u32>()
+        .map_err(|e| format!("{e}; to look a symbol up by name use `{SYMBOL_LOOKUP_FORM}`"))
+}
+
 /// Maximum depth for import resolution to prevent cycles
 const MAX_IMPORT_DEPTH: usize = 10;
 
@@ -170,9 +182,11 @@ pub struct DefinitionArgs {
     pub file: Option<PathBuf>,
 
     /// line number (1-indexed, for position-based lookup)
+    #[arg(value_parser = parse_position_number)]
     pub line: Option<u32>,
 
     /// column number (0-indexed, for position-based lookup)
+    #[arg(value_parser = parse_position_number)]
     pub column: Option<u32>,
 
     /// Find symbol by name instead of position
@@ -207,6 +221,71 @@ pub struct DefinitionArgs {
 }
 
 impl DefinitionArgs {
+    /// The project root the cross-file lookup may walk, if any.
+    ///
+    /// An explicit `--project` is always honoured. Otherwise (with
+    /// `--workspace` on) the root is auto-detected from project markers,
+    /// but an auto-detected root that is the filesystem root, the home
+    /// folder or a system temp folder is refused (TRDD-VE44AUAJ, issue 21):
+    /// walking one of those scans unrelated projects and can run for
+    /// minutes, and the file's own contents and imports still answer.
+    /// The progress line names the root, or the refusal, so a slow run is
+    /// explained (it is silent under `--quiet` and the JSON formats).
+    fn cross_file_root(&self, file: &Path, writer: &OutputWriter) -> Option<PathBuf> {
+        if let Some(project) = &self.project {
+            writer.progress(&format!(
+                "Cross-file project root: {} (--project)",
+                project.display()
+            ));
+            return Some(project.clone());
+        }
+        if !self.workspace {
+            return None;
+        }
+        // Detect from the file as given first: the root keeps that spelling (a
+        // relative file gives a relative root, so reported paths do not
+        // change). The ancestors of a relative path stop at the current
+        // folder, so when that finds no marker, look again from the absolute
+        // path: the marker may be above the current folder. An empty root
+        // means the current folder. The broad-root check needs a real path,
+        // so it uses the absolute form: an empty path would otherwise read
+        // as the filesystem root.
+        let detected = find_workspace_root(file).or_else(|| {
+            std::path::absolute(file)
+                .ok()
+                .and_then(|absolute| find_workspace_root(&absolute))
+        });
+        let Some(root) = detected else {
+            writer.progress(
+                "No project marker above the file: looking only in the file and its imports",
+            );
+            return None;
+        };
+        let absolute_root = if root.as_os_str().is_empty() {
+            std::env::current_dir().unwrap_or_else(|_| root.clone())
+        } else {
+            std::path::absolute(&root).unwrap_or_else(|_| root.clone())
+        };
+        let shown = if root.as_os_str().is_empty() {
+            absolute_root.clone()
+        } else {
+            root.clone()
+        };
+        if let Some(kind) = crate::commands::whatbreaks::broad_root_kind(&absolute_root) {
+            writer.progress(&format!(
+                "Auto-detected project root {} is {}; not walking it (pass --project to choose one). Looking only in the file and its imports",
+                shown.display(),
+                kind
+            ));
+            return None;
+        }
+        writer.progress(&format!(
+            "Cross-file project root: {} (auto-detected; walked only if the name is not found in the file or its imports)",
+            shown.display()
+        ));
+        Some(root)
+    }
+
     /// Run the definition command
     pub fn run(
         &self,
@@ -226,7 +305,9 @@ impl DefinitionArgs {
         let result = if let Some(ref symbol_name) = self.symbol {
             // Name-based mode - require --file
             let file = self.target_file.as_ref().ok_or_else(|| {
-                RemainingError::invalid_argument("--file is required with --symbol")
+                RemainingError::invalid_argument(format!(
+                    "--file is required with --symbol (usage: {SYMBOL_LOOKUP_FORM})"
+                ))
             })?;
 
             writer.progress(&format!(
@@ -239,12 +320,8 @@ impl DefinitionArgs {
             // when no explicit --project is supplied AND --workspace is on
             // (the default), auto-detect the project root by walking up
             // ancestors looking for repository / package markers.
-            let auto_project: Option<PathBuf> = if self.project.is_none() && self.workspace {
-                find_workspace_root(file)
-            } else {
-                None
-            };
-            let effective_project = self.project.as_deref().or(auto_project.as_deref());
+            let cross_file_root = self.cross_file_root(file, &writer);
+            let effective_project = cross_file_root.as_deref();
 
             find_definition_by_name(symbol_name, file, effective_project, &lang_hint)?
         } else {
@@ -269,12 +346,8 @@ impl DefinitionArgs {
 
             // Workspace cross-file resolution (definition-workspace-cross-file-v1):
             // auto-detect project root if not explicitly provided.
-            let auto_project: Option<PathBuf> = if self.project.is_none() && self.workspace {
-                find_workspace_root(file)
-            } else {
-                None
-            };
-            let effective_project = self.project.as_deref().or(auto_project.as_deref());
+            let cross_file_root = self.cross_file_root(file, &writer);
+            let effective_project = cross_file_root.as_deref();
 
             match find_definition_by_position(file, line, column, effective_project, &lang_hint) {
                 Ok(result) => result,
@@ -379,6 +452,7 @@ pub fn find_definition_by_name(
             },
             definition: None,
             type_definition: None,
+            import_only: false,
         });
     }
 
@@ -390,12 +464,32 @@ pub fn find_definition_by_name(
         return Ok(result);
     }
 
-    // If not found and we have a project context, try cross-file resolution.
+    // definition-fixes-v1 (TRDD-61VYK9FN, issue 20): follow the file's own
+    // relative imports FIRST, with or without a project root: the import
+    // names the file that defines the symbol, so there is nothing to search
+    // for. A separate detector keeps the chain's visited pairs apart from
+    // the project walk's.
+    if matches!(language, Language::JavaScript | Language::TypeScript) {
+        let mut chain = DefinitionCycleDetector::new();
+        if let Some(result) = resolve_jslike_chain(symbol, file, language, &mut chain, 0)? {
+            return Ok(result);
+        }
+    }
+
+    // Then cross-file resolution through the project root. Without a root,
+    // Python still follows its RELATIVE imports (`from .m import x` needs
+    // no root); absolute imports and every other language need a root to
+    // search, so they stop here.
     if let Some(project_root) = project {
         let mut detector = DefinitionCycleDetector::new();
         if let Some(result) =
             resolve_cross_file(symbol, file, project_root, language, &mut detector, 0)?
         {
+            return Ok(result);
+        }
+    } else if language == Language::Python {
+        let mut detector = DefinitionCycleDetector::new();
+        if let Some(result) = resolve_python_relative_imports(symbol, file, &mut detector, 0)? {
             return Ok(result);
         }
     }
@@ -578,6 +672,7 @@ fn resolve_local_scope(
                     },
                     definition: Some(loc.1),
                     type_definition: None,
+                    import_only: false,
                 }));
             }
         }
@@ -2581,8 +2676,16 @@ fn resolve_import_scope(
     let Some((line_no, col)) = line_idx else {
         return Ok(None);
     };
-
     let location = Location::with_column(file.display().to_string(), line_no, col);
+    // definition-fixes-v1 (TRDD-61VYK9FN, issue 20): this answer is the
+    // import line itself, not the definition behind it. `kind: module`
+    // marks it; `module` names what is imported from (or the statement
+    // when no source can be read from it) so no reader takes it for the
+    // real definition.
+    let import_source = source
+        .lines()
+        .nth(line_no.saturating_sub(1) as usize)
+        .map(import_source_text);
     Ok(Some(DefinitionResult {
         symbol: SymbolInfo {
             name: symbol.to_string(),
@@ -2591,11 +2694,38 @@ fn resolve_import_scope(
             type_annotation: None,
             docstring: None,
             is_builtin: false,
-            module: None,
+            module: import_source,
         },
         definition: Some(location),
         type_definition: None,
+        import_only: true,
     }))
+}
+
+/// What an import line imports from: the quoted source (`"./x"`, `'lodash'`),
+/// else the module after `from` (Python), else the statement with its leading
+/// keyword and trailing `;` removed (`use a::b`, `using A.B`, `import a.b`).
+fn import_source_text(line: &str) -> String {
+    let line = line.trim();
+    for quote in ['"', '\''] {
+        if let Some(start) = line.find(quote) {
+            if let Some(len) = line[start + 1..].find(quote) {
+                return line[start + 1..start + 1 + len].to_string();
+            }
+        }
+    }
+    if let Some(rest) = line.strip_prefix("from ") {
+        if let Some(module) = rest.split_whitespace().next() {
+            return module.to_string();
+        }
+    }
+    let line = line.trim_end_matches(';').trim();
+    for keyword in ["import ", "use ", "using ", "open ", "alias ", "require "] {
+        if let Some(rest) = line.strip_prefix(keyword) {
+            return rest.trim().to_string();
+        }
+    }
+    line.to_string()
 }
 
 /// Find the (1-indexed line, column) of a Python import that exposes
@@ -3489,6 +3619,7 @@ fn find_symbol_in_file_python(
             },
             definition: Some(location),
             type_definition: None,
+            import_only: false,
         }));
     }
 
@@ -3532,10 +3663,83 @@ fn find_symbol_in_file_generic(
             },
             definition: Some(location),
             type_definition: None,
+            import_only: false,
         }));
     }
 
+    // definition-fixes-v1 (TRDD-N2MD629N, issue 26): the shared extractor
+    // reports functions and classes only, so TypeScript `type` aliases,
+    // interfaces and enums were "not found". Look for those declarations in
+    // the parse tree of this one file (never in the shared call-graph
+    // extractors, which other commands rely on).
+    if language == Language::TypeScript {
+        if let Some((kind, location)) =
+            find_ts_type_declaration(tree.root_node(), source, symbol, file)
+        {
+            return Ok(Some(DefinitionResult {
+                symbol: SymbolInfo {
+                    name: symbol.to_string(),
+                    kind,
+                    location: Some(location.clone()),
+                    type_annotation: None,
+                    docstring: None,
+                    is_builtin: false,
+                    module: None,
+                },
+                definition: Some(location),
+                type_definition: None,
+                import_only: false,
+            }));
+        }
+    }
+
     Ok(None)
+}
+
+/// Find a TypeScript `type X = ...` alias (generic or not), `interface X`
+/// or `enum X` (also `const enum` and `declare ...` forms) named `symbol`
+/// anywhere in the tree, in document order. Aliases are `Type`, interfaces
+/// are `Interface`, enums are `Type` (there is no enum kind and the JSON
+/// kinds stay as they are). The match is on the declaration's own name
+/// node, so a string or a comment that spells the same text never matches.
+fn find_ts_type_declaration(
+    node: Node,
+    source: &str,
+    symbol: &str,
+    file: &Path,
+) -> Option<(SymbolKind, Location)> {
+    let kind = match node.kind() {
+        "type_alias_declaration" => Some(SymbolKind::Type),
+        "interface_declaration" => Some(SymbolKind::Interface),
+        "enum_declaration" => Some(SymbolKind::Type),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        if let Some(name) = node.child_by_field_name("name") {
+            if name.utf8_text(source.as_bytes()).ok() == Some(symbol) {
+                let pos = name.start_position();
+                // 1-indexed line and column, like `locate_symbol_column`.
+                let line = pos.row as u32 + 1;
+                let column = source
+                    .lines()
+                    .nth(pos.row)
+                    .and_then(|l| l.get(..pos.column))
+                    .map(|prefix| prefix.chars().count() as u32 + 1)
+                    .unwrap_or(1);
+                return Some((
+                    kind,
+                    Location::with_column(file.display().to_string(), line, column),
+                ));
+            }
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if let Some(found) = find_ts_type_declaration(child, source, symbol, file) {
+            return Some(found);
+        }
+    }
+    None
 }
 
 /// Match `symbol` against extracted FuncDefs / ClassDefs and produce a
@@ -3795,6 +3999,55 @@ fn resolve_cross_file_python(
     Ok(None)
 }
 
+/// Python resolution through RELATIVE imports only (`from .m import x`,
+/// `from ..pkg import x`), for a lookup with no project root
+/// (definition-fixes-v1, TRDD-61VYK9FN). A relative import names its file from
+/// the importing file's own folder, so no root is needed; absolute imports are
+/// left alone because they need one. Never walks a folder: it opens only the
+/// files the imports name. Cut by `MAX_IMPORT_DEPTH` and `detector`.
+fn resolve_python_relative_imports(
+    symbol: &str,
+    current_file: &Path,
+    detector: &mut DefinitionCycleDetector,
+    depth: usize,
+) -> RemainingResult<Option<DefinitionResult>> {
+    if depth >= MAX_IMPORT_DEPTH || detector.visit(current_file, symbol) {
+        return Ok(None);
+    }
+    let Ok(source) = fs::read_to_string(current_file) else {
+        return Ok(None);
+    };
+    let Some(dir) = current_file.parent() else {
+        return Ok(None);
+    };
+    for (module_path, imported_names) in extract_imports(&source) {
+        if !module_path.starts_with('.') {
+            continue;
+        }
+        if !(imported_names.is_empty() || imported_names.iter().any(|n| n == symbol)) {
+            continue;
+        }
+        // The root argument is unused for relative modules.
+        let Some(resolved) = resolve_module_path(&module_path, current_file, dir) else {
+            continue;
+        };
+        let Ok(module_source) = fs::read_to_string(&resolved) else {
+            continue;
+        };
+        if let Some(found) =
+            find_symbol_in_file(symbol, &resolved, &module_source, Language::Python)?
+        {
+            return Ok(Some(found));
+        }
+        if let Some(found) =
+            resolve_python_relative_imports(symbol, &resolved, detector, depth + 1)?
+        {
+            return Ok(Some(found));
+        }
+    }
+    Ok(None)
+}
+
 /// Generic cross-file resolution: walk the project for files whose
 /// extension belongs to `language` and probe each for the symbol.
 ///
@@ -3815,7 +4068,12 @@ fn resolve_cross_file_walk(
     // This loop returns on the FIRST file containing the symbol, so before
     // this sort, which file a symbol resolved to when defined in several
     // places was filesystem-dependent.
-    let walker = walkdir::WalkDir::new(project_root)
+    let walk_root = if project_root.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        project_root
+    };
+    let walker = walkdir::WalkDir::new(walk_root)
         .follow_links(false)
         .sort_by(|a, b| a.path().cmp(b.path()))
         .into_iter()
@@ -3823,6 +4081,13 @@ fn resolve_cross_file_walk(
 
     for entry in walker.flatten() {
         let path = entry.path();
+        // An empty root is the current folder (a relative file whose marker
+        // sits in the cwd): walk "." but report paths without the "./".
+        let path = if project_root.as_os_str().is_empty() {
+            path.strip_prefix(".").unwrap_or(path)
+        } else {
+            path
+        };
         if !path.is_file() {
             continue;
         }
@@ -3933,6 +4198,381 @@ fn is_skipped_dir(path: &Path) -> bool {
             | ".idea"
             | ".vscode"
     )
+}
+
+// =============================================================================
+// JS / TS import-first resolution (definition-fixes-v1)
+// =============================================================================
+
+/// What an `import` binding refers to in the module it names.
+enum JsImported {
+    /// `import { name }` / `import { name as bound }`: the module's export
+    /// called `name`.
+    Named(String),
+    /// `import bound from "..."`: the module's default export.
+    Default,
+    /// `import * as bound from "..."`: the whole module (not followed).
+    Namespace,
+}
+
+/// A module's default export, when it has one.
+enum JsDefaultExport {
+    /// `export default name;` / `export default function name() {}`.
+    Name(String),
+    /// An anonymous default export: where it starts, and what it looks like.
+    Anonymous(SymbolKind, Location),
+}
+
+/// The module-level import and export edges of one JS/TS file.
+#[derive(Default)]
+struct JsModuleEdges {
+    /// `(bound name, what it imports, module specifier)`
+    imports: Vec<(String, JsImported, String)>,
+    /// `export { original as exported } from "spec"`
+    reexports: Vec<(String, String, String)>,
+    /// `export * from "spec"`
+    star_reexports: Vec<String>,
+    /// `export { local as exported }` (no `from`)
+    local_aliases: Vec<(String, String)>,
+    default_export: Option<JsDefaultExport>,
+}
+
+/// Text of a node, with a string literal's quotes removed.
+fn js_node_text(node: Node, src: &[u8]) -> Option<String> {
+    let text = node.utf8_text(src).ok()?;
+    Some(
+        text.trim_matches(|c| c == '"' || c == '\'' || c == '`')
+            .to_string(),
+    )
+}
+
+/// Read the top-level `import` / `export` statements of a parsed JS/TS file.
+fn collect_js_module_edges(root: Node, src: &[u8], file: &Path) -> JsModuleEdges {
+    let mut edges = JsModuleEdges::default();
+    let mut top = root.walk();
+    for stmt in root.children(&mut top) {
+        let spec = stmt
+            .child_by_field_name("source")
+            .and_then(|n| js_node_text(n, src));
+        match stmt.kind() {
+            "import_statement" => {
+                let Some(spec) = spec else { continue };
+                let mut parts = stmt.walk();
+                for clause in stmt.children(&mut parts) {
+                    if clause.kind() != "import_clause" {
+                        continue;
+                    }
+                    let mut inner = clause.walk();
+                    for part in clause.children(&mut inner) {
+                        match part.kind() {
+                            "identifier" => {
+                                if let Some(bound) = js_node_text(part, src) {
+                                    edges
+                                        .imports
+                                        .push((bound, JsImported::Default, spec.clone()));
+                                }
+                            }
+                            "namespace_import" => {
+                                let mut ns = part.walk();
+                                let bound = part
+                                    .children(&mut ns)
+                                    .find(|c| c.kind() == "identifier")
+                                    .and_then(|c| js_node_text(c, src));
+                                if let Some(bound) = bound {
+                                    edges.imports.push((
+                                        bound,
+                                        JsImported::Namespace,
+                                        spec.clone(),
+                                    ));
+                                }
+                            }
+                            "named_imports" => {
+                                let mut named = part.walk();
+                                for s in part.children(&mut named) {
+                                    if s.kind() != "import_specifier" {
+                                        continue;
+                                    }
+                                    let name = s
+                                        .child_by_field_name("name")
+                                        .and_then(|n| js_node_text(n, src));
+                                    let alias = s
+                                        .child_by_field_name("alias")
+                                        .and_then(|n| js_node_text(n, src));
+                                    if let Some(name) = name {
+                                        let bound = alias.unwrap_or_else(|| name.clone());
+                                        edges.imports.push((
+                                            bound,
+                                            JsImported::Named(name),
+                                            spec.clone(),
+                                        ));
+                                    }
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            "export_statement" => {
+                let mut parts = stmt.walk();
+                let mut is_default = false;
+                for part in stmt.children(&mut parts) {
+                    match part.kind() {
+                        "default" => is_default = true,
+                        "*" => {
+                            if let Some(spec) = &spec {
+                                edges.star_reexports.push(spec.clone());
+                            }
+                        }
+                        "export_clause" => {
+                            let mut clause = part.walk();
+                            for s in part.children(&mut clause) {
+                                if s.kind() != "export_specifier" {
+                                    continue;
+                                }
+                                let name = s
+                                    .child_by_field_name("name")
+                                    .and_then(|n| js_node_text(n, src));
+                                let alias = s
+                                    .child_by_field_name("alias")
+                                    .and_then(|n| js_node_text(n, src));
+                                let Some(name) = name else { continue };
+                                let exported = alias.unwrap_or_else(|| name.clone());
+                                match &spec {
+                                    Some(spec) => {
+                                        edges.reexports.push((exported, name, spec.clone()))
+                                    }
+                                    None => edges.local_aliases.push((exported, name)),
+                                }
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if is_default && edges.default_export.is_none() {
+                    let pos = stmt.start_position();
+                    let here = Location::with_column(
+                        file.display().to_string(),
+                        pos.row as u32 + 1,
+                        pos.column as u32 + 1,
+                    );
+                    let decl = stmt.child_by_field_name("declaration");
+                    let value = stmt.child_by_field_name("value");
+                    let named = decl
+                        .and_then(|d| d.child_by_field_name("name"))
+                        .and_then(|n| js_node_text(n, src))
+                        .or_else(|| {
+                            value
+                                .filter(|v| v.kind() == "identifier")
+                                .and_then(|v| js_node_text(v, src))
+                        });
+                    let anon_kind = match decl.or(value).map(|n| n.kind()) {
+                        Some(k) if k.contains("function") => SymbolKind::Function,
+                        Some(k) if k.contains("class") => SymbolKind::Class,
+                        _ => SymbolKind::Variable,
+                    };
+                    edges.default_export = Some(match named {
+                        Some(name) => JsDefaultExport::Name(name),
+                        None => JsDefaultExport::Anonymous(anon_kind, here),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+    edges
+}
+
+/// Remove `.` and fold `..` without touching the filesystem, so the file
+/// reported for `./x` from `src/app.ts` reads `src/x.ts`, not `src/./x.ts`.
+fn normalize_lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for c in p.components() {
+        match c {
+            Component::CurDir => {}
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                // The parent of the filesystem root is the root itself.
+                Some(Component::RootDir) => {}
+                // A leading `..` stays: popping it would turn `../../x`
+                // into `x`.
+                _ => out.push(".."),
+            },
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// Resolve a RELATIVE JS/TS module specifier (`./x`, `../y/z`, `.`) to an
+/// existing file next to `from_file`, with or without a project root.
+///
+/// Order: a `.js`/`.jsx`/`.mjs`/`.cjs` name is tried first as the
+/// TypeScript source it usually stands for (`./x.js` -> `x.ts`), then the
+/// name as written, then the name plus each known extension, then the name
+/// as a directory with an `index` file. Bare specifiers (`lodash`,
+/// `@scope/pkg`) and non-JS targets are not resolved here.
+fn resolve_jslike_module(spec: &str, from_file: &Path) -> Option<PathBuf> {
+    if !(spec == "." || spec == ".." || spec.starts_with("./") || spec.starts_with("../")) {
+        return None;
+    }
+    const EXTS: &[&str] = &[
+        ".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mts", ".cts", ".mjs", ".cjs",
+    ];
+    const SWAPS: &[(&str, &[&str])] = &[
+        (".js", &[".ts", ".tsx", ".d.ts"]),
+        (".jsx", &[".tsx"]),
+        (".mjs", &[".mts"]),
+        (".cjs", &[".cts"]),
+    ];
+    let base = normalize_lexical(&from_file.parent()?.join(spec));
+    let base_str = base.to_string_lossy().to_string();
+    // A specifier whose last segment is empty, `.` or `..` names a FOLDER
+    // (`import "."` inside src/ is src/index.ts, never a sibling src.ts):
+    // only the folder's index file counts.
+    let dir_only = matches!(spec.rsplit('/').next(), Some("" | "." | ".."));
+    for (from, tos) in SWAPS.iter().filter(|_| !dir_only) {
+        if let Some(stem) = base_str.strip_suffix(from) {
+            for to in *tos {
+                let candidate = PathBuf::from(format!("{stem}{to}"));
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+    }
+    if !dir_only && base.is_file() {
+        return Some(base);
+    }
+    for ext in EXTS.iter().filter(|_| !dir_only) {
+        let candidate = PathBuf::from(format!("{base_str}{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    for ext in EXTS {
+        let candidate = base.join(format!("index{ext}"));
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Resolve `symbol` through the relative imports and `export ... from`
+/// re-exports of `file`, down to the file that defines it.
+///
+/// Works with or without a project root. At depth 0 the caller has already
+/// looked in `file` itself. The chain is cut by `MAX_IMPORT_DEPTH` and by
+/// `detector` (a `(file, name)` pair is never entered twice), so an export
+/// cycle ends with `None` instead of looping. `symbol == "default"` means
+/// the default export of `file`.
+fn resolve_jslike_chain(
+    symbol: &str,
+    file: &Path,
+    language: Language,
+    detector: &mut DefinitionCycleDetector,
+    depth: usize,
+) -> RemainingResult<Option<DefinitionResult>> {
+    if depth >= MAX_IMPORT_DEPTH || detector.visit(file, symbol) {
+        return Ok(None);
+    }
+    let Ok(source) = fs::read_to_string(file) else {
+        return Ok(None);
+    };
+    let lang = Language::from_path(file)
+        .filter(|l| matches!(l, Language::JavaScript | Language::TypeScript))
+        .unwrap_or(language);
+    if depth > 0 && symbol != "default" {
+        if let Some(found) = find_symbol_in_file(symbol, file, &source, lang)? {
+            return Ok(Some(found));
+        }
+    }
+    let Ok(tree) = PARSER_POOL.parse_with_path(&source, lang, Some(file)) else {
+        return Ok(None);
+    };
+    let edges = collect_js_module_edges(tree.root_node(), source.as_bytes(), file);
+
+    // The default export of this file.
+    if symbol == "default" {
+        match edges.default_export {
+            Some(JsDefaultExport::Name(ref name)) => {
+                if let Some(found) = resolve_jslike_chain(name, file, lang, detector, depth + 1)? {
+                    return Ok(Some(found));
+                }
+            }
+            Some(JsDefaultExport::Anonymous(kind, ref location)) => {
+                return Ok(Some(DefinitionResult {
+                    symbol: SymbolInfo {
+                        name: "default".to_string(),
+                        kind,
+                        location: Some(location.clone()),
+                        type_annotation: None,
+                        docstring: None,
+                        is_builtin: false,
+                        module: None,
+                    },
+                    definition: Some(location.clone()),
+                    type_definition: None,
+                    import_only: false,
+                }));
+            }
+            None => {}
+        }
+    }
+
+    // `export { local as symbol }` in this file.
+    for (exported, local) in &edges.local_aliases {
+        if exported == symbol && local != symbol {
+            if let Some(found) = resolve_jslike_chain(local, file, lang, detector, depth + 1)? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    // `export { original as symbol } from "spec"`.
+    for (exported, original, spec) in &edges.reexports {
+        if exported == symbol {
+            if let Some(target) = resolve_jslike_module(spec, file) {
+                if let Some(found) =
+                    resolve_jslike_chain(original, &target, lang, detector, depth + 1)?
+                {
+                    return Ok(Some(found));
+                }
+            }
+        }
+    }
+    // `import { name as symbol } from "spec"` (also default imports).
+    for (bound, imported, spec) in &edges.imports {
+        if bound != symbol {
+            continue;
+        }
+        let name = match imported {
+            JsImported::Named(n) => n.as_str(),
+            JsImported::Default => "default",
+            JsImported::Namespace => continue,
+        };
+        if let Some(target) = resolve_jslike_module(spec, file) {
+            if let Some(found) = resolve_jslike_chain(name, &target, lang, detector, depth + 1)? {
+                return Ok(Some(found));
+            }
+        }
+    }
+    // `export * from "spec"` never carries the default export.
+    if symbol != "default" {
+        for spec in &edges.star_reexports {
+            if let Some(target) = resolve_jslike_module(spec, file) {
+                if let Some(found) =
+                    resolve_jslike_chain(symbol, &target, lang, detector, depth + 1)?
+                {
+                    return Ok(Some(found));
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// Extract import statements from source code
@@ -4124,6 +4764,19 @@ fn format_definition_text(result: &DefinitionResult) -> String {
         output.push_str(&format!("  Line: {}\n", location.line));
         if location.column > 0 {
             output.push_str(&format!("  Column: {}\n", location.column));
+        }
+        // definition-fixes-v1 (TRDD-61VYK9FN, issue 20): an answer that is
+        // only the import line says so, driven by `import_only` (set only by
+        // `resolve_import_scope`); `module` holds the import source (or the
+        // statement when no source is known).
+        if result.import_only {
+            output.push_str(
+                "\nNote: import line only - the definition behind this import was not resolved",
+            );
+            if let Some(ref module) = result.symbol.module {
+                output.push_str(&format!(" (module: {})", module));
+            }
+            output.push('\n');
         }
     } else {
         output.push_str("\nDefinition: Not found\n");

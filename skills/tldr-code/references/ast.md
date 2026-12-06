@@ -280,7 +280,10 @@ tldr logs app.log --grep "connection refused"
 **How it works:**
 1. Accepts file+line+column or --symbol flag
 2. Traverses AST to find matching definition
-3. Cross-file resolution via import graph
+3. JavaScript/TypeScript: follows relative imports and `export ... from` chains, with or without a project root. Python: follows relative imports without a root
+4. Searches the project root: `--project`, else the nearest folder above the file with a project marker (`.git`, `Cargo.toml`, `package.json`, ...). An auto-detected root that is `/`, the home folder or a system temp folder is not walked; `--workspace=false` turns auto-detection off
+
+An answer that is only the import line has `"import_only": true` and its source in `symbol.module`. A symbol that is not found exits 20.
 
 **Example:**
 ```bash
