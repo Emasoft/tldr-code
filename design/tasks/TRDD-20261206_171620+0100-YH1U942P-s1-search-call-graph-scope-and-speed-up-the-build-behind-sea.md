@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-06T17:22:05+0100
+updated: 2026-12-06T17:23:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -29,3 +29,7 @@ parent-trdd: 20BE6NQT
 - Scope (inferred from try_enrich_with_callgraph, enriched.rs:1922 on main; not yet tested): callers come from the reverse graph of the whole project. Scoping to matched files plus the files they import would drop callers that live elsewhere. Candidate scope: matched files, their imports, and every file whose text contains the name of a result function. Aliased and re-exported calls may still be missed, so compare against the full graph on fixtures and warn when the scope is narrowed.
 - Step 10 parallelism: the comment at builder_v2.rs (high-bundle-progress-determinism-coverage-v1) says the order of queries to the shared ImportResolver cache and ReExportTracer changes which calls resolve (flask: 935, 910, 922 edges). Per-thread resolvers could therefore change the edge set. Parallelize only the per-file read and type resolution first; keep resolution serial and sorted unless the edges prove identical.
 - Silent failure: try_enrich_with_callgraph returns results unchanged on any build error, with no warning. Add a warning. Also, the plan's enriched.rs line numbers came from the parked #18 tree; on main the count walk is in do_regex_search (499-568).
+
+## Revised S1 proposal (2026-12-06, replaces the Scope correction; wins over the plan spec)
+
+- Keep parsing and the function/class/module indices project-wide (builder_v2.rs steps before 10): alias slots are first-writer-wins and Go interface dispatch uses the whole class index, so leaving files out could change callers, not only omit them. Narrow only Step 10, to result files plus files whose parsed calls or import aliases name a result function. TLDR_CALLGRAPH_MAX_FILES bounds that expanded set (common names such as new or run); above it, skip with the warning. Fixture comparison against the full graph must cover inheritance, Go interfaces, aliases, re-exports and same-named functions. The flask 935/910/922 counts predate the sorted-path fix; results do not vary that way today. Not measured yet: time spent in Step 10 versus the steps before it; baseline first.

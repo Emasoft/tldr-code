@@ -96,6 +96,8 @@ The stopped #18 worker left unreviewed edits in `enriched.rs`, `search.rs`, `out
 - Stop the second full-tree count walk (`enriched.rs:573-606`) by counting during the regex walk.
 - Switch the structure parse in `enriched.rs:~973` from the global parser lock to `parse_file_threadlocal` (`ast/parser.rs:807`).
 
+> S1 is superseded in part: the revised proposal on card TRDD-YH1U942P wins over this section.
+
 ### M1 — memory budget
 
 - **RAM tokens**:
