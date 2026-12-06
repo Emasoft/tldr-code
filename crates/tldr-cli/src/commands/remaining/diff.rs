@@ -743,6 +743,14 @@ impl DiffArgs {
     /// algorithm based on `self.granularity` and returns a `DiffReport`
     /// without any output formatting.
     pub fn run_to_report(&self) -> Result<DiffReport> {
+        self.run_to_report_counted().map(|(report, _)| report)
+    }
+
+    /// `run_to_report` and, for a folder diff whose chosen level lists its own changes,
+    /// the number of other files that differ but are not listed (a byte comparison of
+    /// the files the level does not read; 0 when every difference is listed). The
+    /// folder report keeps its source-level list as it was (TRDD-7QZZLAG8).
+    pub fn run_to_report_counted(&self) -> Result<(DiffReport, usize)> {
         // Validate paths exist
         if !self.file_a.exists() {
             return Err(RemainingError::file_not_found(&self.file_a).into());
@@ -776,7 +784,7 @@ impl DiffArgs {
                 arch_changes: None,
                 arch_summary: None,
             };
-            return Ok(self.finalize(report));
+            return Ok((self.finalize(report), 0));
         }
         match self.granularity {
             DiffGranularity::File => {
@@ -808,25 +816,56 @@ impl DiffArgs {
                     run_class_diff_directory(&self.file_a, &self.file_b, self.semantic_only)
                 } else {
                     run_class_diff(&self.file_a, &self.file_b, self.semantic_only)
+                        .map(|report| (report, 0))
                 }
             }
             DiffGranularity::Statement => {
                 // L3: statement-level diff (Zhang-Shasha tree edit distance)
-                self.run_statement_level_diff().map(|r| self.finalize(r))
+                self.run_statement_level_diff()
+                    .map(|r| (self.finalize(r), 0))
             }
             DiffGranularity::Token => {
                 // L1: token-level diff using difftastic graph-based algorithm
-                self.run_token_level_diff().map(|r| self.finalize(r))
+                self.run_token_level_diff()
+                    .map(|r| (self.finalize(self.hide_comment_only_edit(r)), 0))
             }
             DiffGranularity::Expression => {
                 // L2: expression-level diff (stub -- uses L1 until Phase 6)
-                self.run_expression_level_diff().map(|r| self.finalize(r))
+                self.run_expression_level_diff()
+                    .map(|r| (self.finalize(self.hide_comment_only_edit(r)), 0))
             }
             _ => {
                 // L4 and below: function-level diff (original behavior)
-                self.run_function_level_diff().map(|r| self.finalize(r))
+                self.run_function_level_diff()
+                    .map(|r| (self.finalize(r), 0))
             }
         }
+    }
+
+    /// `--semantic-only` hides a difference in comments only at every other level; the
+    /// token-level diff reports the comment as a change, so its report is emptied when
+    /// the two sources differ in comments, blank lines or trailing whitespace only
+    /// (TRDD-7QZZLAG8). An edit to code next to a comment edit is not hidden.
+    fn hide_comment_only_edit(&self, mut report: DiffReport) -> DiffReport {
+        if !self.semantic_only || report.changes.is_empty() {
+            return report;
+        }
+        let (Ok(bytes_a), Ok(bytes_b)) = (fs::read(&self.file_a), fs::read(&self.file_b)) else {
+            return report;
+        };
+        let comment_only = Language::from_path(&self.file_a).is_some_and(|lang| {
+            differs_only_in_comments_or_whitespace(
+                &String::from_utf8_lossy(&bytes_a),
+                &String::from_utf8_lossy(&bytes_b),
+                lang,
+            )
+        });
+        if comment_only {
+            report.changes.clear();
+            report.summary = Some(DiffSummary::default());
+            report.identical = true;
+        }
+        report
     }
 
     /// issue #32: never report differing files as identical (see `finalize_file_report`).
@@ -836,12 +875,12 @@ impl DiffArgs {
 
     /// Run the diff command with output formatting.
     pub fn run(&self, format: OutputFormat) -> Result<()> {
-        let report = self.run_to_report()?;
+        let (report, unlisted) = self.run_to_report_counted()?;
 
         // Output
         match format {
             OutputFormat::Json => {
-                let json = serde_json::to_string_pretty(&report)?;
+                let json = report_json(&report, unlisted)?;
                 if let Some(ref output_path) = self.output {
                     fs::write(output_path, &json)?;
                 } else {
@@ -849,7 +888,7 @@ impl DiffArgs {
                 }
             }
             OutputFormat::Text => {
-                let text = format_diff_text(&report);
+                let text = format_diff_text_with_unlisted(&report, unlisted);
                 if let Some(ref output_path) = self.output {
                     fs::write(output_path, &text)?;
                 } else {
@@ -858,7 +897,7 @@ impl DiffArgs {
             }
             OutputFormat::Sarif | OutputFormat::Compact | OutputFormat::Dot => {
                 // Other formats not supported for diff, fall back to JSON
-                let json = serde_json::to_string_pretty(&report)?;
+                let json = report_json(&report, unlisted)?;
                 println!("{}", json);
             }
         }
@@ -1817,8 +1856,29 @@ fn char_jaccard_similarity(a: &str, b: &str) -> f64 {
 // Text Formatting
 // =============================================================================
 
-/// Format diff report as human-readable text
+/// Format diff report as human-readable text (the unit tests use it; the command goes
+/// through `format_diff_text_with_unlisted`).
+#[cfg(test)]
 fn format_diff_text(report: &DiffReport) -> String {
+    format_diff_text_with_unlisted(report, 0)
+}
+
+/// The report as pretty JSON. `unlisted_changed_files` is added only when it is above 0
+/// (TRDD-7QZZLAG8): the other files that differ but that the folder level does not
+/// list. It is not a `DiffReport` field, so the report type and its other users stay
+/// as they are.
+fn report_json(report: &DiffReport, unlisted: usize) -> Result<String> {
+    let mut value = serde_json::to_value(report)?;
+    if unlisted > 0 {
+        if let Some(object) = value.as_object_mut() {
+            object.insert("unlisted_changed_files".to_string(), unlisted.into());
+        }
+    }
+    Ok(serde_json::to_string_pretty(&value)?)
+}
+
+/// `format_diff_text`, plus a line counting the changed files the report does not list.
+fn format_diff_text_with_unlisted(report: &DiffReport, unlisted: usize) -> String {
     let mut out = String::new();
 
     out.push_str("Diff Report\n");
@@ -1832,6 +1892,14 @@ fn format_diff_text(report: &DiffReport) -> String {
         out.push_str(&format!(
             "Granularity used: {} (the requested granularity found no change, but the contents differ)\n",
             used
+        ));
+    }
+    // TRDD-7QZZLAG8: a folder diff lists its own level's changes only; say how many
+    // other files differ (byte comparison) so the list is not read as complete.
+    if unlisted > 0 {
+        out.push_str(&format!(
+            "Other files differ but are not listed: {} (compared by bytes only)\n",
+            unlisted
         ));
     }
     out.push('\n');
@@ -3076,7 +3144,11 @@ pub fn run_class_diff(file_a: &Path, file_b: &Path, semantic_only: bool) -> Resu
 
 /// Run class-level diff across two directories, pairing files by relative path.
 /// Skips files with unsupported language extensions.
-fn run_class_diff_directory(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
+fn run_class_diff_directory(
+    dir_a: &Path,
+    dir_b: &Path,
+    semantic_only: bool,
+) -> Result<(DiffReport, usize)> {
     let files_a = collect_source_files(dir_a)?;
     let files_b = collect_source_files(dir_b)?;
 
@@ -3126,34 +3198,41 @@ fn run_class_diff_directory(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> 
 
     // TRDD-ETIAOVBO: no source file changed, so compare the non-source files
     // (Markdown, JSON, unknown extensions, ...); each differing file is one change.
+    // With a source change, the non-source files are only counted (TRDD-7QZZLAG8).
+    let mut unlisted = 0usize;
+    let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
     if all_changes.is_empty() {
-        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
         if !extra.is_empty() {
             all_changes = tree_changes_to_ast(&extra);
             fallbacks.push(TREE_FILES_FALLBACK.to_string());
         }
+    } else {
+        unlisted = extra.len();
     }
 
     let summary = summarize_changes(&all_changes);
 
-    Ok(DiffReport {
-        file_a: dir_a.display().to_string(),
-        file_b: dir_b.display().to_string(),
-        identical: all_changes.is_empty(),
-        changes: all_changes,
-        summary: Some(summary),
-        granularity: DiffGranularity::Class,
-        fallback_granularity: if fallbacks.is_empty() {
-            None
-        } else {
-            Some(fallbacks.join(","))
+    Ok((
+        DiffReport {
+            file_a: dir_a.display().to_string(),
+            file_b: dir_b.display().to_string(),
+            identical: all_changes.is_empty(),
+            changes: all_changes,
+            summary: Some(summary),
+            granularity: DiffGranularity::Class,
+            fallback_granularity: if fallbacks.is_empty() {
+                None
+            } else {
+                Some(fallbacks.join(","))
+            },
+            file_changes: None,
+            module_changes: None,
+            import_graph_summary: None,
+            arch_changes: None,
+            arch_summary: None,
         },
-        file_changes: None,
-        module_changes: None,
-        import_graph_summary: None,
-        arch_changes: None,
-        arch_summary: None,
-    })
+        unlisted,
+    ))
 }
 
 /// An added or removed file in a class-level directory diff (issue #32).
@@ -4098,27 +4177,50 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 
 /// Walk a directory and collect source files with their relative paths.
 fn collect_source_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
-    let mut files = Vec::new();
-    let mut ancestors = root_chain(root);
-    collect_source_files_recursive(root, root, &mut ancestors, &mut files)?;
+    let mut files: Vec<(String, PathBuf)> = walk_tree(root)?
+        .entries
+        .into_iter()
+        .filter(|entry| entry.kind == WalkKind::File && is_source_path(&entry.path))
+        .map(|entry| (entry.rel, entry.path))
+        .collect();
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
 }
 
 /// The canonical form of a directory path, or the path itself when it cannot be
-/// resolved. The key of the symlink-cycle guard of the directory walks.
+/// resolved. The key of the symlink guard of the directory walks.
 fn canonical_dir(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-/// The compared folder and every folder above it, canonical: the start of the
-/// symlink-cycle guard. The folders above are in it because a link to one of them
-/// would pull unrelated folders into the comparison, up to the whole disk.
-fn root_chain(root: &Path) -> Vec<PathBuf> {
-    canonical_dir(root)
-        .ancestors()
-        .map(Path::to_path_buf)
-        .collect()
+/// What a directory walk found at one path.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum WalkKind {
+    /// A regular file, or a link to one.
+    File,
+    /// A link whose target does not exist (or loops).
+    BrokenLink,
+    /// A link to a folder that the walk did not follow (see `walk_tree_folder`).
+    FolderLink,
+}
+
+/// One path found by `walk_tree`.
+struct WalkEntry {
+    /// Path relative to the walked root, with `/` separators.
+    rel: String,
+    path: PathBuf,
+    kind: WalkKind,
+}
+
+/// The result of `walk_tree`.
+struct TreeWalk {
+    entries: Vec<WalkEntry>,
+    /// Folders read (listed with `read_dir`), the root included: the measure of the
+    /// walk's cost, which the tests bound.
+    folders_read: usize,
+    canonical_root: PathBuf,
+    /// Canonical folders already walked, plus every folder above the root.
+    visited: HashSet<PathBuf>,
 }
 
 /// Version-control data and caches that a tool writes into a tree: they differ
@@ -4131,43 +4233,81 @@ fn is_tool_data(name: &std::ffi::OsStr) -> bool {
     )
 }
 
-fn collect_source_files_recursive(
-    root: &Path,
-    current: &Path,
-    ancestors: &mut Vec<PathBuf>,
-    files: &mut Vec<(String, PathBuf)>,
-) -> Result<()> {
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
+/// The one directory walk of every folder diff (source files and the byte
+/// comparison of the other files), so both see the same entries.
+///
+/// A real folder is read once, at its own path. A link to a folder is followed only
+/// when its canonical target lies outside the compared folder and has not been
+/// walked yet; any other folder link (to a folder inside the tree, above it, or
+/// already walked) is not followed and is reported as a `FolderLink` entry, which
+/// the comparison matches by where the link points. Every folder is therefore read
+/// at most once, however many links lead to it (pnpm's `node_modules` links each
+/// package from many places), and the entries are the same on both sides when the
+/// trees are. Folder entries are read in name order: which route reaches a shared
+/// folder first must not depend on the order `read_dir` returns them in
+/// (TRDD-91K2JZVV; the cycle guard of TRDD-DTRI819U).
+fn walk_tree(root: &Path) -> Result<TreeWalk> {
+    let canonical_root = canonical_dir(root);
+    let mut walk = TreeWalk {
+        entries: Vec::new(),
+        folders_read: 0,
+        visited: canonical_root.ancestors().map(Path::to_path_buf).collect(),
+        canonical_root,
+    };
+    walk_tree_folder(root, root, &mut walk)?;
+    Ok(walk)
+}
+
+fn walk_tree_folder(root: &Path, current: &Path, walk: &mut TreeWalk) -> Result<()> {
+    walk.folders_read += 1;
+    let mut dir_entries = fs::read_dir(current)?.collect::<std::io::Result<Vec<_>>>()?;
+    dir_entries.sort_by_key(|entry| entry.file_name());
+    for entry in dir_entries {
         if is_tool_data(&entry.file_name()) {
             continue;
         }
         let path = entry.path();
-        if path.is_dir() {
-            // why: a symlinked folder is followed, so a link to the folder itself or to
-            // one of its ancestors is a cycle. Without this guard the walk went down
-            // to the OS link-depth limit (about 40 levels), repeating every file, and
-            // took exponential time when two such links met (TRDD-DTRI819U).
+        let file_type = entry.file_type()?;
+        // The target of a symlink; `None` when the link is broken (or loops).
+        let target = if file_type.is_symlink() {
+            fs::metadata(&path).ok()
+        } else {
+            None
+        };
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if file_type.is_dir() || target.as_ref().is_some_and(|m| m.is_dir()) {
             let canonical = canonical_dir(&path);
-            if ancestors.contains(&canonical) {
+            if file_type.is_symlink() {
+                if walk.visited.contains(&canonical) || canonical.starts_with(&walk.canonical_root)
+                {
+                    walk.entries.push(WalkEntry {
+                        rel,
+                        path,
+                        kind: WalkKind::FolderLink,
+                    });
+                    continue;
+                }
+            } else if walk.visited.contains(&canonical) {
+                // A real folder inside a followed folder that an earlier link already
+                // walked: its files are listed under that route.
                 continue;
             }
-            ancestors.push(canonical);
-            let walked = collect_source_files_recursive(root, &path, ancestors, files);
-            ancestors.pop();
-            walked?;
-        } else if path.is_file() {
-            if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
-                if SOURCE_EXTENSIONS.contains(&ext) {
-                    let rel = path
-                        .strip_prefix(root)
-                        .unwrap_or(&path)
-                        .to_string_lossy()
-                        .replace('\\', "/");
-                    files.push((rel, path));
-                }
-            }
+            walk.visited.insert(canonical);
+            walk_tree_folder(root, &path, walk)?;
+            continue;
         }
+        let kind = if file_type.is_symlink() && target.is_none() {
+            WalkKind::BrokenLink
+        } else if file_type.is_file() || target.as_ref().is_some_and(|m| m.is_file()) {
+            WalkKind::File
+        } else {
+            continue;
+        };
+        walk.entries.push(WalkEntry { rel, path, kind });
     }
     Ok(())
 }
@@ -4200,75 +4340,19 @@ fn is_source_path(path: &Path) -> bool {
         .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
 }
 
-/// Walk a tree and collect the files in `scope` with their relative paths. Same
-/// walk as `collect_source_files`: a symlinked folder is followed (a link back to the
-/// folder itself or to one of its ancestors is not), a symlinked file is compared as
-/// the file it points to, and a broken link is collected whatever its extension,
-/// to be compared by its link target text (TRDD-DTRI819U).
+/// Collect the files of `scope` from `walk_tree` with their relative paths. A symlinked
+/// file is compared as the file it points to; a broken link and a folder link that was
+/// not followed are collected whatever their extension, to be compared by where they
+/// point (TRDD-DTRI819U, TRDD-91K2JZVV).
 fn collect_tree_files(root: &Path, scope: TreeScope) -> Result<BTreeMap<String, PathBuf>> {
-    let mut files = BTreeMap::new();
-    let mut ancestors = root_chain(root);
-    collect_tree_files_recursive(root, root, scope, &mut ancestors, &mut files)?;
-    Ok(files)
-}
-
-fn collect_tree_files_recursive(
-    root: &Path,
-    current: &Path,
-    scope: TreeScope,
-    ancestors: &mut Vec<PathBuf>,
-    files: &mut BTreeMap<String, PathBuf>,
-) -> Result<()> {
-    for entry in fs::read_dir(current)? {
-        let entry = entry?;
-        if is_tool_data(&entry.file_name()) {
-            continue;
-        }
-        let path = entry.path();
-        let file_type = entry.file_type()?;
-        // The target of a symlink; `None` when the link is broken (or loops).
-        let target = if file_type.is_symlink() {
-            fs::metadata(&path).ok()
-        } else {
-            None
-        };
-        if file_type.is_dir() || target.as_ref().is_some_and(|m| m.is_dir()) {
-            // why: same cycle guard as `collect_source_files_recursive`.
-            let canonical = canonical_dir(&path);
-            if ancestors.contains(&canonical) {
-                // why: not followed, but still an entry: a link on one side only is a
-                // difference. `tree_file_changes` compares it by its link text.
-                let rel = path.strip_prefix(root).unwrap_or(&path);
-                files.insert(rel.to_string_lossy().to_string(), path.clone());
-                continue;
-            }
-            ancestors.push(canonical);
-            let walked = collect_tree_files_recursive(root, &path, scope, ancestors, files);
-            ancestors.pop();
-            walked?;
-            continue;
-        }
-        let is_broken_link = file_type.is_symlink() && target.is_none();
-        let is_file = if file_type.is_symlink() {
-            target.as_ref().is_some_and(|m| m.is_file())
-        } else {
-            file_type.is_file()
-        };
-        // why: the source walk never collects a broken link (it is not a file), so a
-        // broken link is in scope whatever its extension.
-        if !(is_file || is_broken_link)
-            || (scope == TreeScope::NonSource && is_file && is_source_path(&path))
-        {
-            continue;
-        }
-        let rel = path
-            .strip_prefix(root)
-            .unwrap_or(&path)
-            .to_string_lossy()
-            .replace('\\', "/");
-        files.insert(rel, path);
-    }
-    Ok(())
+    Ok(walk_tree(root)?
+        .entries
+        .into_iter()
+        .filter(|entry| {
+            entry.kind != WalkKind::File || scope == TreeScope::All || !is_source_path(&entry.path)
+        })
+        .map(|entry| (entry.rel, entry.path))
+        .collect())
 }
 
 /// Whether two files hold the same bytes. Sizes are compared first, then the bytes
@@ -4295,16 +4379,26 @@ fn file_bytes_equal(path_a: &Path, path_b: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// The link text of a symlink that has no bytes to compare: a broken one (its target
+/// What a symlink that has no bytes to compare points at: a broken one (its target
 /// does not exist, or loops), or a folder link that the walk did not follow (the walk
 /// collects no other folder). `None` for any other path.
-fn unfollowed_link_target(path: &Path) -> Option<PathBuf> {
+///
+/// A link into the compared tree is identified by the target's path inside the tree,
+/// so an absolute link to its own side's folder equals the same link on the other
+/// side. Any other link is identified by its link text.
+fn unfollowed_link_identity(path: &Path, root: &Path) -> Option<String> {
     let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    if is_link && !fs::metadata(path).is_ok_and(|m| !m.is_dir()) {
-        fs::read_link(path).ok()
-    } else {
-        None
+    if !is_link || fs::metadata(path).is_ok_and(|m| !m.is_dir()) {
+        return None;
     }
+    if let Ok(target) = fs::canonicalize(path) {
+        if let Ok(inside) = target.strip_prefix(canonical_dir(root)) {
+            return Some(format!("in tree: {}", inside.to_string_lossy()));
+        }
+    }
+    fs::read_link(path)
+        .ok()
+        .map(|text| format!("link: {}", text.to_string_lossy()))
 }
 
 /// Compare the files of `scope` in two trees by relative path, size and bytes
@@ -4325,10 +4419,10 @@ fn tree_file_changes(
         match (files_a.get(rel), files_b.get(rel)) {
             (Some(path_a), Some(path_b)) => {
                 // why: an unfollowed link has no bytes: it is equal to another such
-                // link with the same link text, and to nothing else (TRDD-DTRI819U).
+                // link with the same target, and to nothing else (TRDD-DTRI819U).
                 let equal = match (
-                    unfollowed_link_target(path_a),
-                    unfollowed_link_target(path_b),
+                    unfollowed_link_identity(path_a, dir_a),
+                    unfollowed_link_identity(path_b, dir_b),
                 ) {
                     (None, None) => file_bytes_equal(path_a, path_b).unwrap_or(false),
                     (Some(link_a), Some(link_b)) => link_a == link_b,
@@ -4472,7 +4566,11 @@ fn compute_structural_fingerprint(path: &Path) -> Result<(u64, Vec<String>)> {
 }
 
 /// Run L6 file-level diff between two directories.
-fn run_file_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
+fn run_file_level_diff(
+    dir_a: &Path,
+    dir_b: &Path,
+    semantic_only: bool,
+) -> Result<(DiffReport, usize)> {
     let files_a = collect_source_files(dir_a)?;
     let files_b = collect_source_files(dir_b)?;
 
@@ -4526,29 +4624,36 @@ fn run_file_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Resul
     // TRDD-ETIAOVBO: no source file changed, so compare the non-source files
     // (Markdown, JSON, unknown extensions, ...); each differing file is one entry.
     let mut fallback_granularity = None;
+    // Listed when no source file changed; otherwise only counted (TRDD-7QZZLAG8).
+    let mut unlisted = 0usize;
+    let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
     if !has_any_change {
-        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
         if !extra.is_empty() {
             file_changes.extend(extra.iter().map(tree_change_to_file_change));
             fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
             has_any_change = true;
         }
+    } else {
+        unlisted = extra.len();
     }
 
-    Ok(DiffReport {
-        file_a: dir_a.display().to_string(),
-        file_b: dir_b.display().to_string(),
-        identical: !has_any_change,
-        changes: Vec::new(),
-        summary: None,
-        granularity: DiffGranularity::File,
-        fallback_granularity,
-        file_changes: Some(file_changes),
-        module_changes: None,
-        import_graph_summary: None,
-        arch_changes: None,
-        arch_summary: None,
-    })
+    Ok((
+        DiffReport {
+            file_a: dir_a.display().to_string(),
+            file_b: dir_b.display().to_string(),
+            identical: !has_any_change,
+            changes: Vec::new(),
+            summary: None,
+            granularity: DiffGranularity::File,
+            fallback_granularity,
+            file_changes: Some(file_changes),
+            module_changes: None,
+            import_graph_summary: None,
+            arch_changes: None,
+            arch_summary: None,
+        },
+        unlisted,
+    ))
 }
 
 // =============================================================================
@@ -4682,7 +4787,11 @@ fn edge_key(edge: &InternalImportEdge) -> String {
 }
 
 /// Run L7 module-level diff between two directories.
-fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
+fn run_module_level_diff(
+    dir_a: &Path,
+    dir_b: &Path,
+    semantic_only: bool,
+) -> Result<(DiffReport, usize)> {
     // Build import graphs
     let edges_a = build_import_graph(dir_a)?;
     let edges_b = build_import_graph(dir_b)?;
@@ -4813,8 +4922,11 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Res
     // compare the non-source files (Markdown, JSON, unknown extensions, ...). Each
     // differing file is a module change carrying a fingerprint-less file change.
     let mut fallback_granularity = None;
+    // Listed when the import graph and the source files show nothing; otherwise only
+    // counted (TRDD-7QZZLAG8).
+    let mut unlisted = 0usize;
+    let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
     if identical {
-        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
         if !extra.is_empty() {
             module_changes.extend(extra.iter().map(|c| {
                 let file_change = tree_change_to_file_change(c);
@@ -4829,22 +4941,27 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Res
             fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
             identical = false;
         }
+    } else {
+        unlisted = extra.len();
     }
 
-    Ok(DiffReport {
-        file_a: dir_a.display().to_string(),
-        file_b: dir_b.display().to_string(),
-        identical,
-        changes: Vec::new(),
-        summary: None,
-        granularity: DiffGranularity::Module,
-        fallback_granularity,
-        file_changes: None,
-        module_changes: Some(module_changes),
-        import_graph_summary: Some(summary),
-        arch_changes: None,
-        arch_summary: None,
-    })
+    Ok((
+        DiffReport {
+            file_a: dir_a.display().to_string(),
+            file_b: dir_b.display().to_string(),
+            identical,
+            changes: Vec::new(),
+            summary: None,
+            granularity: DiffGranularity::Module,
+            fallback_granularity,
+            file_changes: None,
+            module_changes: Some(module_changes),
+            import_graph_summary: Some(summary),
+            arch_changes: None,
+            arch_summary: None,
+        },
+        unlisted,
+    ))
 }
 
 // =============================================================================
@@ -4988,7 +5105,11 @@ fn collect_arch_directories(root: &Path) -> Result<HashMap<String, String>> {
 }
 
 /// Run L8 architecture-level diff between two directories.
-fn run_arch_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
+fn run_arch_level_diff(
+    dir_a: &Path,
+    dir_b: &Path,
+    semantic_only: bool,
+) -> Result<(DiffReport, usize)> {
     let dirs_a = collect_arch_directories(dir_a)?;
     let dirs_b = collect_arch_directories(dir_b)?;
 
@@ -5076,30 +5197,38 @@ fn run_arch_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Resul
     let mut changes: Vec<ASTChange> = Vec::new();
     let mut report_summary = None;
     let mut fallback_granularity = None;
+    // The files are compared whatever the layers show: with a layer change, the
+    // differing files are not listed, only counted (TRDD-7QZZLAG8).
+    let mut unlisted = 0usize;
+    let extra = tree_file_changes(dir_a, dir_b, TreeScope::All, semantic_only)?;
     if identical {
-        let extra = tree_file_changes(dir_a, dir_b, TreeScope::All, semantic_only)?;
         if !extra.is_empty() {
             changes = tree_changes_to_ast(&extra);
             report_summary = Some(summarize_changes(&changes));
             fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
             identical = false;
         }
+    } else {
+        unlisted = extra.len();
     }
 
-    Ok(DiffReport {
-        file_a: dir_a.display().to_string(),
-        file_b: dir_b.display().to_string(),
-        identical,
-        changes,
-        summary: report_summary,
-        granularity: DiffGranularity::Architecture,
-        fallback_granularity,
-        file_changes: None,
-        module_changes: None,
-        import_graph_summary: None,
-        arch_changes: Some(arch_changes),
-        arch_summary: Some(summary),
-    })
+    Ok((
+        DiffReport {
+            file_a: dir_a.display().to_string(),
+            file_b: dir_b.display().to_string(),
+            identical,
+            changes,
+            summary: report_summary,
+            granularity: DiffGranularity::Architecture,
+            fallback_granularity,
+            file_changes: None,
+            module_changes: None,
+            import_graph_summary: None,
+            arch_changes: Some(arch_changes),
+            arch_summary: Some(summary),
+        },
+        unlisted,
+    ))
 }
 
 // =============================================================================
@@ -5484,5 +5613,96 @@ class OriginalClass:
             text.contains("No structural changes"),
             "Should show identical message"
         );
+    }
+    /// TRDD-91K2JZVV: a generated cross-linked store of `layers` layers, each folder
+    /// linking to both folders of the next layer (2^layers routes to the last layer).
+    /// Returns the number of folders created in `root`/store.
+    #[cfg(unix)]
+    fn build_cross_linked_store(root: &Path, layers: usize, reverse: bool) -> usize {
+        let mut cells: Vec<(usize, usize)> = (0..layers)
+            .flat_map(|i| (0..2).map(move |j| (i, j)))
+            .collect();
+        if reverse {
+            cells.reverse();
+        }
+        for (i, j) in &cells {
+            let dir = root.join(format!("store/l{i}_{j}"));
+            fs::create_dir_all(&dir).expect("mkdir");
+            fs::write(dir.join("doc.md"), format!("{i} {j}\n")).expect("doc");
+            if i + 1 < layers {
+                std::os::unix::fs::symlink(format!("../l{}_0", i + 1), dir.join("a"))
+                    .expect("link a");
+                std::os::unix::fs::symlink(format!("../l{}_1", i + 1), dir.join("b"))
+                    .expect("link b");
+            }
+        }
+        cells.len()
+    }
+
+    fn doc_count(walk: &TreeWalk) -> usize {
+        walk.entries
+            .iter()
+            .filter(|e| e.rel.ends_with("doc.md"))
+            .count()
+    }
+
+    /// The bound is a count, not a time: every real folder is read once and every
+    /// file listed once, whatever the number of routes (2^14 here) to it.
+    #[cfg(unix)]
+    #[test]
+    fn test_walk_reads_each_cross_linked_folder_once() {
+        const LAYERS: usize = 14;
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let folders = build_cross_linked_store(dir.path(), LAYERS, false);
+        std::os::unix::fs::symlink("store/l0_0", dir.path().join("top")).expect("top link");
+        let walk = walk_tree(dir.path()).expect("walk");
+        // The root, `store`, and each store folder; the links are not followed.
+        assert_eq!(walk.folders_read, 2 + folders);
+        assert_eq!(doc_count(&walk), folders);
+        // docs + 2 links per folder of all but the last layer + `top`
+        assert_eq!(walk.entries.len(), folders + 2 * (folders - 2) + 1);
+    }
+
+    /// The same store outside the walked folder, reached by two links: each store
+    /// folder is read once, under the first route that reaches it.
+    #[cfg(unix)]
+    #[test]
+    fn test_walk_reads_each_outside_store_folder_once() {
+        const LAYERS: usize = 14;
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let out = dir.path().join("out");
+        let folders = build_cross_linked_store(&out, LAYERS, false);
+        let root = dir.path().join("root");
+        fs::create_dir_all(&root).expect("root");
+        std::os::unix::fs::symlink(out.join("store/l0_0"), root.join("link_a")).expect("a");
+        std::os::unix::fs::symlink(out.join("store/l0_1"), root.join("link_b")).expect("b");
+        let walk = walk_tree(&root).expect("walk");
+        assert_eq!(walk.folders_read, 1 + folders);
+        assert_eq!(doc_count(&walk), folders);
+    }
+
+    /// Folders are read in name order, so the route that reaches a shared folder
+    /// first (and so the listing) does not depend on the creation order.
+    #[cfg(unix)]
+    #[test]
+    fn test_walk_listing_is_the_same_whatever_the_creation_order() {
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        for (name, reverse) in [("a", false), ("b", true)] {
+            let out = dir.path().join(format!("out_{name}"));
+            build_cross_linked_store(&out, 6, reverse);
+            let root = dir.path().join(name);
+            fs::create_dir_all(&root).expect("root");
+            std::os::unix::fs::symlink(out.join("store/l0_1"), root.join("link_b")).expect("b");
+            std::os::unix::fs::symlink(out.join("store/l0_0"), root.join("link_a")).expect("a");
+        }
+        let rels = |name: &str| -> Vec<String> {
+            walk_tree(&dir.path().join(name))
+                .expect("walk")
+                .entries
+                .into_iter()
+                .map(|e| e.rel)
+                .collect()
+        };
+        assert_eq!(rels("a"), rels("b"));
     }
 }

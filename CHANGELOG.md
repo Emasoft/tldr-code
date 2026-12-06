@@ -949,6 +949,15 @@
   likely cause of a hang seen in the test suite. For those folders it now skips that step, counts
   from the two files alone and says so in `call_graph_skipped`. `--timeout` is also checked right
   before that step.
+- **`tldr diff` on folders reads each folder once and says when its list is not complete**
+  (diff-gaps-v1, TRDD-91K2JZVV, TRDD-7QZZLAG8, `crates/tldr-cli/src/commands/remaining/diff.rs`).
+  - A cross-linked tree, such as a pnpm `node_modules`, was walked once per route to each folder.
+    A link to a folder inside the compared one is no longer expanded under the link's name; it is
+    one entry, compared by where it points.
+  - When the chosen level lists its own changes, the other files that differ are counted: JSON
+    `unlisted_changed_files` (absent when 0) and a text line.
+  - `--semantic-only` with `-g token` or `-g expression` treats a comment-only edit in code as
+    identical, as the other levels do.
 - **`tldr diff`: plain text, CSV, TSV and log files, and symlinks** (diff-gaps-v1, TRDD-DTRI819U,
   `crates/tldr-cli/src/commands/remaining/diff.rs`).
   - Two `.txt`, `.csv`, `.tsv` or `.log` files failed with "Unsupported language" at `-g function`,
@@ -993,9 +1002,10 @@
   - A single file with no recognised extension (a Makefile, a shebang script) exits 2.
   - When every file is skipped (not UTF-8, unreadable, too large), the report says "nothing was
     scanned"; `vuln` now lists files over the size limit instead of dropping them silently.
-  - MCP `tldr_vuln`, `tldr_api_check` and `tldr_secure` and the daemon's `vuln` route refuse a single
-    file they cannot analyze and add `warnings` when nothing was scanned. `tldr_secure` then reports
-    the new `security_score` value `"incomplete"` instead of `"excellent"`.
+  - MCP `tldr_vuln` and `tldr_api_check` and the daemon's `vuln` route refuse a single file they
+    cannot analyze and add `warnings` when nothing was scanned. `tldr_secure` does not refuse it: it
+    adds the warning and reports the new `security_score` value `"incomplete"` instead of
+    `"excellent"`.
   - `files_scanned` counts only readable files in a language that taint analysis covers.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,

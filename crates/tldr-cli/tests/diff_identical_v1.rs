@@ -347,6 +347,35 @@ fn semantic_only_hides_formatting_but_not_content() {
 }
 
 #[test]
+fn semantic_only_hides_a_comment_only_edit_at_every_granularity() {
+    // TRDD-7QZZLAG8: token and expression level reported the comment as an update
+    // while the other levels called the files identical.
+    let d = TempDir::new().expect("tempdir");
+    let a = write(d.path(), "a.py", PY_A);
+    let added = write(d.path(), "added.py", PY_COMMENT);
+    let old = write(d.path(), "old.py", "# one\nX = 1\n");
+    let new = write(d.path(), "new.py", "# two\nX = 1\n");
+    let mixed = write(d.path(), "mixed.py", "# two\nX = 2\n");
+    for g in FILE_GRANULARITIES {
+        for (x, y, what) in [
+            (&a, &added, "added comment"),
+            (&old, &new, "edited comment"),
+        ] {
+            let (v, code) = diff_json(x, y, g, true);
+            assert_eq!(code, 0, "{what} -g {g}");
+            assert_eq!(v["identical"], Value::Bool(true), "{what} -g {g}: {v}");
+            assert_eq!(total_changes(&v), 0, "{what} -g {g}: {v}");
+        }
+        // Without the flag the comment edit is a difference.
+        let (v, _) = diff_json(&old, &new, g, false);
+        assert_differs(&v, &format!("comment edit -g {g}"));
+        // A comment edit next to a code edit still reports the code edit.
+        let (v, _) = diff_json(&old, &mixed, g, true);
+        assert_differs(&v, &format!("comment and code edit --semantic-only -g {g}"));
+    }
+}
+
+#[test]
 fn semantic_only_does_not_hide_indentation_or_string_whitespace_changes() {
     let d = TempDir::new().expect("tempdir");
     // Python: a statement moved into a block changes only its indentation.

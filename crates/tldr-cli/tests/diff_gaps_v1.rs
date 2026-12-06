@@ -376,8 +376,86 @@ fn line_and_files_never_occur_together_because_non_source_files_wait_for_source_
     );
     let (_, v) = run_diff(&a, &b, "class", false);
     assert_eq!(v["fallback_granularity"], "line", "{v}");
+    // TRDD-7QZZLAG8: the changed README is not listed, but it is counted.
+    assert_eq!(v["unlisted_changed_files"], 1, "{v}");
 }
 
+fn unlisted(v: &Value) -> Option<u64> {
+    v.get("unlisted_changed_files").and_then(Value::as_u64)
+}
+
+/// TRDD-7QZZLAG8: when the chosen level lists its own changes, the other files that
+/// differ are counted (byte comparison), so the report says it is not the whole list.
+#[test]
+fn folder_diffs_count_the_changed_files_they_do_not_list() {
+    // class, file, module: a changed source file, a changed README, an added notes.txt
+    let (_d, a, b) = two_dirs(
+        &[("m.py", PY_A), ("README.md", "one\n")],
+        &[
+            ("m.py", PY_CONST),
+            ("README.md", "two\n"),
+            ("notes.txt", "n\n"),
+        ],
+    );
+    for g in ["class", "file", "module"] {
+        let (code, v) = run_diff(&a, &b, g, false);
+        assert_eq!(code, 0, "-g {g}: {v}");
+        assert_eq!(v["identical"], Value::Bool(false), "-g {g}: {v}");
+        assert!(
+            v.get("fallback_granularity").is_none_or(|f| f != "files"),
+            "-g {g}: {v}"
+        );
+        assert_eq!(unlisted(&v), Some(2), "-g {g}: {v}");
+    }
+    // architecture: an added directory is listed; the changed README and the new
+    // source file inside it are counted.
+    let (_d, a, b) = two_dirs(
+        &[("pkg/m.py", PY_A), ("README.md", "one\n")],
+        &[
+            ("pkg/m.py", PY_A),
+            ("README.md", "two\n"),
+            ("svc/new.py", PY_A),
+        ],
+    );
+    let (_, v) = run_diff(&a, &b, "architecture", false);
+    assert_eq!(
+        v["arch_changes"].as_array().expect("arch_changes").len(),
+        1,
+        "{v}"
+    );
+    assert_eq!(unlisted(&v), Some(2), "{v}");
+    // Text mode says so too.
+    let t = diff_text(&a, &b, "architecture");
+    assert!(
+        t.contains("Other files differ but are not listed: 2"),
+        "{t}"
+    );
+}
+
+#[test]
+fn the_unlisted_count_is_absent_when_every_changed_file_is_listed() {
+    // Only a README differs: the files comparison lists it, nothing is left over.
+    let (_d, a, b) = two_dirs(
+        &[("m.py", PY_A), ("README.md", "one\n")],
+        &[("m.py", PY_A), ("README.md", "two\n")],
+    );
+    for g in ["class", "file", "module", "architecture"] {
+        let (_, v) = run_diff(&a, &b, g, false);
+        assert_eq!(v["fallback_granularity"], "files", "-g {g}: {v}");
+        assert!(unlisted(&v).is_none(), "-g {g}: {v}");
+    }
+    // Only a source file differs: no other file differs.
+    let (_d, a, b) = two_dirs(
+        &[("m.py", PY_A), ("README.md", "one\n")],
+        &[("m.py", PY_CONST), ("README.md", "one\n")],
+    );
+    for g in ["class", "file", "module"] {
+        let (_, v) = run_diff(&a, &b, g, false);
+        assert!(unlisted(&v).is_none(), "-g {g}: {v}");
+    }
+    let t = diff_text(&a, &b, "class");
+    assert!(!t.contains("not listed"), "{t}");
+}
 // ---------------------------------------------------------------------------
 // Folder forms: broken symlinks and symlinked folders
 // ---------------------------------------------------------------------------
@@ -540,6 +618,171 @@ mod symlinks {
         for g in LEVELS {
             let (_, v) = run_diff(&a, &b, g, false);
             assert_eq!(v["identical"], Value::Bool(true), "both sides -g {g}: {v}");
+        }
+    }
+
+    // -----------------------------------------------------------------------
+    // TRDD-91K2JZVV: cross-linked folders (pnpm node_modules shape)
+    // -----------------------------------------------------------------------
+
+    /// Layers of the generated cross-linked store: each folder links to both folders
+    /// of the next layer, so there are 2^LAYERS routes to the last layer.
+    const LAYERS: usize = 8;
+
+    /// `<root>/store/l<i>_<j>`: a `doc.md` and links `a`, `b` to the next layer's two
+    /// folders (relative links, as in a pnpm store). `doc_of(i, j)` is the text of
+    /// each `doc.md`. With `top`, `<root>/top` links to the first folder. With
+    /// `reverse`, folders are created in the opposite order.
+    fn build_store(root: &Path, doc_of: &dyn Fn(usize, usize) -> String, top: bool, reverse: bool) {
+        let mut cells: Vec<(usize, usize)> = (0..LAYERS)
+            .flat_map(|i| (0..2).map(move |j| (i, j)))
+            .collect();
+        if reverse {
+            cells.reverse();
+        }
+        for (i, j) in cells {
+            let dir = root.join(format!("store/l{i}_{j}"));
+            fs::create_dir_all(&dir).expect("mkdir store folder");
+            fs::write(dir.join("doc.md"), doc_of(i, j)).expect("write doc");
+            if i + 1 < LAYERS {
+                symlink(format!("../l{}_0", i + 1), dir.join("a")).expect("link a");
+                symlink(format!("../l{}_1", i + 1), dir.join("b")).expect("link b");
+            }
+        }
+        if top {
+            symlink("store/l0_0", root.join("top")).expect("top link");
+        }
+    }
+
+    fn same_doc(i: usize, j: usize) -> String {
+        format!("doc {i} {j}\n")
+    }
+
+    fn other_doc(i: usize, j: usize) -> String {
+        if (i, j) == (LAYERS - 1, 0) {
+            "changed\n".to_string()
+        } else {
+            same_doc(i, j)
+        }
+    }
+
+    fn side(d: &TempDir, name: &str) -> String {
+        d.path().join(name).display().to_string()
+    }
+
+    #[test]
+    fn cross_linked_folders_in_the_tree_are_listed_once() {
+        let d = TempDir::new().expect("tempdir");
+        build_store(&d.path().join("a"), &same_doc, true, false);
+        build_store(&d.path().join("b"), &other_doc, true, true);
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (code, v) = run_diff(&a, &b, g, false);
+            assert_eq!(code, 0, "-g {g}: {v}");
+            assert_eq!(
+                listed(&v, g),
+                vec![format!("store/l{}_0/doc.md", LAYERS - 1)],
+                "-g {g}: {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn identical_cross_linked_trees_are_identical_whatever_the_creation_order() {
+        let d = TempDir::new().expect("tempdir");
+        build_store(&d.path().join("a"), &same_doc, true, false);
+        build_store(&d.path().join("b"), &same_doc, true, true);
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (code, v) = run_diff(&a, &b, g, false);
+            assert_eq!(code, 0, "-g {g}: {v}");
+            assert_eq!(v["identical"], Value::Bool(true), "-g {g}: {v}");
+        }
+    }
+
+    /// A store outside the compared folder, reached by two links: every store folder
+    /// is read once, under the first link that reaches it.
+    #[test]
+    fn a_cross_linked_store_outside_the_tree_is_listed_once() {
+        let d = TempDir::new().expect("tempdir");
+        for (name, doc_of) in [
+            ("a", &same_doc as &dyn Fn(usize, usize) -> String),
+            ("b", &other_doc),
+        ] {
+            let out = d.path().join(format!("out_{name}"));
+            build_store(&out, doc_of, false, false);
+            let root = d.path().join(name);
+            fs::create_dir_all(&root).expect("mkdir root");
+            symlink(out.join("store/l0_0"), root.join("link_a")).expect("link_a");
+            symlink(out.join("store/l0_1"), root.join("link_b")).expect("link_b");
+        }
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (code, v) = run_diff(&a, &b, g, false);
+            assert_eq!(code, 0, "-g {g}: {v}");
+            let names = listed(&v, g);
+            assert_eq!(names.len(), 1, "-g {g}: {v}");
+            assert!(
+                // The last-layer folder `l<LAYERS-1>_0` is reached first by the all-`a` route
+                // of the first link; the other routes to it are not read.
+                names[0] == format!("link_a{}/doc.md", "/a".repeat(LAYERS - 1)),
+                "-g {g}: {v}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_folder_link_present_on_one_side_only_is_listed() {
+        let d = TempDir::new().expect("tempdir");
+        build_store(&d.path().join("a"), &same_doc, true, false);
+        build_store(&d.path().join("b"), &same_doc, true, false);
+        symlink("l0_0", d.path().join("a/store/extra")).expect("extra link");
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_eq!(
+                listed(&v, g),
+                vec!["store/extra".to_string()],
+                "-g {g}: {v}"
+            );
+            let (_, v) = run_diff(&b, &a, g, false);
+            assert_eq!(
+                listed(&v, g),
+                vec!["store/extra".to_string()],
+                "-g {g} rev: {v}"
+            );
+        }
+    }
+
+    /// A folder link given as an absolute path into its own tree names a different
+    /// path on each side, but the same place inside the tree: equal.
+    #[test]
+    fn absolute_links_into_the_own_tree_compare_equal() {
+        let d = TempDir::new().expect("tempdir");
+        for name in ["a", "b"] {
+            write(d.path(), &format!("{name}/real/doc.md"), "same\n");
+            symlink(
+                d.path().join(name).join("real"),
+                d.path().join(name).join("lnk"),
+            )
+            .expect("absolute link");
+        }
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_eq!(v["identical"], Value::Bool(true), "-g {g}: {v}");
+        }
+        // The link points elsewhere inside the tree on one side: changed.
+        write(d.path(), "b/other/doc.md", "same\n");
+        fs::remove_file(d.path().join("b/lnk")).expect("rm link");
+        symlink(d.path().join("b/other"), d.path().join("b/lnk")).expect("relink");
+        for g in LEVELS {
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_eq!(v["identical"], Value::Bool(false), "-g {g}: {v}");
+            assert!(
+                listed(&v, g).iter().any(|n| n == "lnk"),
+                "-g {g}: lnk not listed: {v}"
+            );
         }
     }
 }
