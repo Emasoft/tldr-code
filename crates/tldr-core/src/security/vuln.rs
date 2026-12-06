@@ -429,6 +429,53 @@ fn get_cwe_id(vuln_type: VulnType) -> &'static str {
 // Main API
 // =============================================================================
 
+/// Marker of the warning that says a taint scan analyzed no file.
+pub const NOTHING_SCANNED: &str = "nothing was scanned";
+
+/// Whether taint analysis covers `lang`: the engine has source/sink pattern banks
+/// for it. They are empty for the data formats (json, toml, markdown, ...), so a
+/// scan of those would read as clean.
+pub fn taint_covers(lang: Language) -> bool {
+    !crate::security::taint::fastpath_pattern_strings(lang).is_empty()
+}
+
+/// Reject a single file the taint engine cannot analyze, with a message that starts
+/// with `tool`. The engine reads the language from the file extension and ignores
+/// `lang`, so both must be covered, and a file with no recognised extension cannot
+/// be analyzed at all. A folder is always accepted.
+pub fn check_taint_input(tool: &str, path: &Path, lang: Option<Language>) -> Result<(), String> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let file_lang = Language::from_path(path);
+    if file_lang.is_none() {
+        return Err(format!(
+            "{tool}: cannot tell the language of {}: it has no recognised source extension, \
+             and taint analysis reads the language from the extension; give the file one \
+             (for example .py) or pass a source file or folder",
+            path.display()
+        ));
+    }
+    for l in [lang, file_lang].into_iter().flatten() {
+        if !taint_covers(l) {
+            return Err(format!(
+                "{tool}: taint analysis does not cover {} files; pass a source file or folder \
+                 in a code language",
+                l.as_str()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// The warning for a taint scan of `path` that analyzed no file.
+pub fn nothing_scanned_warning(path: &Path) -> String {
+    format!(
+        "{NOTHING_SCANNED}: no readable file of a language taint analysis covers was found in {}",
+        path.display()
+    )
+}
+
 /// Scan for security vulnerabilities using taint analysis
 ///
 /// # Arguments
@@ -493,29 +540,33 @@ pub fn scan_vulnerabilities(
     // construction is the hot loop — distributing across cores keeps the
     // dir-level wall-clock under the 2x M1 baseline.
     use rayon::prelude::*;
-    let scan_results: Vec<Vec<VulnFinding>> = files
+    let scan_results: Vec<(bool, Vec<VulnFinding>)> = files
         .par_iter()
         .map(|file_path| {
             // why: unwrap_or_default() used to swallow per-file I/O errors (permission
             // denied, race with a deleted file) with zero trace, making a partial scan
             // look identical to a clean one. Log so the drop is visible without failing
             // the whole batch for one bad file.
-            scan_file_vulns(file_path, vuln_type).unwrap_or_else(|e| {
-                eprintln!("tldr: skipping {}: {e}", file_path.display());
-                Vec::new()
-            })
+            match scan_file_vulns(file_path, vuln_type) {
+                Ok(file_findings) => (
+                    Language::from_path(file_path).is_some_and(taint_covers),
+                    file_findings,
+                ),
+                Err(e) => {
+                    eprintln!("tldr: skipping {}: {e}", file_path.display());
+                    (false, Vec::new())
+                }
+            }
         })
         .collect();
-    for file_findings in scan_results {
-        if !file_findings.is_empty() {
-            findings.extend(file_findings);
-        }
-    }
-    // files_scanned counts every file we attempted, mirroring pre-M3 semantics
-    // (the pre-M3 loop incremented on Ok regardless of finding count; we keep
-    // the same liberal counting since rayon's `unwrap_or_default()` collapses
-    // Err paths to empty Vecs).
-    let files_scanned = files.len();
+    // why: `files_scanned` counts the readable files of a covered language. It used to
+    // count every recognised file, data formats and unreadable ones included, so a
+    // scan of nothing read as a clean scan (TRDD-0C8BNHQV).
+    let files_scanned = scan_results
+        .iter()
+        .filter(|(analyzed, _)| *analyzed)
+        .count();
+    findings.extend(scan_results.into_iter().flat_map(|(_, found)| found));
 
     // Calculate summary
     let mut by_type: HashMap<String, usize> = HashMap::new();
@@ -957,6 +1008,32 @@ fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `files_scanned` counts analyzed files only: not data formats, not a file that
+    /// cannot be read as text.
+    #[test]
+    fn files_scanned_counts_only_analyzed_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        std::fs::write(dir.path().join("a.json"), "{}").expect("write");
+        std::fs::write(dir.path().join("bad.py"), b"\x80\x81 not text").expect("write");
+        let scan = || scan_vulnerabilities(dir.path(), None, None).expect("scan");
+        assert_eq!(scan().files_scanned, 0);
+        std::fs::write(dir.path().join("ok.py"), "x = 1\n").expect("write");
+        assert_eq!(scan().files_scanned, 1);
+    }
+
+    /// The covered set is exactly the code languages.
+    #[test]
+    fn taint_covers_exactly_the_code_languages() {
+        for &lang in Language::all() {
+            assert_eq!(
+                taint_covers(lang),
+                lang.is_project_language_signal(),
+                "{}",
+                lang.as_str()
+            );
+        }
+    }
     use std::fs;
 
     use tempfile::TempDir;

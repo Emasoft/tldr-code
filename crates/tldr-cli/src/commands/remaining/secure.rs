@@ -113,8 +113,9 @@ pub struct SecureArgs {
 
     /// Programming language to filter by (auto-detected if omitted). Taint
     /// analysis covers the code languages only: a single file in a data
-    /// format (json, toml, markdown, ...) is rejected, and a folder asked for
-    /// one reports that nothing was scanned.
+    /// format (json, toml, markdown, ...) or with no recognised extension is
+    /// rejected, and a folder asked for a data format reports that nothing
+    /// was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -232,10 +233,19 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     // precedent (`check_size_with_override(path, config.max_file_size)`).
     let (files, mut warnings, files_skipped) =
         partition_utf8_clean(&candidate_files, args.max_file_size_override);
+    // "Nothing was scanned" rests on the files left AFTER the skip pass: a
+    // folder of binary, unreadable or oversized files must not read as clean
+    // either (TRDD-0C8BNHQV).
     if candidate_files.is_empty() {
         warnings.push(super::vuln::nothing_scanned_warning(
             &args.path,
             effective_lang,
+        ));
+    } else if files.is_empty() {
+        warnings.push(format!(
+            "{}: all {} candidate file(s) were skipped",
+            super::vuln::NOTHING_SCANNED,
+            candidate_files.len()
         ));
     }
 
@@ -1629,6 +1639,37 @@ fn risky(user: &str) {
             "oversize file must contribute no findings, got: {:?}",
             findings
         );
+    }
+
+    /// TRDD-0C8BNHQV: when the only candidate is skipped (here by the injected
+    /// size cap), the report must say nothing was scanned instead of reading
+    /// as a clean scan.
+    #[test]
+    fn test_secure_all_candidates_skipped_reads_as_nothing_scanned() {
+        let temp = TempDir::new().unwrap();
+        let file = create_test_file(&temp, "big.py", &"x = 1\n".repeat(64));
+        let out = temp.path().join("report.json");
+        let args = SecureArgs {
+            path: file,
+            lang: Some(Language::Python),
+            detail: None,
+            quick: true,
+            output: Some(out.clone()),
+            no_default_ignore: false,
+            include_tests: false,
+            max_file_size_override: Some(16),
+        };
+        run(args, OutputFormat::Json).expect("secure run");
+        let report: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&out).unwrap()).unwrap();
+        let warnings = report["warnings"].as_array().expect("warnings present");
+        assert!(
+            warnings.iter().any(|w| w
+                .as_str()
+                .is_some_and(|s| s.starts_with(super::super::vuln::NOTHING_SCANNED))),
+            "all-skipped scan must carry the nothing-scanned warning: {report}"
+        );
+        assert_eq!(report["files_skipped"], 1, "{report}");
     }
 
     // =========================================================================

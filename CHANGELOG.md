@@ -988,6 +988,15 @@
   or an uncovered `--lang` on a single file exits 2. A folder with nothing to analyze still exits 0
   but says "nothing was scanned" in `warnings` and in the text report.
   `secure FOLDER --lang log|text|csv|tsv` now exits 0 with that warning, not 1.
+- **More inputs that `vuln` and `secure` wrongly called clean** (TRDD-0C8BNHQV,
+  `crates/tldr-core/src/security/vuln.rs`, the CLI, MCP and daemon handlers).
+  - A single file with no recognised extension (a Makefile, a shebang script) exits 2.
+  - When every file is skipped (not UTF-8, unreadable, too large), the report says "nothing was
+    scanned"; `vuln` now lists files over the size limit instead of dropping them silently.
+  - MCP `tldr_vuln`, `tldr_api_check` and `tldr_secure` and the daemon's `vuln` route refuse a single
+    file they cannot analyze and add `warnings` when nothing was scanned. `tldr_secure` then reports
+    the new `security_score` value `"incomplete"` instead of `"excellent"`.
+  - `files_scanned` counts only readable files in a language that taint analysis covers.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current

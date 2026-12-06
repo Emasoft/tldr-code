@@ -279,3 +279,121 @@ fn json_only_folder_warns_while_mixed_folder_does_not() {
     let vo = json_of(&run(&["vuln"], only.path(), &[]));
     assert!(has_nothing_scanned_warning(&vo), "{vo}");
 }
+
+// -----------------------------------------------------------------------------
+// TRDD-0C8BNHQV gap 1: a single file with no recognised extension.
+// -----------------------------------------------------------------------------
+
+/// The engine reads the language from the file extension, so a Makefile, an
+/// `.xyz` file or a shebang script cannot be analyzed: exit 2, never clean.
+#[test]
+fn single_file_without_recognised_extension_exits_2() {
+    let dir = tempdir().expect("tempdir");
+    let cases = [
+        ("Makefile", "all:\n\techo hi\n"),
+        ("notes.xyz", "just some notes\n"),
+        (
+            "runme",
+            "#!/usr/bin/env python3\nimport os\nos.system(input())\n",
+        ),
+    ];
+    for (name, body) in cases {
+        let file = dir.path().join(name);
+        write_file(&file, body);
+        for cmd in ["vuln", "secure"] {
+            for extra in [&[][..], &["--lang", "python"][..]] {
+                let r = run(&[cmd], &file, extra);
+                assert_eq!(
+                    r.code, 2,
+                    "{cmd} {name} {extra:?} must exit 2, got {}\nstdout:\n{}\nstderr:\n{}",
+                    r.code, r.stdout, r.stderr
+                );
+                assert!(
+                    r.stderr.contains("no recognised source extension") && r.stderr.contains(name),
+                    "{cmd} {name}: stderr must say the extension is not recognised; got:\n{}",
+                    r.stderr
+                );
+            }
+        }
+    }
+}
+
+// -----------------------------------------------------------------------------
+// TRDD-0C8BNHQV gap 2: every candidate file skipped (binary, unreadable).
+// -----------------------------------------------------------------------------
+
+/// Not valid UTF-8 and not a UTF-16 BOM: skipped by both commands.
+const BINARY_PY: &[u8] = b"\x80\x81\x82\x83 not text";
+
+fn assert_skipped_only_reads_as_nothing_scanned(target: &Path, label: &str) {
+    let v = run(&["vuln"], target, &[]);
+    assert_eq!(v.code, 0, "{label} vuln: {}", v.stderr);
+    let vr = json_of(&v);
+    assert_eq!(vr["files_scanned"], 0, "{label} vuln: {vr}");
+    assert_eq!(vr["files_skipped"], 1, "{label} vuln: {vr}");
+    assert!(has_nothing_scanned_warning(&vr), "{label} vuln: {vr}");
+
+    let s = run(&["secure"], target, &[]);
+    assert_eq!(s.code, 0, "{label} secure: {}", s.stderr);
+    assert!(
+        has_nothing_scanned_warning(&json_of(&s)),
+        "{label} secure: {}",
+        s.stdout
+    );
+
+    let vt = run(&["vuln"], target, &["--format", "text"]);
+    assert!(
+        vt.stdout.contains("Nothing was scanned.")
+            && !vt.stdout.contains("No vulnerabilities found."),
+        "{label} vuln text: {}",
+        vt.stdout
+    );
+    let st = run(&["secure"], target, &["--format", "text"]);
+    assert!(
+        st.stdout.contains("Nothing was scanned.")
+            && !st.stdout.contains("No security issues found."),
+        "{label} secure text: {}",
+        st.stdout
+    );
+}
+
+#[test]
+fn binary_only_folder_and_file_read_as_nothing_scanned() {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("bad.py"), BINARY_PY).expect("write");
+    assert_skipped_only_reads_as_nothing_scanned(dir.path(), "folder");
+    assert_skipped_only_reads_as_nothing_scanned(&dir.path().join("bad.py"), "file");
+}
+
+#[cfg(unix)]
+#[test]
+fn unreadable_only_folder_and_file_read_as_nothing_scanned() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().expect("tempdir");
+    let file = dir.path().join("locked.py");
+    fs::write(&file, PY_VULN).expect("write");
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // Running as root (or on a filesystem that ignores modes) can still read it.
+    if fs::read(&file).is_ok() {
+        return;
+    }
+    let outcome = std::panic::catch_unwind(|| {
+        assert_skipped_only_reads_as_nothing_scanned(dir.path(), "folder");
+        assert_skipped_only_reads_as_nothing_scanned(&dir.path().join("locked.py"), "file");
+    });
+    fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).expect("restore chmod");
+    assert!(outcome.is_ok(), "unreadable-file scan read as clean");
+}
+
+/// A skipped file beside an analyzed one must not trigger the warning.
+#[test]
+fn skipped_file_beside_an_analyzed_one_does_not_warn() {
+    let dir = tempdir().expect("tempdir");
+    fs::write(dir.path().join("bad.py"), BINARY_PY).expect("write");
+    write_file(&dir.path().join("good.py"), PY_VULN);
+    let vr = json_of(&run(&["vuln"], dir.path(), &[]));
+    assert_eq!(vr["files_scanned"], 1, "{vr}");
+    assert!(!has_nothing_scanned_warning(&vr), "{vr}");
+    let sr = json_of(&run(&["secure"], dir.path(), &[]));
+    assert!(!has_nothing_scanned_warning(&sr), "{sr}");
+}

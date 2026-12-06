@@ -83,8 +83,9 @@ pub struct VulnArgs {
 
     /// Programming language to filter by (auto-detected if omitted). Taint
     /// analysis covers the code languages only: a single file in a data
-    /// format (json, toml, markdown, ...) is rejected, and a folder asked for
-    /// one reports that nothing was scanned.
+    /// format (json, toml, markdown, ...) or with no recognised extension is
+    /// rejected, and a folder asked for a data format reports that nothing
+    /// was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -146,18 +147,38 @@ impl VulnArgs {
         // Collect files to analyze. A folder asked for an uncovered language
         // has nothing the engine can analyze: collect nothing, so
         // `files_scanned` stays 0 instead of counting no-op scans.
+        let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
         let files = match effective_lang {
             Some(l) if self.path.is_dir() && !is_natively_analyzed(l) => Vec::new(),
-            _ => collect_files(&self.path, effective_lang, self.no_default_ignore)?,
+            _ => collect_files(
+                &self.path,
+                effective_lang,
+                self.no_default_ignore,
+                &mut oversized,
+            )?,
         };
 
-        // Analyze all files
+        // Analyze all files. `files_scanned` counts only the files actually
+        // analyzed (as the other commands do): a skipped file is reported in
+        // `files_skipped` + `warnings`, never as scanned
+        // (TRDD-0C8BNHQV).
         let mut all_findings: Vec<VulnFinding> = Vec::new();
         let mut files_scanned: u32 = 0;
         let mut files_skipped: u32 = 0;
         let mut warnings: Vec<String> = Vec::new();
-        if files.is_empty() {
+        if files.is_empty() && oversized.is_empty() {
             warnings.push(nothing_scanned_warning(&self.path, effective_lang));
+        }
+        // A folder walk drops a file over the size cap; say so, as `secure`
+        // does, instead of leaving it out of the report silently.
+        for (file_path, size_bytes) in &oversized {
+            files_skipped += 1;
+            warnings.push(tldr_core::fs::oversize::format_oversize_warning(
+                file_path,
+                *size_bytes,
+                MAX_FILE_SIZE,
+                false,
+            ));
         }
 
         for file_path in &files {
@@ -166,8 +187,7 @@ impl VulnArgs {
             // which uses strict `fs::read_to_string` and would otherwise
             // surface the failure as an opaque "file_not_found" via its
             // error mapping. Tolerant pre-check lets us emit a structured
-            // warning + bump `files_skipped` while still letting genuine
-            // I/O failures fall through to the existing silent-skip path.
+            // warning + bump `files_skipped`.
             match tldr_core::fs::read_to_string_tolerant(file_path) {
                 Ok(tldr_core::fs::ReadOutcome::NonUtf8 { byte_offset }) => {
                     files_skipped += 1;
@@ -176,29 +196,39 @@ impl VulnArgs {
                         file_path.display(),
                         byte_offset
                     ));
-                    files_scanned += 1;
                     continue;
                 }
                 Ok(tldr_core::fs::ReadOutcome::WideEncoded { detail }) => {
                     files_skipped += 1;
                     warnings.push(format!("Skipped {}: {}", file_path.display(), detail));
-                    files_scanned += 1;
                     continue;
                 }
                 _ => {
-                    // Either a clean read or an I/O error — defer to the
-                    // existing analyze_file path, which already silently
-                    // skips on Err().
+                    // Either a clean read or an I/O error — `analyze_file`
+                    // below reports an unreadable file.
                 }
             }
-            if let Ok(findings) = analyze_file(file_path) {
-                for finding in findings {
-                    all_findings.push(finding);
+            match analyze_file(file_path) {
+                Ok(findings) => {
+                    all_findings.extend(findings);
+                    files_scanned += 1;
+                }
+                Err(_) => {
+                    files_skipped += 1;
+                    warnings.push(format!(
+                        "Skipped {}: could not be read",
+                        file_path.display()
+                    ));
                 }
             }
-            files_scanned += 1;
         }
-
+        // Every candidate was skipped: an empty report must not read as clean.
+        let candidates = files.len() + oversized.len();
+        if files_scanned == 0 && candidates > 0 {
+            warnings.push(format!(
+                "{NOTHING_SCANNED}: all {candidates} candidate file(s) were skipped"
+            ));
+        }
         // Apply filters
         let mut filtered_findings = all_findings;
 
@@ -419,11 +449,14 @@ fn lookup_enclosing_function(module: &tldr_core::types::ModuleInfo, line: u32) -
 // File Collection
 // =============================================================================
 
-/// Collect supported source files to analyze.
+/// Collect supported source files to analyze. A file in a folder walk that is
+/// over the size cap is not returned but recorded in `oversized` (path, size),
+/// so the caller can report it as skipped instead of dropping it silently.
 fn collect_files(
     path: &Path,
     lang: Option<Language>,
     no_default_ignore: bool,
+    oversized: &mut Vec<(PathBuf, u64)>,
 ) -> Result<Vec<PathBuf>, RemainingError> {
     let mut files = Vec::new();
 
@@ -453,6 +486,8 @@ fn collect_files(
                 if let Ok(metadata) = fs::metadata(entry_path) {
                     if metadata.len() <= MAX_FILE_SIZE {
                         files.push(entry_path.to_path_buf());
+                    } else {
+                        oversized.push((entry_path.to_path_buf(), metadata.len()));
                     }
                 }
             }
@@ -533,6 +568,16 @@ pub(super) fn uncovered_language_error(cmd: &str, lang: Language) -> RemainingEr
     ))
 }
 
+/// The error for a single file whose language the engine cannot tell.
+pub(super) fn unrecognised_extension_error(cmd: &str, path: &Path) -> RemainingError {
+    RemainingError::autodetect_unsupported(format!(
+        "{cmd}: cannot tell the language of {}: it has no recognised source extension, and \
+         taint analysis reads the language from the extension; give the file one (for \
+         example .py) or pass a source file or folder",
+        path.display()
+    ))
+}
+
 /// Resolve the language a `vuln` / `secure` run analyzes, shared so the two
 /// commands cannot drift apart.
 ///
@@ -540,7 +585,9 @@ pub(super) fn uncovered_language_error(cmd: &str, lang: Language) -> RemainingEr
 ///   extension and ignores `--lang`, so both `--lang L` and the extension
 ///   language must be covered, else error: `x.json --lang json` and
 ///   `x.toml --lang python` scanned nothing and reported clean (VAL-001
-///   honored `--lang` as-is, which let that happen).
+///   honored `--lang` as-is, which let that happen). A file with no
+///   recognised extension (Makefile, notes.xyz, a shebang script) is an
+///   error too, whatever `--lang` says: the engine reads the extension only.
 /// - Folder with `--lang L`: honored as the extension filter, even for an
 ///   uncovered `L` (exit 0): the caller collects nothing and adds the
 ///   nothing-scanned warning.
@@ -554,7 +601,14 @@ pub(super) fn resolve_taint_language(
     lang: Option<Language>,
 ) -> Result<Option<Language>, RemainingError> {
     if path.is_file() {
-        for l in [lang, Language::from_path(path)].into_iter().flatten() {
+        let file_lang = Language::from_path(path);
+        // No recognised extension (Makefile, notes.xyz, a shebang script):
+        // `scan_vulnerabilities` cannot tell the language, so a scan would
+        // read as clean (TRDD-0C8BNHQV).
+        if file_lang.is_none() {
+            return Err(unrecognised_extension_error(cmd, path));
+        }
+        for l in [lang, file_lang].into_iter().flatten() {
             if !is_natively_analyzed(l) {
                 return Err(uncovered_language_error(cmd, l));
             }
@@ -1581,7 +1635,7 @@ mod tests {
         std::fs::write(temp.path().join("b.rs"), "fn main() {}").unwrap();
         std::fs::write(temp.path().join("c.txt"), "ignore").unwrap();
 
-        let files = collect_files(temp.path(), None, false).unwrap();
+        let files = collect_files(temp.path(), None, false, &mut Vec::new()).unwrap();
         assert!(files.iter().any(|f| f.ends_with("a.py")));
         assert!(files.iter().any(|f| f.ends_with("b.rs")));
         assert!(!files.iter().any(|f| f.ends_with("c.txt")));
