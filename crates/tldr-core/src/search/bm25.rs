@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::tokenizer::Tokenizer;
-use crate::fs::tree::DEFAULT_SKIP_DIRS;
+use crate::search::text::is_search_skip_dir;
 use crate::types::Language;
 use crate::TldrResult;
 
@@ -330,7 +330,8 @@ impl Bm25Index {
                 if name.starts_with('.') && name != "." {
                     return false;
                 }
-                if e.file_type().is_dir() && DEFAULT_SKIP_DIRS.contains(&name.as_ref()) {
+                // why (issue 35): search-local skip list keeps `bin` (src/bin/*.rs).
+                if e.file_type().is_dir() && is_search_skip_dir(name.as_ref()) {
                     return false;
                 }
                 true

@@ -756,6 +756,15 @@
 
 ### Fixed
 
+- **`tldr search` no longer prunes `bin` directories, so `src/bin/*.rs` sources are found from a
+  parent root; `total_files_searched` counts only searched files**
+  (search-bin-dir-v1, `crates/tldr-core/src/search/text.rs`, `bm25.rs`, `enriched.rs`, issue #35).
+  The regex and BM25 walkers used `DEFAULT_SKIP_DIRS`, which lists `bin` as a build-output sink,
+  so Cargo's authored-binary directory was skipped (it only worked with the root set to
+  `src/bin`, where depth 0 is exempt). The search walkers now use a search-local skip list
+  (`DEFAULT_SKIP_DIRS` minus `bin`; tree/structure walkers keep theirs); binaries stay excluded by
+  the extension filter and the non-UTF-8 skip. The enriched `total_files_searched` walk now uses
+  the same include filter as the search walk, so skipped directories no longer inflate the count.
 - **`tldr body <empty file> --from 1 --to 0` now prints nothing and exits 0**
   (body-empty-file-v1, `crates/tldr-cli/src/commands/body.rs`, issues #24 and #31). On a
   0-line file the whole-file recipe `--to "$(grep -ac '' <file>)"` yields `--to 0`, which was

@@ -143,8 +143,25 @@ pub fn search(
     Ok(results)
 }
 
+/// Directory names the search walkers skip: `DEFAULT_SKIP_DIRS` minus `bin`.
+///
+/// why (issue 35): `bin` is in `DEFAULT_SKIP_DIRS` as a build-output sink for
+/// tree/structure walkers, but Cargo's `src/bin/*.rs` holds authored binary
+/// sources. Search must not prune it; real binaries are still excluded by the
+/// extension filter and the non-UTF-8 skip in `search_file`.
+pub(crate) fn is_search_skip_dir(name: &str) -> bool {
+    name != "bin" && DEFAULT_SKIP_DIRS.contains(&name)
+}
+
 /// Check if a directory entry should be included in search
-fn should_include_entry(entry: &walkdir::DirEntry, ignore_spec: Option<&IgnoreSpec>) -> bool {
+///
+/// Shared by the regex walk and the enriched `total_files_searched` count so
+/// both agree on what is searched. The BM25 index walk has its own closure and
+/// shares only the skip list (`is_search_skip_dir`).
+pub(crate) fn should_include_entry(
+    entry: &walkdir::DirEntry,
+    ignore_spec: Option<&IgnoreSpec>,
+) -> bool {
     // Always include the root directory (depth 0)
     if entry.depth() == 0 {
         return true;
@@ -157,8 +174,8 @@ fn should_include_entry(entry: &walkdir::DirEntry, ignore_spec: Option<&IgnoreSp
         return false;
     }
 
-    // Skip default directories
-    if entry.file_type().is_dir() && DEFAULT_SKIP_DIRS.contains(&name.as_ref()) {
+    // Skip default directories (search-local list; keeps `bin`, issue 35)
+    if entry.file_type().is_dir() && is_search_skip_dir(name.as_ref()) {
         return false;
     }
 

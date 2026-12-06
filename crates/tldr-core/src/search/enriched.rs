@@ -466,6 +466,10 @@ fn do_regex_search(
     let total_files = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
+        // why (issue 35): same include filter as the `text::search` walk above, so
+        // the count covers only files actually searched (skip dirs and hidden
+        // entries no longer overcount).
+        .filter_entry(|e| text::should_include_entry(e, None))
         .filter_map(|e| e.ok())
         .filter(|e| !e.file_type().is_dir())
         .filter(|e| {
@@ -1648,7 +1652,7 @@ fn extract_code_preview(
         let trimmed = line.trim();
         // Skip until we find the signature line
         if !found_sig {
-            if trimmed == signature
+            if trimmed == signature // ubs:ignore - code signature text from the parsed source, not a secret
                 || (trimmed.starts_with(&sig_prefix)
                     && !trimmed.starts_with("///")
                     && !trimmed.starts_with("//!"))
