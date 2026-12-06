@@ -1,10 +1,10 @@
 ---
 trdd-id: W1K1JKFY
 title: All-languages regex search may show callers from another language and builds a needless call graph
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T18:05:27+0100
-updated: 2026-12-06T18:05:27+0100
+updated: 2026-12-06T19:39:05+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -30,3 +30,7 @@ Follow-up to issue #18 (36a07368, TRDD-Z7CK9I4C). Both points are inferred from 
 ## Approval log
 
 - 2026-12-06T18:05:27+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Decisions
+
+2026-12-06: a card can have callers only if it is not a module card and its file belongs to the language set the call-graph builder walks. Other cards are never enriched, by name or otherwise. When no card qualifies, the graph is not built. When a needed build fails, the report carries a warning and search_mode drops +callgraph.

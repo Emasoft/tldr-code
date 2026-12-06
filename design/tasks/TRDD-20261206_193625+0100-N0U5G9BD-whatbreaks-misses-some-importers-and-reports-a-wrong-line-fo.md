@@ -1,0 +1,30 @@
+---
+trdd-id: N0U5G9BD
+title: whatbreaks misses some importers and reports a wrong line for re-exports
+column: backburner
+status: tasked
+created: 2026-12-06T19:36:25+0100
+updated: 2026-12-06T19:38:32+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-06T19:36:25+0100
+---
+
+# whatbreaks misses some importers and reports a wrong line for re-exports
+
+Known misses after TRDD-E5HGBZN4, all with exit 0. Importers not found: dynamic import(), a .js file importing a .ts file, .mts/.cts importers, package exports maps, tsconfig path aliases, and 'from . import x' for a package __init__.py. Re-exports (export ... from) are found, but the probe showed the invented statement 'import ./lib' at line 1; find_import_line probably falls back (inferred).
+
+## Approval log
+
+- 2026-12-06T19:36:25+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+2026-12-06, probed: a re-export on line 3 is reported at line 1 as 'import ./lib'. A src-layout Python import (from pkg.lib, target src/pkg/lib.py, marker above src) gives 0 importers; the docs do not list this yet. Not probed: a .ts file importing a .js target, and a symlinked target spelled relative to a folder below the marker root.
