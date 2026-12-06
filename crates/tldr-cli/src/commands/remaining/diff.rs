@@ -4237,8 +4237,9 @@ fn is_tool_data(name: &std::ffi::OsStr) -> bool {
 /// comparison of the other files), so both see the same entries.
 ///
 /// A real folder is read once, at its own path. A link to a folder is followed only
-/// when its canonical target lies outside the compared folder and has not been
-/// walked yet; any other folder link (to a folder inside the tree, above it, or
+/// when its canonical target lies outside the compared folder (or inside tool data,
+/// which the walk skips) and has not been walked yet; any other folder link (to a
+/// folder inside the tree, above it, or
 /// already walked) is not followed and is reported as a `FolderLink` entry, which
 /// the comparison matches by where the link points. Every folder is therefore read
 /// at most once, however many links lead to it (pnpm's `node_modules` links each
@@ -4282,8 +4283,12 @@ fn walk_tree_folder(root: &Path, current: &Path, walk: &mut TreeWalk) -> Result<
         if file_type.is_dir() || target.as_ref().is_some_and(|m| m.is_dir()) {
             let canonical = canonical_dir(&path);
             if file_type.is_symlink() {
-                if walk.visited.contains(&canonical) || canonical.starts_with(&walk.canonical_root)
-                {
+                // why: the walk skips tool data by name, so a link into it is the only
+                // route to those files; not following it would hide their differences.
+                let walked_in_place = canonical
+                    .strip_prefix(&walk.canonical_root)
+                    .is_ok_and(|inside| !inside.iter().any(is_tool_data));
+                if walk.visited.contains(&canonical) || walked_in_place {
                     walk.entries.push(WalkEntry {
                         rel,
                         path,

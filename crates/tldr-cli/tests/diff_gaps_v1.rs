@@ -754,6 +754,22 @@ mod symlinks {
         }
     }
 
+    /// The walk skips tool data (`.git`, ...), so a link into it is followed: its target
+    /// is the same path on both sides, but the files behind it differ.
+    #[test]
+    fn a_link_into_skipped_tool_data_compares_the_files_behind_it() {
+        let d = TempDir::new().expect("tempdir");
+        for (name, text) in [("a", "one\n"), ("b", "two\n")] {
+            write(d.path(), &format!("{name}/.git/hooks/doc.md"), text);
+            symlink(".git/hooks", d.path().join(name).join("hooks")).expect("link");
+        }
+        let (a, b) = (side(&d, "a"), side(&d, "b"));
+        for g in LEVELS {
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_eq!(listed(&v, g), vec!["hooks/doc.md"], "-g {g}: {v}");
+        }
+    }
+
     /// A folder link given as an absolute path into its own tree names a different
     /// path on each side, but the same place inside the tree: equal.
     #[test]

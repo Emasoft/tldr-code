@@ -233,8 +233,8 @@ layout. A file directly in the root folder belongs to no layer.
 
 Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
 `.tldr`, `__pycache__`, `.DS_Store`) are ignored. Every other folder is read
-once. A link to a folder is followed only when that folder lies outside the compared one, is not
-above it, and has not been read yet. Any other folder link, and a broken symlink, is one entry
+once. A link to a folder is followed only when that folder lies outside the compared one (or in
+ignored data), is not above it, and has not been read yet. Any other folder link, and a broken symlink, is one entry
 compared by where it points, so a link on one side and a real copy of the folder on the other
 side differ. When files fall back differently, `fallback_granularity` lists each value used, for
 example `line,token`.
