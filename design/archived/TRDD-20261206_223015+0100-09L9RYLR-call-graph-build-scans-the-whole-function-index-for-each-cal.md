@@ -1,10 +1,10 @@
 ---
 trdd-id: 09L9RYLR
 title: Call graph build scans the whole function index for each call
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T22:30:15+0100
-updated: 2026-12-06T23:33:50+0100
+updated: 2026-12-06T23:36:25+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,7 +24,8 @@ Profiling after 85b5333b (tldr calls on a Python tree of 3.9.9 janitor scripts, 
 ## Approval log
 
 - 2026-12-06T22:30:15+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T23:36:25+0100 — COMPLETE by main-agent@tldr-code. fixed in 4673d923; speed change, checked by identical output.
 
 ## Acceptance
 
-- [ ] Fixed, with a test that fails before the fix or a stated reason there is none
+- [x] Fixed, with a test that fails before the fix or a stated reason there is none
