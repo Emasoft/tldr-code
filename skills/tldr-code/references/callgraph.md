@@ -261,7 +261,8 @@ tldr hubs src/ --threshold 0.6
   importers; change-impact still covers the file's own package, named in its `root` field
   (except a PATH that is the filesystem root, the home folder or a system temp folder: the
   marker folder then stays the root). Otherwise the nearest marker folder is the scanned
-  root, so importers outside PATH are still found.
+  root, so importers outside PATH are still found. Without `--quick`, a file in a large package
+  can take minutes.
 - Refused roots, for any target: when the FINAL scan root (the current
   directory, the file's folder or a marker folder) is the filesystem root, the
   home folder or a system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`,

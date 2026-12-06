@@ -1552,6 +1552,17 @@ pub fn format_whatbreaks_text(
                 "0 test files".to_string()
             }
         ));
+        // TRDD-P0NWECVB: the importers above may cover a whole workspace while the tests
+        // come from the file's own package; say so, or the count reads as complete.
+        let impact_root = report
+            .sub_results
+            .get("change-impact")
+            .and_then(|r| r.data.as_ref())
+            .and_then(|data| data.get("root"))
+            .and_then(|root| root.as_str());
+        if let Some(root) = impact_root {
+            output.push_str(&format!("  (tests searched only in {root})\n"));
+        }
     }
 
     output.push('\n');

@@ -954,8 +954,8 @@
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for
-  the one name. `tldr calls` output is byte-identical on three Rust trees and one Python tree; the
-  Rust one took 13 s instead of 37 s (debug build). Call graphs of large projects are still slow.
+  the one name. `tldr calls` output is byte-identical on three Rust trees and one Python tree;
+  `crates/tldr-core/src/callgraph` took 13 s instead of 37 s (debug build). Call graphs of large projects are still slow.
 - **`tldr whatbreaks` finds the importers of a Rust file** (whatbreaks-rust-v1, TRDD-PVG9CZPB,
   `crates/tldr-core/src/analysis/importers/rust_use.rs`). `mod x;` and `use` or inline paths through
   `crate::`, `self::`, `super::` or the library name now count; before, the answer was 0 importers.

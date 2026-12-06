@@ -763,6 +763,22 @@ fn g_change_impact_stays_in_the_files_own_project() {
         Some(1),
         "{json}"
     );
+    let r = run(
+        &[
+            "whatbreaks",
+            "packages/core/src/index.ts",
+            ".",
+            "-f",
+            "text",
+        ],
+        &m.ws,
+        &[],
+    );
+    let line = format!(
+        "(tests searched only in {})",
+        m.ws.join("packages/core").display()
+    );
+    assert!(r.stdout.contains(&line), "{}", r.stdout);
     // Not widened: no `root`, as before.
     let r = run(
         &["whatbreaks", "packages/core/src/index.ts", "-f", "json"],
