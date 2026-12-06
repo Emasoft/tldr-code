@@ -315,6 +315,7 @@ fn bug13_method_infos_have_line_end() {
 // BUG-15: semantic + search total_results populated
 // =============================================================================
 
+#[cfg(feature = "semantic")]
 #[test]
 #[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn bug15_semantic_total_results_populated() {
