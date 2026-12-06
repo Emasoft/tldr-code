@@ -71,6 +71,13 @@ pub enum RemainingError {
     )]
     TargetOutsideRoot { target: String, root: PathBuf },
 
+    /// The final scan root of a whatbreaks FILE target is the filesystem
+    /// root, the home folder or a system temp folder (whatbreaks-broad-root-v1,
+    /// TRDD-3PPUWCSL). Exit code 2: refused before any scan, because walking
+    /// such a folder whole is never what the user meant.
+    #[error("{message}")]
+    RootTooBroad { message: String },
+
     /// IO error.
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
@@ -163,6 +170,13 @@ impl RemainingError {
         }
     }
 
+    /// Create a RootTooBroad error (exit 2) with a full user-facing message.
+    pub fn root_too_broad(message: impl Into<String>) -> Self {
+        Self::RootTooBroad {
+            message: message.into(),
+        }
+    }
+
     /// Get the appropriate exit code for this error.
     ///
     /// med-low-schema-cleanup-v1 (N9): standardized the
@@ -194,6 +208,8 @@ impl RemainingError {
             // whatbreaks-root-v1 (issue #22): a file target outside an
             // explicit PATH is a usage error, not an analysis failure.
             Self::TargetOutsideRoot { .. } => 2,
+            // whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): refused before any scan.
+            Self::RootTooBroad { .. } => 2,
             _ => 1, // General error
         }
     }

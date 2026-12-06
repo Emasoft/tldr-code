@@ -57,9 +57,13 @@ pub struct WhatbreaksArgs {
     /// Target to analyze (function name, file path, or module name)
     pub target: String,
     /// Project root directory (default: the current directory). When PATH is
-    /// given, a file TARGET must lie inside it, else exit 2. When PATH is
-    /// omitted and the file TARGET lies outside the current directory, the
-    /// target's own project root (else its folder) is analyzed.
+    /// given, a file TARGET must lie inside it, else exit 2. PATH only checks
+    /// containment: a project marker (package.json, pyproject.toml, .git, ...)
+    /// above PATH still sets the scanned root. When PATH is omitted and the
+    /// file TARGET lies outside the current directory, the target's own
+    /// project root (else its folder) is analyzed. For a file TARGET a final
+    /// root that is the filesystem root, the home folder or a system temp
+    /// folder is refused (exit 2) unless PATH itself names that folder.
     pub path: Option<PathBuf>,
 
     /// Force target type (overrides auto-detection)
@@ -174,6 +178,12 @@ impl WhatbreaksArgs {
     ///
     /// Insideness compares canonicalized paths, so symlinks and `/tmp` versus
     /// `/private/tmp` spellings are equal.
+    ///
+    /// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): for an existing file target,
+    /// the FINAL root (cwd, parent folder or marker folder, with or without
+    /// PATH) is refused with exit 2 when it is the filesystem root, the home
+    /// folder or a system temp folder, unless an explicit PATH names that
+    /// folder itself; see [`Self::refuse_broad_root`].
     fn resolve_root(&self, base: &Path) -> Result<Resolved> {
         let unchanged = |root: PathBuf| Resolved {
             root,
@@ -206,16 +216,36 @@ impl WhatbreaksArgs {
             })
             .is_some_and(|spelled| spelled.starts_with(&canon_base));
         if canon_file.starts_with(&canon_base) || spelled_inside {
-            return Ok(unchanged(self.analysis_root(base)));
+            let (root, from_marker) = self.analysis_root(base);
+            self.refuse_broad_root(&root, from_marker)?;
+            // whatbreaks-importers-v1: a marker root above the cwd (or PATH)
+            // makes a relative spelling relative to the wrong folder; pass the
+            // file by its canonical absolute path then, so the analysis finds
+            // the file and not a same-named one under the root.
+            let same_file = root
+                .join(&self.target)
+                .canonicalize()
+                .is_ok_and(|joined| joined == canon_file);
+            if same_file || Path::new(&self.target).is_absolute() {
+                return Ok(unchanged(root));
+            }
+            return Ok(Resolved {
+                root,
+                target: canon_file.to_string_lossy().into_owned(),
+                note_root: None,
+            });
         }
         if let Some(path) = &self.path {
             return Err(
                 RemainingError::target_outside_root(self.target.clone(), path.clone()).into(),
             );
         }
-        let root = explain_project_root_marker(&canon_file)
+        let marker_root = explain_project_root_marker(&canon_file);
+        let from_marker = marker_root.is_some();
+        let root = marker_root
             .or_else(|| canon_file.parent().map(Path::to_path_buf))
             .unwrap_or_else(|| canon_base.clone());
+        self.refuse_broad_root(&root, from_marker)?;
         Ok(Resolved {
             note_root: Some(root.clone()),
             root,
@@ -223,16 +253,56 @@ impl WhatbreaksArgs {
         })
     }
 
+    /// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): refuse a FINAL scan root that
+    /// is the filesystem root, the home folder or a system temp folder, however
+    /// it was chosen (the cwd, the file's parent folder, or a project marker).
+    /// Walking one of those whole scans unrelated projects and can run for
+    /// minutes. Exit 2, before any output.
+    ///
+    /// One exception: an explicit PATH that itself names that folder is the
+    /// user's choice. A PATH BELOW a marker folder is not: the marker still sets
+    /// the root, so the message then names the marker folder and says that only
+    /// PATH naming that folder itself gets past the refusal.
+    fn refuse_broad_root(&self, root: &Path, from_marker: bool) -> Result<()> {
+        let Some(kind) = broad_root_kind(root) else {
+            return Ok(());
+        };
+        if let Some(path) = &self.path {
+            if same_folder(path, root) {
+                return Ok(());
+            }
+        }
+        let root = canonical_or_raw(root);
+        let root = root.as_path();
+        let message = if from_marker {
+            format!(
+                "target '{}' belongs to a project whose marker file sits in {}, which is {}; the project marker sets the scan root, so scanning it whole is refused (a PATH below it does not change that). Move the project into its own folder, remove the marker, or name that folder itself as PATH to scan it whole",
+                self.target,
+                root.display(),
+                kind
+            )
+        } else {
+            format!(
+                "target '{}' would be analyzed with {} as the project root, which is {}; scanning it whole is refused. Pass PATH naming the project folder to scan",
+                self.target,
+                root.display(),
+                kind
+            )
+        };
+        Err(RemainingError::root_too_broad(message).into())
+    }
+
     /// doc-target-whatbreaks-v1: the directory the analysis walks for a file
-    /// target inside `base`.
+    /// target inside `base`, and whether a project marker chose it.
     ///
     /// When `target` resolves to an EXISTING FILE (absolute, or relative to
     /// `base`), the walk is scoped to that file's marker-based project root
     /// (`explain_project_root_marker`, the same detection `explain`/`impact`
     /// use). When no project marker exists in any ancestor — or the target is
     /// not an existing file (function/module names) — `base` is kept, so
-    /// pre-fix behavior is byte-identical for those cases.
-    fn analysis_root(&self, base: &Path) -> PathBuf {
+    /// pre-fix behavior is byte-identical for those cases. PATH only checks
+    /// containment: a marker above PATH still sets the root.
+    fn analysis_root(&self, base: &Path) -> (PathBuf, bool) {
         let target_path = if Path::new(&self.target).is_absolute() {
             PathBuf::from(&self.target)
         } else {
@@ -240,11 +310,47 @@ impl WhatbreaksArgs {
         };
         if target_path.is_file() {
             if let Some(root) = explain_project_root_marker(&target_path) {
-                return root;
+                return (root, true);
             }
         }
-        base.to_path_buf()
+        (base.to_path_buf(), false)
     }
+}
+
+/// Canonical form for comparing folders (symlinks, `/tmp` versus
+/// `/private/tmp`); the raw path when it cannot be resolved.
+fn canonical_or_raw(p: &Path) -> PathBuf {
+    p.canonicalize().unwrap_or_else(|_| p.to_path_buf())
+}
+
+fn same_folder(a: &Path, b: &Path) -> bool {
+    canonical_or_raw(a) == canonical_or_raw(b)
+}
+
+/// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): what makes `dir` too broad to
+/// scan whole, if anything: the filesystem root, the home folder, or a system
+/// temp folder (`/tmp`, `/private/tmp`, `/var/tmp`, `std::env::temp_dir()`),
+/// all compared canonicalized. Subfolders of them are fine.
+fn broad_root_kind(dir: &Path) -> Option<&'static str> {
+    let canon = canonical_or_raw(dir);
+    if canon.parent().is_none() {
+        return Some("the filesystem root");
+    }
+    if let Some(home) = dirs::home_dir() {
+        if canon == canonical_or_raw(&home) {
+            return Some("the home folder");
+        }
+    }
+    let temps = [
+        PathBuf::from("/tmp"),
+        PathBuf::from("/private/tmp"),
+        PathBuf::from("/var/tmp"),
+        std::env::temp_dir(),
+    ];
+    if temps.iter().any(|t| canon == canonical_or_raw(t)) {
+        return Some("a system temp folder");
+    }
+    None
 }
 
 /// whatbreaks-root-v1 (issue #22): one stderr line when the root was chosen
@@ -260,4 +366,36 @@ fn note_outside_cwd(target: &str, root: &Path, quiet: bool) {
         target,
         root.display()
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn broad_root_kind_flags_root_and_system_temp_folders() {
+        assert_eq!(broad_root_kind(Path::new("/")), Some("the filesystem root"));
+        for tmp in ["/tmp", "/private/tmp", "/var/tmp"] {
+            if Path::new(tmp).exists() {
+                assert_eq!(
+                    broad_root_kind(Path::new(tmp)),
+                    Some("a system temp folder"),
+                    "{tmp}"
+                );
+            }
+        }
+        assert_eq!(
+            broad_root_kind(&std::env::temp_dir()),
+            Some("a system temp folder")
+        );
+    }
+
+    #[test]
+    fn broad_root_kind_allows_subfolders() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        assert_eq!(broad_root_kind(dir.path()), None);
+        if let Some(home) = dirs::home_dir() {
+            assert_eq!(broad_root_kind(&home), Some("the home folder"));
+        }
+    }
 }

@@ -110,8 +110,8 @@ fn s(p: &Path) -> &str {
 /// The analysis really ran against a root that holds the target: no
 /// "Path traversal" warning anywhere, and change-impact saw the target at
 /// `changed` (its path relative to the analysis root). The importer count is
-/// not asserted: relative TypeScript imports against a dotted module name are
-/// a separate importers limitation, not this fix.
+/// not asserted here (see whatbreaks_importers_v1.rs for relative-import
+/// resolution).
 fn assert_scoped(r: &Run, json: &Value, changed: &str) {
     assert!(
         !r.stdout.contains("Path traversal") && !r.stderr.contains("Path traversal"),
@@ -142,7 +142,9 @@ fn c_outside_target_no_marker_uses_parent_folder() {
     assert_eq!(json["summary"]["importer_count"], 1, "{json}");
 }
 
-/// C, marker: root is the marker root (`a`), importer found.
+/// C, marker: root is the marker root (`a`). Only the root and the change-impact
+/// leg are asserted here; the importer count for this layout is asserted in
+/// whatbreaks_importers_v1.rs (outside_target_with_marker_finds_importer).
 #[test]
 fn c_outside_target_with_marker_uses_marker_root() {
     let fx = fixture(true);
@@ -397,4 +399,185 @@ fn b_and_e_file_symlink_inside_is_inside() {
         &[],
     );
     assert_eq!(r.code, Some(0), "{}", r.stderr);
+}
+
+// ---------------------------------------------------------------- broad roots
+
+/// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): fake HOME and TMPDIR folders for
+/// the child process, so no test ever scans the real ones. `cwd` is a third
+/// folder to run from.
+#[cfg(unix)]
+struct Broad {
+    _top: TempDir,
+    home: PathBuf,
+    tmp: PathBuf,
+    cwd: PathBuf,
+}
+
+#[cfg(unix)]
+fn broad() -> Broad {
+    let top = tempfile::tempdir().expect("tempdir");
+    let mk = |name: &str| {
+        let p = top.path().join(name);
+        fs::create_dir_all(&p).expect("mkdir");
+        p.canonicalize().expect("canonicalize")
+    };
+    Broad {
+        home: mk("home"),
+        tmp: mk("tmp"),
+        cwd: mk("cwd"),
+        _top: top,
+    }
+}
+
+#[cfg(unix)]
+impl Broad {
+    fn envs(&self) -> Vec<(&str, &str)> {
+        vec![("HOME", s(&self.home)), ("TMPDIR", s(&self.tmp))]
+    }
+}
+
+/// Write `lib.ts` + `app.ts` (imports it) directly in `dir`.
+#[cfg(unix)]
+fn write_pair(dir: &Path) {
+    write(
+        dir.join("lib.ts"),
+        "export function betaFn(): number {\n  return 1;\n}\n",
+    );
+    write(
+        dir.join("app.ts"),
+        "import { betaFn } from \"./lib\";\nexport const x = betaFn();\n",
+    );
+}
+
+#[cfg(unix)]
+fn assert_refused(r: &Run) {
+    assert_eq!(r.code, Some(2), "stderr={:?}", r.stderr);
+    assert!(r.stdout.is_empty(), "stdout={:?}", r.stdout);
+}
+
+/// 1a: no PATH, target outside the cwd, its parent folder IS the home folder
+/// or the system temp folder -> exit 2, nothing on stdout, stderr asks for
+/// PATH.
+#[cfg(unix)]
+#[test]
+fn broad_parent_folder_home_or_tmp_is_refused() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        write_pair(dir);
+        let target = dir.join("lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_refused(&r);
+        assert!(r.stderr.contains("PATH"), "{:?}", r.stderr);
+        assert!(r.stderr.contains(s(dir)), "{:?}", r.stderr);
+    }
+}
+
+/// 1a: subfolders of the home and temp folders stay allowed.
+#[cfg(unix)]
+#[test]
+fn broad_subfolder_of_home_or_tmp_is_allowed() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        let sub = dir.join("proj");
+        write_pair(&sub);
+        let target = sub.join("lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_eq!(r.code, Some(0), "{}", r.stderr);
+        let json = json_of(&r, "subfolder");
+        assert_eq!(reported_path(&json), sub, "{json}");
+    }
+}
+
+/// 1a: a project marker whose folder is the home or temp folder makes that
+/// folder the scan root -> refused; the message names the marker folder and
+/// does not advise passing PATH alone (PATH would not move the root).
+#[cfg(unix)]
+#[test]
+fn broad_marker_in_home_or_tmp_is_refused() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        write(dir.join("package.json"), r#"{ "name": "broad" }"#);
+        write_pair(&dir.join("src"));
+        let target = dir.join("src/lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_refused(&r);
+        assert!(r.stderr.contains(s(dir)), "{:?}", r.stderr);
+        assert!(r.stderr.contains("marker"), "{:?}", r.stderr);
+        assert!(!r.stderr.contains("Pass PATH"), "{:?}", r.stderr);
+        assert!(r.stderr.contains("folder itself as PATH"), "{:?}", r.stderr);
+    }
+}
+
+/// 1a: the same marker, with an explicit PATH BELOW the marker folder (the
+/// marker still sets the root): refused.
+#[cfg(unix)]
+#[test]
+fn broad_marker_above_explicit_path_is_refused() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        write(dir.join("package.json"), r#"{ "name": "broad" }"#);
+        write_pair(&dir.join("src"));
+        let below = dir.join("src");
+        let target = below.join("lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), s(&below), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_refused(&r);
+        assert!(r.stderr.contains(s(dir)), "{:?}", r.stderr);
+    }
+}
+
+/// 1a exception: an explicit PATH that itself names the home or temp folder
+/// is the user's choice and is allowed (with or without a marker there).
+#[cfg(unix)]
+#[test]
+fn broad_explicit_path_naming_the_folder_is_allowed() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        write_pair(dir);
+        let target = dir.join("lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), s(dir), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_eq!(r.code, Some(0), "{}", r.stderr);
+        write(dir.join("package.json"), r#"{ "name": "broad" }"#);
+        let r = run(
+            &["whatbreaks", s(&target), s(dir), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_eq!(r.code, Some(0), "marker + PATH: {}", r.stderr);
+    }
+}
+
+/// 1a: no PATH, the target is INSIDE the cwd, and the cwd is the home folder
+/// (so the cwd would be scanned whole): refused too.
+#[cfg(unix)]
+#[test]
+fn broad_cwd_is_home_without_path_is_refused() {
+    let fx = broad();
+    write_pair(&fx.home);
+    let r = run(
+        &["whatbreaks", "lib.ts", "-f", "json"],
+        &fx.home,
+        &fx.envs(),
+    );
+    assert_refused(&r);
 }
