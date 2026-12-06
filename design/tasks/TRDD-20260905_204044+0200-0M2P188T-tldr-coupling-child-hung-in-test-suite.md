@@ -1,13 +1,14 @@
 ---
 trdd-id: 0M2P188T
 title: tldr coupling child hung 30 CPU-minutes once inside the test suite
-column: planned
+column: dev
 created: 2026-09-05T20:40:44+0200
-updated: 2026-09-06T03:48:21+0200
+updated: 2026-12-06T21:16:16+0100
 current-owner: codebase-scan-2026-09-05
 task-type: bugfix
 min-approval-requirement: user
 labels: [scan-2026-09-05, hang]
+status: tasked
 ---
 
 # tldr coupling child hung 30 CPU-minutes once inside the test suite
