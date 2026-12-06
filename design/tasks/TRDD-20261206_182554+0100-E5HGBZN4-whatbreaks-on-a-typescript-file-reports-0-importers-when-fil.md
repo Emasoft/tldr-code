@@ -1,10 +1,10 @@
 ---
 trdd-id: E5HGBZN4
 title: whatbreaks on a TypeScript file reports 0 importers when files import it by relative path
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T18:25:54+0100
-updated: 2026-12-06T18:25:54+0100
+updated: 2026-12-06T19:05:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

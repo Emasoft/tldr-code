@@ -4,7 +4,7 @@ title: diff on directories can report identical when Markdown, JSON or YAML file
 column: todo
 status: tasked
 created: 2026-12-06T18:57:45+0100
-updated: 2026-12-06T18:57:45+0100
+updated: 2026-12-06T19:05:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ Left by issue 32 (f35c3558). 1) -g class, file and module collect only SOURCE_EX
 ## Approval log
 
 - 2026-12-06T18:57:45+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Acceptance checklist
+
+- [ ] Folders differing only in a file type outside SOURCE_EXTENSIONS are not identical true
