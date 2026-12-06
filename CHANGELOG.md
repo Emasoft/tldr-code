@@ -964,6 +964,12 @@
   `crates/tldr-cli/src/commands/bugbot/changes.rs`). Before, only the one at the repository root was
   read, so a crate's own file was ignored without a word. For files under the subfolder its patterns
   win over the root's, also `!pattern`. A `.tldrignore` in any other folder is still not read.
+- **Security scans no longer hide what they left out** (security-scope-v2, TRDD-B5FGPV7M).
+  - `tldr vuln` and `tldr secure` on a folder of several languages scan only the detected one. They
+    now name the others in `warnings`, with file counts and the `--lang` to pass.
+  - The MCP tools and daemon routes that scan for vulnerabilities count an unreadable subfolder as one
+    skipped entry and name it. The `vuln` and `secure` commands still do not.
+  - An unknown `vuln_type` is an error in MCP and the daemon; it used to mean no filter.
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for

@@ -221,11 +221,17 @@ fn extract_findings(report: &SecureReport) -> Vec<SecureFinding> {
     findings
 }
 
-/// Warnings of the vulnerability half: why it failed, or what it skipped or
-/// could not analyze. A vulnerability scan that analyzed nothing must not read as
-/// a clean one.
-fn collect_warnings(report: &SecureReport) -> Vec<String> {
+/// Warnings of the report: why the secrets half failed, and why the vulnerability
+/// half failed or what it skipped or could not analyze. A half that failed, or a
+/// vulnerability scan that analyzed nothing, must not read as a clean one.
+pub(super) fn collect_warnings(report: &SecureReport) -> Vec<String> {
     let mut warnings = Vec::new();
+    if let Some(secrets_result) = report.sub_results.get("secrets") {
+        if !secrets_result.success {
+            let why = secrets_result.error.as_deref().unwrap_or("it failed");
+            warnings.push(format!("secrets scan did not run: {why}"));
+        }
+    }
     if let Some(vuln_result) = report.sub_results.get("vulnerabilities") {
         if !vuln_result.success {
             let why = vuln_result.error.as_deref().unwrap_or("it failed");

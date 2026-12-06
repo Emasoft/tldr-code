@@ -214,9 +214,20 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     // and behavioral match Python grammar nodes, the unsafe/pointer/bounds
     // scanners are Rust-only (a data-format folder holding Python and Rust
     // constructs gave no finding from any of them).
+    let mut left_out = super::vuln::LeftOut::new();
     let candidate_files = match effective_lang {
         Some(l) if args.path.is_dir() && !super::vuln::is_natively_analyzed(l) => Vec::new(),
-        _ => collect_files(&args.path, effective_lang, args.no_default_ignore)?,
+        _ => collect_files(
+            &args.path,
+            effective_lang,
+            args.no_default_ignore,
+            // The tally is only used for an autodetected folder language.
+            if args.lang.is_none() && args.path.is_dir() {
+                Some(&mut left_out)
+            } else {
+                None
+            },
+        )?,
     };
 
     // SECURE-UTF8-TOLERANCE-V1: pre-filter for UTF-8 validity ONCE up front.
@@ -247,6 +258,11 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
             super::vuln::NOTHING_SCANNED,
             candidate_files.len()
         ));
+    }
+    // A folder scanned as its autodetected language: name the other covered
+    // languages it left out, with counts. The scan is not widened.
+    if args.lang.is_none() && args.path.is_dir() {
+        warnings.extend(super::vuln::left_out_warnings(effective_lang, &left_out));
     }
 
     // Run sub-analyses and collect findings
@@ -328,11 +344,13 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Collect supported files to analyze.
+/// Collect supported files to analyze. A covered-language file of another
+/// language than `lang` is counted in `left_out` (see `vuln::left_out_warnings`).
 fn collect_files(
     path: &Path,
     lang: Option<Language>,
     no_default_ignore: bool,
+    mut left_out: Option<&mut super::vuln::LeftOut>,
 ) -> RemainingResult<Vec<PathBuf>> {
     let mut files = Vec::new();
 
@@ -348,8 +366,32 @@ fn collect_files(
         }
         for entry in walker.iter() {
             let p = entry.path();
-            if p.is_file() && is_supported_secure_file(p, lang) {
+            if !p.is_file() {
+                continue;
+            }
+            // An extensionless file is sniffed once; the language is reused for
+            // the left-out tally.
+            let extensionless = p.extension().is_none();
+            let sniffed = if extensionless {
+                tldr_core::security::vuln::taint_file_language(p)
+            } else {
+                None
+            };
+            let supported = if extensionless {
+                super::vuln::extensionless_supported(sniffed, lang)
+            } else {
+                is_supported_secure_file(p, lang)
+            };
+            if supported {
                 files.push(p.to_path_buf());
+            } else if let Some(left_out) = left_out.as_mut() {
+                // Skipped when the language was chosen with `--lang`.
+                let other = if extensionless {
+                    sniffed
+                } else {
+                    Language::from_path(p)
+                };
+                super::vuln::tally_left_out(other, left_out);
             }
         }
     }
@@ -372,13 +414,10 @@ fn is_supported_secure_file(path: &std::path::Path, lang: Option<Language>) -> b
         // (TRDD-78RN8MQH). With no `--lang` any covered language does, the
         // same rule as a single file (`resolve_taint_language`).
         None => {
-            return match tldr_core::security::vuln::taint_file_language(path) {
-                Some(l) => match lang {
-                    Some(want) => want == l,
-                    None => super::vuln::is_natively_analyzed(l),
-                },
-                None => false,
-            }
+            return super::vuln::extensionless_supported(
+                tldr_core::security::vuln::taint_file_language(path),
+                lang,
+            )
         }
     };
     match lang {
@@ -1495,7 +1534,7 @@ def read_file():
         create_test_file(&temp, "lib.rs", "fn main() {}");
         create_test_file(&temp, "notes.txt", "ignore");
 
-        let files = collect_files(temp.path(), None, false).unwrap();
+        let files = collect_files(temp.path(), None, false, None).unwrap();
         assert!(files.iter().any(|f| f.ends_with("sample.py")));
         assert!(files.iter().any(|f| f.ends_with("lib.rs")));
         assert!(!files.iter().any(|f| f.ends_with("notes.txt")));

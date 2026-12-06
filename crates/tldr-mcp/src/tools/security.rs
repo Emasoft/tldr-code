@@ -56,14 +56,41 @@ fn parse_language(tool: &str, args: &Value) -> Result<Option<tldr_core::Language
     }
 }
 
+/// The `vuln_type` values `tldr_vuln` accepts (the schema enum).
+const VULN_TYPES: [(&str, tldr_core::VulnType); 6] = [
+    ("SqlInjection", tldr_core::VulnType::SqlInjection),
+    ("Xss", tldr_core::VulnType::Xss),
+    ("CommandInjection", tldr_core::VulnType::CommandInjection),
+    ("PathTraversal", tldr_core::VulnType::PathTraversal),
+    ("Ssrf", tldr_core::VulnType::Ssrf),
+    ("Deserialization", tldr_core::VulnType::Deserialization),
+];
+
+/// Parse the optional `vuln_type` argument. An unknown value is an error naming
+/// it and listing the valid ones, never silently "no filter" (TRDD-B5FGPV7M).
+fn parse_vuln_type(tool: &str, args: &Value) -> Result<Option<tldr_core::VulnType>, String> {
+    match get_optional_string(args, "vuln_type") {
+        None => Ok(None),
+        Some(s) => VULN_TYPES
+            .iter()
+            .find(|(name, _)| *name == s)
+            .map(|(_, t)| Some(*t))
+            .ok_or_else(|| {
+                let valid: Vec<&str> = VULN_TYPES.iter().map(|(n, _)| *n).collect();
+                format!(
+                    "{tool}: unknown vuln_type {s:?}; valid values: {}",
+                    valid.join(", ")
+                )
+            }),
+    }
+}
+
 /// Handle tldr_vuln tool call
 pub fn handle_vuln(args: Value) -> ToolsCallResult {
     let path = match get_required_string(&args, "path") {
         Ok(p) => p,
         Err(e) => return ToolsCallResult::error(e),
     };
-
-    let vuln_type_str = get_optional_string(&args, "vuln_type");
 
     let path = to_path(&path);
     if !path.exists() {
@@ -80,15 +107,10 @@ pub fn handle_vuln(args: Value) -> ToolsCallResult {
         return ToolsCallResult::error(e);
     }
 
-    let vuln_type = vuln_type_str.and_then(|s| match s.as_str() {
-        "SqlInjection" => Some(tldr_core::VulnType::SqlInjection),
-        "Xss" => Some(tldr_core::VulnType::Xss),
-        "CommandInjection" => Some(tldr_core::VulnType::CommandInjection),
-        "PathTraversal" => Some(tldr_core::VulnType::PathTraversal),
-        "Ssrf" => Some(tldr_core::VulnType::Ssrf),
-        "Deserialization" => Some(tldr_core::VulnType::Deserialization),
-        _ => None,
-    });
+    let vuln_type = match parse_vuln_type("tldr_vuln", &args) {
+        Ok(t) => t,
+        Err(e) => return ToolsCallResult::error(e),
+    };
 
     // The report carries `files_scanned` (analyzed files only), and, when
     // something was skipped or nothing was analyzed, `files_skipped` and
@@ -164,6 +186,37 @@ pub fn handle_api_check(args: Value) -> ToolsCallResult {
     }
 }
 
+/// The `tldr_secure` `security_score`. "incomplete" whenever a half did not run
+/// to the end: the secrets scan failed, or the taint scan analyzed nothing (even
+/// with issues found, the picture is partial), or it skipped files and found no
+/// issue (so "excellent" would read as a clean full scan).
+fn overall_score(
+    total_issues: usize,
+    secrets_ok: bool,
+    vuln_analyzed: bool,
+    vuln_skipped: usize,
+) -> &'static str {
+    if !secrets_ok || !vuln_analyzed || (total_issues == 0 && vuln_skipped > 0) {
+        "incomplete"
+    } else if total_issues == 0 {
+        "excellent"
+    } else if total_issues < 3 {
+        "good"
+    } else if total_issues < 10 {
+        "fair"
+    } else {
+        "needs_attention"
+    }
+}
+
+/// The warning for a failed secrets scan, `None` when it ran.
+fn secrets_failure_warning<T, E: std::fmt::Display>(result: &Result<T, E>) -> Option<String> {
+    result
+        .as_ref()
+        .err()
+        .map(|e| format!("secrets scan did not run: {e}"))
+}
+
 /// Handle tldr_secure tool call (composite security summary)
 pub fn handle_secure(args: Value) -> ToolsCallResult {
     let path = match get_required_string(&args, "path") {
@@ -198,6 +251,8 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
         Ok(report) => warnings.extend(report.warnings.iter().cloned()),
         Err(msg) => warnings.push(format!("{NOTHING_SCANNED} by the taint analysis: {msg}")),
     }
+    // A failed secrets scan is named too, never silent.
+    warnings.extend(secrets_failure_warning(&secrets_result));
 
     let secrets_summary = match &secrets_result {
         Ok(report) => serde_json::json!({
@@ -235,22 +290,12 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
     let vuln_issues = vuln_result.as_ref().map(|r| r.findings.len()).unwrap_or(0);
     let total_issues = secrets_issues + vuln_issues;
 
-    let security_score = if !vuln_analyzed {
-        // The taint half analyzed nothing: whatever the secrets half found, the
-        // overall picture is incomplete.
-        "incomplete"
-    } else if total_issues == 0 && vuln_skipped > 0 {
-        // No issue found, but some files were skipped: not "excellent".
-        "incomplete"
-    } else if total_issues == 0 {
-        "excellent"
-    } else if total_issues < 3 {
-        "good"
-    } else if total_issues < 10 {
-        "fair"
-    } else {
-        "needs_attention"
-    };
+    let security_score = overall_score(
+        total_issues,
+        secrets_result.is_ok(),
+        vuln_analyzed,
+        vuln_skipped,
+    );
 
     let mut value = serde_json::json!({
         "security_score": security_score,
@@ -292,5 +337,31 @@ mod tests {
     fn test_handle_api_check_missing_path() {
         let result = handle_api_check(json!({}));
         assert!(result.is_error == Some(true));
+    }
+
+    /// A failed secrets scan makes the score "incomplete", whatever else it
+    /// found (`scan_secrets` never errors on real input today, so the helper is
+    /// tested directly); the other tiers are unchanged.
+    #[test]
+    fn test_overall_score() {
+        assert_eq!(overall_score(0, false, true, 0), "incomplete");
+        assert_eq!(overall_score(5, false, true, 0), "incomplete");
+        assert_eq!(overall_score(5, true, false, 0), "incomplete");
+        assert_eq!(overall_score(0, true, true, 2), "incomplete");
+        assert_eq!(overall_score(0, true, true, 0), "excellent");
+        assert_eq!(overall_score(2, true, true, 1), "good");
+        assert_eq!(overall_score(9, true, true, 0), "fair");
+        assert_eq!(overall_score(10, true, true, 0), "needs_attention");
+    }
+
+    /// The failed-secrets warning names the error; a scan that ran adds none.
+    #[test]
+    fn test_secrets_failure_warning() {
+        let failed: Result<(), String> = Err("disk on fire".to_string());
+        let warning = secrets_failure_warning(&failed).expect("a failure is named");
+        assert!(warning.contains("disk on fire"), "{warning}");
+        assert!(warning.contains("secrets scan did not run"), "{warning}");
+        let ok: Result<(), String> = Ok(());
+        assert!(secrets_failure_warning(&ok).is_none());
     }
 }

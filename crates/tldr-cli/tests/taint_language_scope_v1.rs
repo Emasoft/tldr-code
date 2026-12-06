@@ -396,6 +396,80 @@ fn folder_with_only_a_node_shebang_script_scans_it() {
     assert!(!has_nothing_scanned_warning(&json_of(&s)), "{}", s.stdout);
 }
 
+fn mixed_language_dir() -> tempfile::TempDir {
+    let dir = tempdir().expect("tempdir");
+    // Python is the majority (autodetected); one Rust and two Go files are
+    // covered languages the scan leaves out.
+    write_file(&dir.path().join("a.py"), PY_VULN);
+    write_file(&dir.path().join("b.py"), PY_VULN);
+    write_file(&dir.path().join("c.py"), PY_VULN);
+    write_file(&dir.path().join("lib.rs"), "pub fn f() {}\n");
+    write_file(&dir.path().join("x.go"), "package main\nfunc main() {}\n");
+    write_file(&dir.path().join("y.go"), "package main\nfunc f() {}\n");
+    dir
+}
+
+/// With no `--lang`, only the detected language is scanned; the report names the
+/// covered languages it left out, with file counts (the scan is not widened).
+#[test]
+fn mixed_language_folder_names_the_languages_it_left_out() {
+    let dir = mixed_language_dir();
+
+    let v = run(&["vuln"], dir.path(), &[]);
+    assert_eq!(v.code, 0, "{}", v.stderr);
+    let vr = json_of(&v);
+    assert_eq!(vr["files_scanned"], 3, "the scan must not be widened: {vr}");
+    let warnings = warnings_of(&vr);
+    for expected in ["1 rust file", "2 go file", "python", "--lang"] {
+        assert!(
+            warnings.iter().any(|w| w.contains(expected)),
+            "a warning must contain {expected:?}: {vr}"
+        );
+    }
+    assert!(!has_nothing_scanned_warning(&vr), "{vr}");
+
+    let s = run(&["secure"], dir.path(), &[]);
+    assert_eq!(s.code, 0, "{}", s.stderr);
+    let sr = json_of(&s);
+    let warnings = warnings_of(&sr);
+    for expected in ["1 rust file", "2 go file", "python"] {
+        assert!(
+            warnings.iter().any(|w| w.contains(expected)),
+            "secure: a warning must contain {expected:?}: {sr}"
+        );
+    }
+}
+
+/// An explicit `--lang` is the user's choice: nothing is "left out". A folder of
+/// one language has nothing to name either.
+#[test]
+fn no_left_out_warning_with_explicit_lang_or_a_single_language() {
+    let dir = mixed_language_dir();
+    for cmd in ["vuln", "secure"] {
+        let r = run(&[cmd], dir.path(), &["--lang", "python"]);
+        assert_eq!(r.code, 0, "{cmd}: {}", r.stderr);
+        assert!(
+            !warnings_of(&json_of(&r))
+                .iter()
+                .any(|w| w.contains("Not scanned")),
+            "{cmd} --lang python: {}",
+            r.stdout
+        );
+    }
+    let only = tempdir().expect("tempdir");
+    write_file(&only.path().join("a.py"), PY_VULN);
+    for cmd in ["vuln", "secure"] {
+        let r = run(&[cmd], only.path(), &[]);
+        assert!(
+            !warnings_of(&json_of(&r))
+                .iter()
+                .any(|w| w.contains("Not scanned")),
+            "{cmd} single language: {}",
+            r.stdout
+        );
+    }
+}
+
 /// SARIF of a scan that analyzed nothing carries the warning as an invocation
 /// toolExecutionNotification (SARIF 2.1.0); a normal scan has no invocations.
 #[test]

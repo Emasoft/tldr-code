@@ -148,6 +148,7 @@ impl VulnArgs {
         // has nothing the engine can analyze: collect nothing, so
         // `files_scanned` stays 0 instead of counting no-op scans.
         let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
+        let mut left_out = LeftOut::new();
         let files = match effective_lang {
             Some(l) if self.path.is_dir() && !is_natively_analyzed(l) => Vec::new(),
             _ => collect_files(
@@ -155,6 +156,12 @@ impl VulnArgs {
                 effective_lang,
                 self.no_default_ignore,
                 &mut oversized,
+                // The tally is only used for an autodetected folder language.
+                if self.lang.is_none() && self.path.is_dir() {
+                    Some(&mut left_out)
+                } else {
+                    None
+                },
             )?,
         };
 
@@ -168,6 +175,11 @@ impl VulnArgs {
         let mut warnings: Vec<String> = Vec::new();
         if files.is_empty() && oversized.is_empty() {
             warnings.push(nothing_scanned_warning(&self.path, effective_lang));
+        }
+        // A folder scanned as its autodetected language: name the other covered
+        // languages it left out, with counts. The scan is not widened.
+        if self.lang.is_none() && self.path.is_dir() {
+            warnings.extend(left_out_warnings(effective_lang, &left_out));
         }
         // A folder walk drops a file over the size cap; say so, as `secure`
         // does, instead of leaving it out of the report silently.
@@ -456,6 +468,49 @@ fn lookup_enclosing_function(module: &tldr_core::types::ModuleInfo, line: u32) -
 // File Collection
 // =============================================================================
 
+/// Covered-language files a folder scan left out because it was narrowed to
+/// another language: language name -> file count.
+pub(super) type LeftOut = std::collections::BTreeMap<String, usize>;
+
+/// Count a file of covered language `l` (if any) as left out.
+pub(super) fn tally_left_out(l: Option<Language>, left_out: &mut LeftOut) {
+    if let Some(l) = l.filter(|l| is_natively_analyzed(*l)) {
+        *left_out.entry(l.as_str().to_string()).or_insert(0) += 1;
+    }
+}
+
+/// Whether an extensionless file whose sniffed language is `l` is scanned for
+/// `lang`: with `--lang`, only that language; with none, any covered language
+/// (the same rule as a single file).
+pub(super) fn extensionless_supported(l: Option<Language>, lang: Option<Language>) -> bool {
+    match l {
+        Some(l) => match lang {
+            Some(want) => want == l,
+            None => is_natively_analyzed(l),
+        },
+        None => false,
+    }
+}
+
+/// One warning per covered language the scan left out, with its file count. Only
+/// for a folder scanned as `scanned` because the language was autodetected: with
+/// an explicit `--lang` the choice is the user's. The scan is NOT widened.
+pub(super) fn left_out_warnings(scanned: Option<Language>, left_out: &LeftOut) -> Vec<String> {
+    let Some(scanned) = scanned else {
+        return Vec::new();
+    };
+    left_out
+        .iter()
+        .map(|(lang, n)| {
+            format!(
+                "Not scanned: {n} {lang} file(s); the folder was scanned as {} (autodetected), \
+                 pass --lang {lang} to scan them",
+                scanned.as_str()
+            )
+        })
+        .collect()
+}
+
 /// Collect supported source files to analyze. A file in a folder walk that is
 /// over the size cap is not returned but recorded in `oversized` (path, size),
 /// so the caller can report it as skipped instead of dropping it silently.
@@ -464,6 +519,7 @@ fn collect_files(
     lang: Option<Language>,
     no_default_ignore: bool,
     oversized: &mut Vec<(PathBuf, u64)>,
+    mut left_out: Option<&mut LeftOut>,
 ) -> Result<Vec<PathBuf>, RemainingError> {
     let mut files = Vec::new();
 
@@ -486,16 +542,43 @@ fn collect_files(
         }
         for entry in walker.iter() {
             let entry_path = entry.path();
-            if entry_path.is_file() && is_supported_source_file(entry_path, lang) {
-                // Per-file size cap — an oversized file can stall
-                // the parser, but the total file count is not
-                // capped.
-                if let Ok(metadata) = fs::metadata(entry_path) {
-                    if metadata.len() <= MAX_FILE_SIZE {
-                        files.push(entry_path.to_path_buf());
+            if !entry_path.is_file() {
+                continue;
+            }
+            // An extensionless file is sniffed once; the language is reused for
+            // the left-out tally.
+            let extensionless = entry_path.extension().is_none();
+            let sniffed = if extensionless {
+                tldr_core::security::vuln::taint_file_language(entry_path)
+            } else {
+                None
+            };
+            let supported = if extensionless {
+                extensionless_supported(sniffed, lang)
+            } else {
+                is_supported_source_file(entry_path, lang)
+            };
+            if !supported {
+                // Not the scanned language: if it is another covered one, the
+                // report names it (a folder scanned as one language). Skipped
+                // when the language was chosen with `--lang`.
+                if let Some(left_out) = left_out.as_mut() {
+                    let other = if extensionless {
+                        sniffed
                     } else {
-                        oversized.push((entry_path.to_path_buf(), metadata.len()));
-                    }
+                        Language::from_path(entry_path)
+                    };
+                    tally_left_out(other, left_out);
+                }
+                continue;
+            }
+            // Per-file size cap — an oversized file can stall the parser, but
+            // the total file count is not capped.
+            if let Ok(metadata) = fs::metadata(entry_path) {
+                if metadata.len() <= MAX_FILE_SIZE {
+                    files.push(entry_path.to_path_buf());
+                } else {
+                    oversized.push((entry_path.to_path_buf(), metadata.len()));
                 }
             }
         }
@@ -675,13 +758,10 @@ fn is_supported_source_file(path: &Path, lang: Option<Language>) -> bool {
         // counts (TRDD-78RN8MQH). With no `--lang` any covered language does,
         // the same rule as a single file (`resolve_taint_language`).
         None => {
-            return match tldr_core::security::vuln::taint_file_language(path) {
-                Some(l) => match lang {
-                    Some(want) => want == l,
-                    None => is_natively_analyzed(l),
-                },
-                None => false,
-            }
+            return extensionless_supported(
+                tldr_core::security::vuln::taint_file_language(path),
+                lang,
+            )
         }
     };
     match lang {
@@ -1687,7 +1767,7 @@ mod tests {
         std::fs::write(temp.path().join("b.rs"), "fn main() {}").unwrap();
         std::fs::write(temp.path().join("c.txt"), "ignore").unwrap();
 
-        let files = collect_files(temp.path(), None, false, &mut Vec::new()).unwrap();
+        let files = collect_files(temp.path(), None, false, &mut Vec::new(), None).unwrap();
         assert!(files.iter().any(|f| f.ends_with("a.py")));
         assert!(files.iter().any(|f| f.ends_with("b.rs")));
         assert!(!files.iter().any(|f| f.ends_with("c.txt")));

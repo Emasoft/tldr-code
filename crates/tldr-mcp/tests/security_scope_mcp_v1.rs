@@ -260,6 +260,44 @@ fn invalid_language_is_an_error_naming_the_value() {
     assert_eq!(ok["files_scanned"], 1, "{ok}");
 }
 
+/// An unknown `vuln_type` is an error naming it and listing the valid values,
+/// never silently "no filter" (TRDD-B5FGPV7M).
+#[test]
+fn invalid_vuln_type_is_an_error_naming_the_value_and_listing_valid_ones() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "ok.py", PY_VULN);
+    let path = path_arg(tmp.path());
+    let result = handle_vuln(json!({"path": path, "vuln_type": "SqlInjecton"}));
+    assert_eq!(result.is_error, Some(true), "{}", text_of(&result));
+    let message = text_of(&result);
+    assert!(
+        message.contains("SqlInjecton"),
+        "the error must name the bad value: {message}"
+    );
+    for valid in [
+        "SqlInjection",
+        "Xss",
+        "CommandInjection",
+        "PathTraversal",
+        "Ssrf",
+        "Deserialization",
+    ] {
+        assert!(
+            message.contains(valid),
+            "the error must list {valid}: {message}"
+        );
+    }
+    // A valid one still filters.
+    let ok = report_of(&handle_vuln(
+        json!({"path": path, "vuln_type": "CommandInjection"}),
+    ));
+    assert_eq!(ok["files_scanned"], 1, "{ok}");
+    assert!(
+        ok["findings"].as_array().is_some_and(|f| !f.is_empty()),
+        "the command injection finding survives its own filter: {ok}"
+    );
+}
+
 /// A scan that skipped a file says so in `files_skipped` + `warnings`, and
 /// `tldr_secure` does not call a partly skipped, issue-free scan excellent.
 #[test]

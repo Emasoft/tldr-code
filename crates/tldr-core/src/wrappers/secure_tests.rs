@@ -29,6 +29,42 @@ fn test_secure_finding_serialization() {
     assert_eq!(json["line"], 42);
 }
 
+/// A failed secrets scan is named in the report `warnings` (the vulnerability
+/// half already was): the report must not read as clean when one half failed.
+/// `scan_secrets` never returns `Err` today (its body has no error path: per-file
+/// read errors and walk errors are swallowed), so the failed sub-result is
+/// built by hand.
+#[test]
+fn test_failed_secrets_scan_is_a_warning() {
+    use crate::wrappers::SubAnalysisResult;
+    let mut report = SecureReport {
+        wrapper: "secure".to_string(),
+        path: "x".to_string(),
+        findings: Vec::new(),
+        sub_results: HashMap::new(),
+        summary: HashMap::new(),
+        total_elapsed_ms: 0.0,
+        warnings: Vec::new(),
+    };
+    report.sub_results.insert(
+        "secrets".to_string(),
+        SubAnalysisResult {
+            name: "secrets".to_string(),
+            success: false,
+            data: None,
+            error: Some("disk on fire".to_string()),
+            elapsed_ms: 0.0,
+        },
+    );
+    let warnings = collect_warnings(&report);
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.contains("secrets") && w.contains("disk on fire")),
+        "{warnings:?}"
+    );
+}
+
 #[test]
 fn test_secure_finding_deserialization() {
     let json = serde_json::json!({

@@ -143,22 +143,29 @@ pub async fn vuln(
     check_taint_input("vuln", &path, language)
         .map_err(|msg| HandlerError(axum::http::StatusCode::BAD_REQUEST, msg))?;
 
-    // Parse vuln type filter
-    let vuln_type: Option<VulnType> =
-        request
-            .vuln_type
-            .as_deref()
-            .and_then(|s| match s.to_lowercase().as_str() {
-                "sqlinjection" | "sql_injection" | "sql" => Some(VulnType::SqlInjection),
-                "xss" => Some(VulnType::Xss),
-                "commandinjection" | "command_injection" | "command" => {
-                    Some(VulnType::CommandInjection)
-                }
-                "pathtraversal" | "path_traversal" | "path" => Some(VulnType::PathTraversal),
-                "ssrf" => Some(VulnType::Ssrf),
-                "deserialization" => Some(VulnType::Deserialization),
-                _ => None,
-            });
+    // Parse vuln type filter: an unknown value is an error naming it and
+    // listing the valid ones, not "no filter" (TRDD-B5FGPV7M). Matching is
+    // case-insensitive and accepts the short aliases.
+    let vuln_type: Option<VulnType> = match request.vuln_type.as_deref() {
+        None => None,
+        Some(s) => Some(match s.to_lowercase().as_str() {
+            "sqlinjection" | "sql_injection" | "sql" => VulnType::SqlInjection,
+            "xss" => VulnType::Xss,
+            "commandinjection" | "command_injection" | "command" => VulnType::CommandInjection,
+            "pathtraversal" | "path_traversal" | "path" => VulnType::PathTraversal,
+            "ssrf" => VulnType::Ssrf,
+            "deserialization" => VulnType::Deserialization,
+            _ => {
+                return Err(HandlerError(
+                    axum::http::StatusCode::BAD_REQUEST,
+                    format!(
+                        "vuln: unknown vuln_type {s:?}; valid values: sql_injection, xss, \
+                         command_injection, path_traversal, ssrf, deserialization"
+                    ),
+                ))
+            }
+        }),
+    };
 
     // Run in blocking context (M10)
     let result =

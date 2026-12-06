@@ -122,6 +122,52 @@ fn single_uncovered_file_says_why() {
     );
 }
 
+/// Puts a directory's mode back on drop, so a failed assertion cannot leave an
+/// unreadable folder behind for the tempdir cleanup.
+#[cfg(unix)]
+struct RestoreMode(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A subfolder the walk cannot read used to vanish from the report (the walk
+/// dropped its error): the scan looked complete. It is now counted in
+/// `files_skipped` and named in `warnings` (TRDD-78RN8MQH follow-up).
+#[cfg(unix)]
+#[test]
+fn unreadable_subfolder_is_reported() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "good.py", PY_VULN.as_bytes());
+    let sub = tmp.path().join("locked");
+    std::fs::create_dir(&sub).expect("mkdir");
+    write(&sub, "hidden.py", PY_VULN.as_bytes());
+    std::fs::set_permissions(&sub, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let _restore = RestoreMode(sub.clone());
+    // Running as root (or on a filesystem that ignores modes) can still read it.
+    if std::fs::read_dir(&sub).is_ok() {
+        return;
+    }
+    let report = scan(tmp.path());
+    assert_eq!(count(&report, "files_scanned"), 1, "{report}");
+    assert_eq!(count(&report, "files_skipped"), 1, "{report}");
+    assert!(
+        warnings_of(&report).iter().any(|w| w.contains("locked")),
+        "the unreadable folder must be named: {report}"
+    );
+    assert!(
+        !warnings_of(&report)
+            .iter()
+            .any(|w| w.contains("nothing was scanned")),
+        "good.py was analyzed: {report}"
+    );
+}
+
 /// An extensionless script whose shebang names a covered language is analyzed,
 /// as a single file and inside a folder.
 #[test]

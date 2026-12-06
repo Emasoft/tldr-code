@@ -171,6 +171,49 @@ async fn invalid_language_is_a_400_naming_the_value() {
     assert_eq!(ok["result"]["files_scanned"], 1, "{ok}");
 }
 
+/// An unknown `vuln_type` is a 400 naming it and listing the valid values,
+/// never silently "no filter" (TRDD-B5FGPV7M).
+#[tokio::test]
+async fn invalid_vuln_type_is_a_400_naming_the_value_and_listing_valid_ones() {
+    let tmp = TempDir::new().expect("tempdir");
+    std::fs::write(tmp.path().join("ok.py"), PY_VULN).expect("write");
+    let state = make_state(tmp.path().to_path_buf());
+    let request = |vuln_type: &str| VulnRequest {
+        path: Some(tmp.path().to_str().expect("utf-8 path").to_string()),
+        language: None,
+        vuln_type: Some(vuln_type.to_string()),
+    };
+
+    let result = vuln(State(state.clone()), Json(request("sqlinjecton"))).await;
+    assert!(result.is_err(), "an unknown vuln_type must be rejected");
+    let Err(err) = result else { return };
+    assert_eq!(err.0, StatusCode::BAD_REQUEST, "{}", err.1);
+    assert!(
+        err.1.contains("sqlinjecton"),
+        "must name the value: {}",
+        err.1
+    );
+    for valid in [
+        "sql_injection",
+        "xss",
+        "command_injection",
+        "path_traversal",
+        "ssrf",
+        "deserialization",
+    ] {
+        assert!(err.1.contains(valid), "must list {valid}: {}", err.1);
+    }
+    // Valid spellings, including an alias, still work.
+    for ok in ["command", "command_injection", "CommandInjection"] {
+        let response = vuln(State(state.clone()), Json(request(ok)))
+            .await
+            .ok()
+            .expect("a valid vuln_type is accepted");
+        let body = serde_json::to_value(&response.0).expect("serializes");
+        assert_eq!(body["result"]["files_scanned"], 1, "{ok}: {body}");
+    }
+}
+
 /// A scan that skipped a file says so in `files_skipped` + `warnings`.
 #[tokio::test]
 async fn partly_skipped_scan_reports_the_skip() {

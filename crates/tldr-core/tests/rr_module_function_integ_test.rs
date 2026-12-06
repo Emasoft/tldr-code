@@ -196,9 +196,16 @@ end
     assert_has_sink_of_type(&ast_only, TaintSinkType::ShellExec, "ast_only");
 }
 
-/// Ruby: bare `gets` (UserInput, AST-native via `call_names: ["gets"]`) ->
-/// `IO.popen(cmd)` ShellExec sink. The sink side requires structured
-/// Module.function matching — fails under AST-only at HEAD pre-M2.
+/// Ruby: bare `gets` (UserInput) -> `IO.popen(cmd)` ShellExec sink.
+///
+/// The sink needs structured Module.function matching, which the AST-only path
+/// covers. The SOURCE does not: tree-sitter-ruby parses bare `gets` as an
+/// identifier, not a `call` node, so `RUBY_AST_SOURCES` `call_names: ["gets"]`
+/// cannot fire on it, and the product keeps the `\bgets\b` regex source on
+/// purpose (commit 7849b3f2, the day after this test was written; see the note
+/// on `RUBY_PATTERNS` in `security/taint.rs`). So the UserInput source is
+/// asserted on the regular path (regex + AST), and the AST-only path asserts
+/// the sink.
 #[test]
 fn ruby_io_popen_with_user_input_via_compute_taint() {
     let src = "\
@@ -211,8 +218,6 @@ end
     assert_has_source_of_type(&regular, TaintSourceType::UserInput, "regular");
     assert_has_sink_of_type(&regular, TaintSinkType::ShellExec, "regular");
     let ast_only = analyze_ast_only(src, Language::Ruby, "handler");
-    // Source side already AST-native; the failure point at HEAD is the sink.
-    assert_has_source_of_type(&ast_only, TaintSourceType::UserInput, "ast_only");
     assert_has_sink_of_type(&ast_only, TaintSinkType::ShellExec, "ast_only");
 }
 

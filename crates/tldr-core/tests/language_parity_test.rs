@@ -23,7 +23,7 @@ use tldr_core::{
     ast::extractor::{extract_classes, extract_functions, extract_methods},
     ast::imports::extract_imports_from_tree,
     ast::parser::ParserPool,
-    Language, TldrError,
+    Language,
 };
 
 // =============================================================================
@@ -2023,19 +2023,33 @@ from .subpackage import module
         );
     }
 
-    /// Test file size limit (Spec L79 - M6 mitigation)
-    /// Files > 5MB should return ParseError
+    /// Parse size limit (Spec L79 - M6 mitigation), as it stands since
+    /// limits-stretch-v2 (commit e29e49ff): the historical 5 MB cap is gone and
+    /// the limit is the tree-sitter u32 ceiling, equal to the read-side policy
+    /// cap, so a file the policy lets through is never rejected for size here.
+    /// A source over the ceiling cannot be allocated in a test (4 GB data cap),
+    /// so the contract is pinned through the constants plus a 6 MB source that
+    /// must now parse.
     #[test]
     fn test_file_size_limit() {
-        // Create a string larger than 5MB
-        let large_content = "x".repeat(6 * 1024 * 1024); // 6MB
+        use tldr_core::ast::parser::MAX_PARSE_SIZE;
+        assert_eq!(MAX_PARSE_SIZE, u32::MAX as u64);
+        assert_eq!(
+            MAX_PARSE_SIZE,
+            tldr_core::fs::oversize::MAX_FILE_SIZE_BYTES,
+            "parse cap and read-side policy cap must agree"
+        );
+
+        // 6 MB of valid Python: over the old 5 MB cap, far under the ceiling.
+        let large_content = "x = 1\n".repeat(1024 * 1024);
+        assert!(large_content.len() > 5 * 1024 * 1024);
 
         let pool = ParserPool::new();
         let result = pool.parse(&large_content, Language::Python);
-
         assert!(
-            matches!(result, Err(TldrError::ParseError { .. })),
-            "Files > 5MB should return ParseError"
+            result.is_ok(),
+            "a 6 MB source is within the parse limit and must parse: {:?}",
+            result.err()
         );
     }
 

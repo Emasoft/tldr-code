@@ -55,7 +55,7 @@ tldr taint src/process.py handle_request -v
 **Implementation:** `crates/tldr-cli/src/commands/remaining/vuln.rs`
 
 **How it works:**
-1. Scans all functions in scope
+1. Collects the files of one language: the one given with `--lang`, or the detected one. Scripts with no extension count when their shebang names a covered language. `warnings` names the other covered languages found in the folder
 2. Runs taint analysis per function
 3. Categorizes by vulnerability type
 4. Filters by severity
@@ -70,6 +70,12 @@ tldr taint src/process.py handle_request -v
 - `unsafe_code` — Memory unsafe operations
 - `memory_safety` — Buffer overflow, use-after-free
 - And more...
+
+**Skipped files:** a file that could not be analyzed is counted in
+`files_skipped` and named in `warnings`, not counted in `files_scanned`. A scan
+that analyzed nothing says so. SARIF output carries the warnings as
+`invocations[0].toolExecutionNotifications`. A folder that cannot be opened is
+not reported yet.
 
 **Suppressed by default (opt-in flags):**
 - **JS/TS test files** — findings on JavaScript/TypeScript test files are
@@ -120,7 +126,10 @@ tldr vuln src/ --include-tests --include-smells --include-informational
    - `mutability` — Mutable state issues
 2. Aggregates into security score
 
+The language and skipped-file rules of `vuln` apply here too.
+
 **Flags:**
+- `-l, --lang <LANG>` — scan files of this language (code languages only)
 - `--quick` — quick mode (taint, resources, bounds only)
 - `--detail <SUB>` — show details for a specific sub-analysis
 - `--include-tests` — include findings from test files; mirrors

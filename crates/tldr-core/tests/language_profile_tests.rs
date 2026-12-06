@@ -47,21 +47,50 @@ fn test_language_profile_struct_exists() {
     assert!(!profile.node_map.dispatch.is_empty());
 }
 
+/// The 18 code languages. `Language::all()` also lists the data formats (json,
+/// yaml, toml, markdown, ...), which carry no pattern profile on purpose:
+/// `language_profile` returns `None` for them ("documented no-profile outcome",
+/// `patterns/language_profile.rs`). Code vs format is the split
+/// `Language::is_project_language_signal` already draws.
+fn code_languages() -> Vec<Language> {
+    Language::all()
+        .iter()
+        .copied()
+        .filter(|l| l.is_project_language_signal())
+        .collect()
+}
+
 #[test]
 fn test_language_profile_exists_for_all_18_languages() {
-    for lang in Language::all() {
+    let code = code_languages();
+    assert_eq!(code.len(), 18, "the code-language set changed: {code:?}");
+    for lang in code {
         assert!(
-            language_profile(*lang).is_some(),
+            language_profile(lang).is_some(),
             "{:?} profile should exist",
             lang
         );
     }
 }
 
+/// The data formats have no profile: `None` is the contract, not an omission.
+#[test]
+fn test_language_profile_is_absent_for_data_formats() {
+    for lang in Language::all() {
+        if !lang.is_project_language_signal() {
+            assert!(
+                language_profile(*lang).is_none(),
+                "{:?} is a data format and must have no pattern profile",
+                lang
+            );
+        }
+    }
+}
+
 #[test]
 fn test_language_profile_every_language_has_function_nodes() {
-    for lang in Language::all() {
-        let profile = language_profile(*lang).expect("profile should exist");
+    for lang in code_languages() {
+        let profile = language_profile(lang).expect("profile should exist");
         let has_function_dispatch = profile.node_map.dispatch.keys().any(|k| {
             k.contains("function")
                 || k.contains("method")

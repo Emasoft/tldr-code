@@ -589,20 +589,30 @@ pub fn scan_vulnerabilities(
     // was filesystem-dependent before this sort.
     // A named file is always a candidate (it is analyzed or reported skipped);
     // a folder walk only takes files of a covered language.
+    // An entry the walk could not read (an unreadable subfolder) is kept as a
+    // skip warning, not dropped.
+    let mut walk_errors: Vec<String> = Vec::new();
     let files: Vec<PathBuf> = if path.is_file() {
         vec![path.to_path_buf()]
     } else {
-        WalkDir::new(path)
-            .sort_by(|a, b| a.path().cmp(b.path()))
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-            .filter(|e| {
-                taint_file_language(e.path())
-                    .is_some_and(|d| taint_covers(d) && language.is_none_or(|l| l == d))
-            })
-            .map(|e| e.path().to_path_buf())
-            .collect()
+        let mut found = Vec::new();
+        for entry in WalkDir::new(path).sort_by(|a, b| a.path().cmp(b.path())) {
+            match entry {
+                Ok(e) => {
+                    if e.file_type().is_file()
+                        && taint_file_language(e.path())
+                            .is_some_and(|d| taint_covers(d) && language.is_none_or(|l| l == d))
+                    {
+                        found.push(e.path().to_path_buf());
+                    }
+                }
+                Err(err) => {
+                    let shown = err.path().unwrap_or(path).display().to_string();
+                    walk_errors.push(format!("Skipped {shown}: could not be read ({err})"));
+                }
+            }
+        }
+        found
     };
 
     // VULN-MIGRATION-V1 M3 perf: parallelize per-file scan with rayon (per
@@ -631,6 +641,9 @@ pub fn scan_vulnerabilities(
             FileScan::Skipped(warning) => warnings.push(warning),
         }
     }
+    // A folder the walk could not read is a skip too: its files were never
+    // looked at, so the scan must not read as complete.
+    warnings.extend(walk_errors);
     let files_skipped = warnings.len();
     if files_scanned == 0 {
         if files.is_empty() {

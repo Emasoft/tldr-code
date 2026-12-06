@@ -132,7 +132,7 @@ and in fact with the current MCP handler, which passes no embedding client
 | Tool | Description | Arguments |
 |------|-------------|-----------|
 | `tldr_secrets` | Hardcoded secrets scan (API keys, passwords, private keys) | `path`, `entropy_threshold?`, `include_test?`, `severity_filter?` |
-| `tldr_vuln` | Vulnerability detection via taint analysis (SQL injection, XSS, command injection, …). `files_scanned` counts analyzed files only; `files_skipped` and `warnings` appear when something was skipped or nothing was scanned. A single file it cannot analyze, or an unknown `language`, is an error | `path`, `language?`, `vuln_type?` |
+| `tldr_vuln` | Vulnerability detection via taint analysis (SQL injection, XSS, command injection, …). `files_scanned` counts analyzed files only; `files_skipped` and `warnings` appear when something was skipped or nothing was scanned. A single file it cannot analyze, or an unknown `language` or `vuln_type`, is an error | `path`, `language?`, `vuln_type?` |
 | `tldr_api_check` | Insecure API usage patterns. Same skip fields and errors as `tldr_vuln` | `path`, `language?` |
 
 ### Composite
@@ -141,7 +141,7 @@ and in fact with the current MCP handler, which passes no embedding client
 |------|-------------|-----------|
 | `tldr_health` | Health dashboard combining complexity, smells, maintainability | `path`, `language?` |
 | `tldr_todo` | Action items from analysis (high complexity, dead code, security issues) | `path`, `language?` |
-| `tldr_secure` | Security summary combining secrets scan and vulnerability detection. `security_score` is `incomplete` when the taint scan analyzed nothing, or when it skipped files and no issue was found; `warnings` says why. An unknown `language` is an error | `path`, `language?` |
+| `tldr_secure` | Security summary combining secrets scan and vulnerability detection. `security_score` is `incomplete` when the secrets scan failed, when the taint scan analyzed nothing, or when it skipped files and no issue was found; `warnings` says why. An unknown `language` is an error | `path`, `language?` |
 
 ## Tool Definitions
 
