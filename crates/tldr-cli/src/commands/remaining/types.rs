@@ -1192,6 +1192,16 @@ pub struct DiffReport {
     /// Granularity level of this diff
     #[serde(default)]
     pub granularity: DiffGranularity,
+    /// Fallback reported when the requested granularity found no change but the file
+    /// bytes differ (issue #32): `"line"` (line comparison, one change per differing
+    /// hunk; used for data/markup/text formats, files over 64 KB and files with more
+    /// than 100 changed lines), `"token"` (the token-level diff, smaller code files
+    /// with fewer changes) or `"bytes"` (bytes differ, no token or line change:
+    /// whitespace or line endings only). Absent when no fallback ran. A class-level
+    /// directory diff joins the distinct values of its files with a comma (for
+    /// example `"line,token"`). `granularity` keeps the value the user asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fallback_granularity: Option<String>,
     /// L6: File-level structural changes (directory diff)
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file_changes: Option<Vec<FileLevelChange>>,
@@ -1219,6 +1229,7 @@ impl DiffReport {
             changes: Vec::new(),
             summary: Some(DiffSummary::default()),
             granularity: DiffGranularity::Function,
+            fallback_granularity: None,
             file_changes: None,
             module_changes: None,
             import_graph_summary: None,

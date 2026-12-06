@@ -391,6 +391,21 @@ pub enum Command {
     Definition(DefinitionArgs),
 
     /// AST-aware structural diff between two files
+    ///
+    /// Without `--semantic-only`, `identical` is true only when the two files have
+    /// equal bytes. When the chosen granularity finds no change but the bytes
+    /// differ (Markdown, JSON or YAML text, a top-level constant, an import, a
+    /// comment outside any function), a fallback is reported instead and
+    /// `fallback_granularity` names it (text mode prints `Granularity used:`): `line`
+    /// (one change per differing line range) for data, markup and text formats and for
+    /// files over 64 KB or with more than 100 changed lines, `token` (the token-level
+    /// diff) for smaller code files with fewer changes.
+    /// `granularity` keeps the value you asked for. If no granularity finds a
+    /// change (whitespace or line endings only), one `format` change is reported.
+    /// Directory forms (`-g class|file|module`) compare only source files (`.py`,
+    /// `.rs`, `.ts`, ...; not Markdown, JSON or YAML) and report each one whose bytes
+    /// differ or that was added or removed; `-g architecture` compares directory
+    /// layers only.
     #[command(visible_alias = "df")]
     Diff(DiffArgs),
 

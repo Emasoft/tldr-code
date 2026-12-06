@@ -45,6 +45,63 @@ use crate::output::OutputFormat;
 /// Similarity threshold for detecting renames (0.0-1.0)
 const RENAME_SIMILARITY_THRESHOLD: f64 = 0.8;
 
+/// Largest file (either side, in bytes) for which the bytes-differ fallback uses the
+/// token-level diff (issue #32). The token diff is a graph search over syntax trees:
+/// on two 8,000-row JSON files (about 200 KB each) it took 12 s and 1.6 GB (debug
+/// build). Above this size, and for every data/markup/text format, the fallback is the
+/// linear line comparison instead.
+const TOKEN_FALLBACK_MAX_BYTES: usize = 64 * 1024;
+
+/// Most changed lines (removed plus added, from the line comparison) for which the
+/// bytes-differ fallback still runs the token-level diff on a code file. The token
+/// diff cost depends on how much changed, not on file size: on a 15 KB Python file
+/// (debug build) 50 changed lines took 0.15 s, 200 took 1.0 s and 1,500 took 4.0 s
+/// and 565 MB; a 62 KB file with 6,000 changed lines took 4.4 s and 585 MB. Past
+/// this many changed lines the fallback is the line comparison.
+const TOKEN_FALLBACK_MAX_CHANGED_LINES: usize = 100;
+
+/// Lines removed plus lines added over all hunks of a line comparison.
+fn changed_line_count(changes: &[ASTChange]) -> usize {
+    changes
+        .iter()
+        .flat_map(|change| change.old_text.iter().chain(change.new_text.iter()))
+        .map(|text| text.lines().count().max(1))
+        .sum()
+}
+
+/// Largest trimmed middle region (lines on one side times lines on the other) handed
+/// to the Wu line diff in `line_level_changes`. Wu is not linear in memory: its worst
+/// case (every line differs) measured 628 MB on two 8,000-line files (64 million
+/// cells), roughly 10 bytes per cell. 16 million cells (about 4,000 x 4,000 lines)
+/// caps that at roughly 180 MB (measured 179 MB); a larger region goes to the linear
+/// resynchronising scan instead. The ceiling is a tuned trade-off, not a limit of the
+/// algorithm.
+const LINE_DIFF_MAX_CELLS: usize = 16_000_000;
+
+/// How far (in lines, summed over both sides) the resynchronising scan looks ahead for
+/// the next matching line after a difference; past it, the rest is one hunk.
+const LINE_RESYNC_WINDOW: usize = 64;
+
+/// Data, markup and text formats: the line comparison is the fallback for these (the
+/// token diff misses changed words in prose and is slow on large documents).
+fn is_data_markup_or_text_format(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::Json
+            | Language::Yaml
+            | Language::Toml
+            | Language::Xml
+            | Language::Html
+            | Language::Css
+            | Language::Latex
+            | Language::Log
+            | Language::Markdown
+            | Language::Text
+            | Language::Csv
+            | Language::Tsv
+    )
+}
+
 // =============================================================================
 // CLI Arguments
 // =============================================================================
@@ -53,6 +110,21 @@ const RENAME_SIMILARITY_THRESHOLD: f64 = 0.8;
 ///
 /// Compares two source files at the AST level, detecting structural changes
 /// like inserted, deleted, updated, moved, and renamed functions/classes.
+///
+/// Without `--semantic-only`, `identical` is true only when the two files have
+/// equal bytes. When the chosen granularity finds no change but the bytes
+/// differ (Markdown, JSON or YAML text, a top-level constant, an import, a
+/// comment outside any function), a fallback is reported instead and
+/// `fallback_granularity` names it (text mode prints `Granularity used:`): `line`
+/// (one change per differing line range) for data, markup and text formats and for
+/// files over 64 KB or with more than 100 changed lines, `token` (the token-level
+/// diff) for smaller code files with fewer changes.
+/// `granularity` keeps the value you asked for. If no granularity finds a
+/// change (whitespace or line endings only), one `format` change is reported.
+/// Directory forms (`-g class|file|module`) compare only source files (`.py`,
+/// `.rs`, `.ts`, ...; not Markdown, JSON or YAML) and report each one whose bytes
+/// differ or that was added or removed; `-g architecture` compares directory
+/// layers only.
 ///
 /// # Example
 ///
@@ -72,7 +144,8 @@ pub struct DiffArgs {
     #[arg(long, short = 'g', default_value = "function")]
     pub granularity: DiffGranularity,
 
-    /// Exclude formatting-only changes (comments, whitespace)
+    /// Exclude formatting-only changes (comments, blank lines, trailing whitespace);
+    /// a difference in those only is then reported as identical
     #[arg(long)]
     pub semantic_only: bool,
 
@@ -177,6 +250,465 @@ fn normalize_body(body: &str) -> String {
 }
 
 // =============================================================================
+// Bytes-differ fallback (issue #32, TRDD-Z2KC3HZ7)
+// =============================================================================
+
+/// Count a change list into a `DiffSummary`.
+fn summarize_changes(changes: &[ASTChange]) -> DiffSummary {
+    let mut summary = DiffSummary::default();
+    for change in changes {
+        summary.total_changes += 1;
+        if change.change_type != ChangeType::Format {
+            summary.semantic_changes += 1;
+        }
+        match change.change_type {
+            ChangeType::Insert => summary.inserts += 1,
+            ChangeType::Delete => summary.deletes += 1,
+            ChangeType::Update => summary.updates += 1,
+            ChangeType::Move => summary.moves += 1,
+            ChangeType::Rename => summary.renames += 1,
+            ChangeType::Format => summary.formats += 1,
+            ChangeType::Extract => summary.extracts += 1,
+            ChangeType::Inline => {}
+        }
+    }
+    summary
+}
+
+/// The one `Format` change reported when the file bytes differ but no
+/// granularity finds a change (whitespace or line endings only).
+fn bytes_only_change(file_a: &Path, file_b: &Path) -> ASTChange {
+    ASTChange {
+        change_type: ChangeType::Format,
+        node_kind: NodeKind::Block,
+        name: Some("whitespace or line endings only".to_string()),
+        old_location: Some(Location::new(file_a.display().to_string(), 1)),
+        new_location: Some(Location::new(file_b.display().to_string(), 1)),
+        old_text: None,
+        new_text: None,
+        similarity: None,
+        children: None,
+        base_changes: None,
+    }
+}
+
+/// True when the two files differ in more than whitespace and line endings: the
+/// whitespace-separated word sequences are not equal.
+fn differs_beyond_whitespace(bytes_a: &[u8], bytes_b: &[u8]) -> bool {
+    String::from_utf8_lossy(bytes_a)
+        .split_whitespace()
+        .ne(String::from_utf8_lossy(bytes_b).split_whitespace())
+}
+
+/// One differing line range of a line-level comparison (1-based start lines).
+struct LineHunk<'a> {
+    old_start: usize,
+    new_start: usize,
+    removed: Vec<&'a str>,
+    added: Vec<&'a str>,
+}
+
+impl LineHunk<'_> {
+    fn into_change(self, file_a: &Path, file_b: &Path) -> ASTChange {
+        let change_type = if self.removed.is_empty() {
+            ChangeType::Insert
+        } else if self.added.is_empty() {
+            ChangeType::Delete
+        } else {
+            ChangeType::Update
+        };
+        let first = if self.removed.is_empty() {
+            self.new_start
+        } else {
+            self.old_start
+        };
+        ASTChange {
+            change_type,
+            node_kind: NodeKind::Block,
+            name: Some(format!("lines from {}", first)),
+            old_location: (!self.removed.is_empty())
+                .then(|| Location::new(file_a.display().to_string(), self.old_start as u32)),
+            new_location: (!self.added.is_empty())
+                .then(|| Location::new(file_b.display().to_string(), self.new_start as u32)),
+            old_text: (!self.removed.is_empty()).then(|| self.removed.join("\n")),
+            new_text: (!self.added.is_empty()).then(|| self.added.join("\n")),
+            similarity: None,
+            children: None,
+            base_changes: None,
+        }
+    }
+}
+
+/// Wu line diff (`lcs_diff`, hashed lines) of a trimmed middle region: one hunk per
+/// differing range, 1-based start lines offset by `base`. Both sides must be non-empty.
+/// Time and memory grow with the product of the two sides (about 10 bytes per line
+/// pair in the worst case), so the caller only uses it up to `LINE_DIFF_MAX_CELLS`.
+fn wu_line_hunks<'a>(mid_a: &[&'a str], mid_b: &[&'a str], base: usize) -> Vec<LineHunk<'a>> {
+    use super::difftastic::lcs_diff::{slice_by_hash, DiffResult};
+
+    let mut hunks = Vec::new();
+    let mut hunk: Option<LineHunk> = None;
+    let (mut old_line, mut new_line) = (base + 1, base + 1);
+    for result in slice_by_hash(mid_a, mid_b) {
+        match result {
+            DiffResult::Both(_, _) => {
+                if let Some(done) = hunk.take() {
+                    hunks.push(done);
+                }
+                old_line += 1;
+                new_line += 1;
+            }
+            DiffResult::Left(line) => {
+                hunk.get_or_insert_with(|| LineHunk {
+                    old_start: old_line,
+                    new_start: new_line,
+                    removed: Vec::new(),
+                    added: Vec::new(),
+                })
+                .removed
+                .push(*line);
+                old_line += 1;
+            }
+            DiffResult::Right(line) => {
+                hunk.get_or_insert_with(|| LineHunk {
+                    old_start: old_line,
+                    new_start: new_line,
+                    removed: Vec::new(),
+                    added: Vec::new(),
+                })
+                .added
+                .push(*line);
+                new_line += 1;
+            }
+        }
+    }
+    hunks.extend(hunk);
+    hunks
+}
+
+/// Linear resynchronising scan for regions too large for the Wu diff: walk both sides
+/// while lines match; on a difference look ahead up to `LINE_RESYNC_WINDOW` lines for
+/// the next pair of equal lines (two in a row) and close the hunk there. When none is
+/// found, the rest of both sides is one hunk. Constant memory beyond the hunks.
+fn scan_line_hunks<'a>(mid_a: &[&'a str], mid_b: &[&'a str], base: usize) -> Vec<LineHunk<'a>> {
+    let mut hunks = Vec::new();
+    let (mut i, mut j) = (0usize, 0usize);
+    while i < mid_a.len() && j < mid_b.len() {
+        if mid_a[i] == mid_b[j] {
+            i += 1;
+            j += 1;
+            continue;
+        }
+        let mut resync = None;
+        'search: for dist in 1..=LINE_RESYNC_WINDOW {
+            for di in 0..=dist {
+                let (ni, nj) = (i + di, j + dist - di);
+                if ni < mid_a.len()
+                    && nj < mid_b.len()
+                    && mid_a[ni] == mid_b[nj]
+                    && (ni + 1 >= mid_a.len()
+                        || nj + 1 >= mid_b.len()
+                        || mid_a[ni + 1] == mid_b[nj + 1])
+                {
+                    resync = Some((ni, nj));
+                    break 'search;
+                }
+            }
+        }
+        let Some((ni, nj)) = resync else { break };
+        hunks.push(LineHunk {
+            old_start: base + 1 + i,
+            new_start: base + 1 + j,
+            removed: mid_a[i..ni].to_vec(),
+            added: mid_b[j..nj].to_vec(),
+        });
+        i = ni;
+        j = nj;
+    }
+    if i < mid_a.len() || j < mid_b.len() {
+        hunks.push(LineHunk {
+            old_start: base + 1 + i,
+            new_start: base + 1 + j,
+            removed: mid_a[i..].to_vec(),
+            added: mid_b[j..].to_vec(),
+        });
+    }
+    hunks
+}
+
+/// Line-level comparison: one change per differing hunk, with the 1-based start
+/// line on each side. The common prefix and suffix are trimmed, then the existing Wu
+/// diff finds the hunks, or, when the trimmed middle is larger than
+/// `LINE_DIFF_MAX_CELLS` (or one side of it is empty), the linear resynchronising
+/// scan; time and memory stay bounded either way. `str::lines` drops the CR of CRLF,
+/// so a line-ending-only difference yields no hunk (the caller then reports the
+/// single bytes `Format` change).
+fn line_level_changes(
+    source_a: &str,
+    source_b: &str,
+    file_a: &Path,
+    file_b: &Path,
+) -> Vec<ASTChange> {
+    let lines_a: Vec<&str> = source_a.lines().collect();
+    let lines_b: Vec<&str> = source_b.lines().collect();
+    let prefix = lines_a
+        .iter()
+        .zip(lines_b.iter())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let max_suffix = lines_a.len().min(lines_b.len()) - prefix;
+    let suffix = lines_a
+        .iter()
+        .rev()
+        .zip(lines_b.iter().rev())
+        .take(max_suffix)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let mid_a = &lines_a[prefix..lines_a.len() - suffix];
+    let mid_b = &lines_b[prefix..lines_b.len() - suffix];
+    let cells = mid_a.len().saturating_mul(mid_b.len());
+    let hunks = if cells > 0 && cells <= LINE_DIFF_MAX_CELLS {
+        wu_line_hunks(mid_a, mid_b, prefix)
+    } else {
+        scan_line_hunks(mid_a, mid_b, prefix)
+    };
+    hunks
+        .into_iter()
+        .map(|hunk| hunk.into_change(file_a, file_b))
+        .collect()
+}
+
+/// Collect the byte ranges of comment nodes (not descending into them).
+fn collect_comment_ranges(node: Node, ranges: &mut Vec<(usize, usize)>) {
+    if node.kind().contains("comment") {
+        ranges.push((node.start_byte(), node.end_byte()));
+        return;
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_comment_ranges(child, ranges);
+    }
+}
+
+/// True when the two sources differ only in comments and whitespace. Used by
+/// `--semantic-only` so the bytes-differ fallback keeps hiding formatting-only
+/// differences. Returns false (so the fallback runs) when a source cannot be parsed.
+fn differs_only_in_comments_or_whitespace(source_a: &str, source_b: &str, lang: Language) -> bool {
+    fn normalized(source: &str, lang: Language) -> Option<String> {
+        let tree = ParserPool::new().parse(source, lang).ok()?;
+        let mut ranges = Vec::new();
+        collect_comment_ranges(tree.root_node(), &mut ranges);
+        let mut stripped = String::with_capacity(source.len());
+        let mut pos = 0usize;
+        for (start, end) in ranges {
+            if start < pos || end > source.len() {
+                return None;
+            }
+            stripped.push_str(source.get(pos..start)?);
+            stripped.push(' ');
+            pos = end;
+        }
+        stripped.push_str(source.get(pos..)?);
+        // Keep leading indentation and in-line spacing (significant in Python and
+        // inside string literals); drop only trailing whitespace and blank lines.
+        // Conservative on purpose: when this says "different", the token-level diff
+        // still decides whether the difference is real.
+        Some(
+            stripped
+                .lines()
+                .map(str::trim_end)
+                .filter(|line| !line.is_empty())
+                .collect::<Vec<_>>()
+                .join("\n"),
+        )
+    }
+    match (normalized(source_a, lang), normalized(source_b, lang)) {
+        (Some(a), Some(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// issue #32 (TRDD-Z2KC3HZ7): a granularity that only looks at functions or
+/// classes reports `identical: true` for two files that differ outside them
+/// (Markdown prose, a top-level constant, an import, a comment), and the
+/// token-level diff ignores whitespace. Without `--semantic-only`, `identical`
+/// must be true only when the file bytes are equal.
+///
+/// When the report has no change but the bytes differ, report a fallback: the line
+/// comparison (`fallback_granularity = "line"`, one change per differing hunk) for
+/// data/markup/text formats, when either file is over `TOKEN_FALLBACK_MAX_BYTES` and
+/// when more than `TOKEN_FALLBACK_MAX_CHANGED_LINES` lines changed,
+/// else the token-level diff (`"token"`; the line comparison if it cannot run). When
+/// that finds nothing (also at `-g token` and `-g expression`), the line comparison
+/// runs if the words differ; only when the words are the same (whitespace or line
+/// endings only) is one `Format` change reported (`"bytes"`). `--semantic-only` first
+/// returns the report unchanged when the sources differ only in comments, blank
+/// lines or trailing whitespace (indentation and in-line spacing are kept, since they
+/// can be significant); any other difference is reported as above.
+fn finalize_file_report(
+    mut report: DiffReport,
+    file_a: &Path,
+    file_b: &Path,
+    semantic_only: bool,
+) -> DiffReport {
+    if !report.changes.is_empty() {
+        return report;
+    }
+    let (bytes_a, bytes_b) = match (fs::read(file_a), fs::read(file_b)) {
+        (Ok(a), Ok(b)) => (a, b),
+        _ => return report,
+    };
+    if bytes_a == bytes_b {
+        return report;
+    }
+    let lang = Language::from_path(file_a);
+    // `--semantic-only` hides comment and whitespace differences (as before).
+    if semantic_only {
+        if let Some(lang) = lang {
+            if differs_only_in_comments_or_whitespace(
+                &String::from_utf8_lossy(&bytes_a),
+                &String::from_utf8_lossy(&bytes_b),
+                lang,
+            ) {
+                return report;
+            }
+        }
+    }
+
+    let line_changes = || {
+        line_level_changes(
+            &String::from_utf8_lossy(&bytes_a),
+            &String::from_utf8_lossy(&bytes_b),
+            file_a,
+            file_b,
+        )
+    };
+    let line_found = || {
+        let changes = line_changes();
+        if changes.is_empty() {
+            None
+        } else {
+            let summary = summarize_changes(&changes);
+            Some((changes, summary, "line"))
+        }
+    };
+    let use_line = lang.is_some_and(is_data_markup_or_text_format)
+        || bytes_a.len() > TOKEN_FALLBACK_MAX_BYTES
+        || bytes_b.len() > TOKEN_FALLBACK_MAX_BYTES;
+
+    let found: Option<(Vec<ASTChange>, DiffSummary, &str)> = if matches!(
+        report.granularity,
+        DiffGranularity::Token | DiffGranularity::Expression
+    ) {
+        None // already token-based: nothing finer to fall back to
+    } else if use_line || changed_line_count(&line_changes()) > TOKEN_FALLBACK_MAX_CHANGED_LINES {
+        line_found()
+    } else {
+        let token_args = DiffArgs {
+            file_a: file_a.to_path_buf(),
+            file_b: file_b.to_path_buf(),
+            granularity: DiffGranularity::Token,
+            semantic_only,
+            output: None,
+        };
+        match token_args.run_token_level_diff() {
+            Ok(token_report) if !token_report.changes.is_empty() => {
+                let summary = token_report
+                    .summary
+                    .unwrap_or_else(|| summarize_changes(&token_report.changes));
+                Some((token_report.changes, summary, "token"))
+            }
+            Ok(_) => None,
+            Err(_) => line_found(),
+        }
+    };
+
+    // The chosen path found nothing: before reporting "whitespace or line endings
+    // only", make sure no word differs (a word-only edit is a line change, also at
+    // `-g token` and `-g expression`).
+    let found = found.or_else(|| {
+        if differs_beyond_whitespace(&bytes_a, &bytes_b) {
+            line_found()
+        } else {
+            None
+        }
+    });
+
+    if let Some((changes, summary, used)) = found {
+        report.changes = changes;
+        report.summary = Some(summary);
+        report.identical = false;
+        report.fallback_granularity = Some(used.to_string());
+    } else {
+        let changes = vec![bytes_only_change(file_a, file_b)];
+        report.summary = Some(summarize_changes(&changes));
+        report.changes = changes;
+        report.identical = false;
+        report.fallback_granularity = Some("bytes".to_string());
+    }
+    report
+}
+
+/// File-pair change for L6/L7: a structural change (`Update`) when the
+/// fingerprints differ. When the fingerprints match but the bytes differ, the
+/// difference lies outside the fingerprinted functions/classes: a `Format`
+/// change if only comments or whitespace differ (skipped under `--semantic-only`),
+/// else an `Update` with no signature changes (issue #32).
+fn file_pair_change(
+    relative_path: &str,
+    path_a: &Path,
+    path_b: &Path,
+    semantic_only: bool,
+) -> Result<Option<FileLevelChange>> {
+    let (fp_a, sigs_a) = compute_structural_fingerprint(path_a)?;
+    let (fp_b, sigs_b) = compute_structural_fingerprint(path_b)?;
+    if fp_a == fp_b {
+        let (bytes_a, bytes_b) = (fs::read(path_a)?, fs::read(path_b)?);
+        if bytes_a == bytes_b {
+            return Ok(None);
+        }
+        let formatting_only = Language::from_path(path_a).is_some_and(|lang| {
+            differs_only_in_comments_or_whitespace(
+                &String::from_utf8_lossy(&bytes_a),
+                &String::from_utf8_lossy(&bytes_b),
+                lang,
+            )
+        });
+        if formatting_only && semantic_only {
+            return Ok(None);
+        }
+        return Ok(Some(FileLevelChange {
+            relative_path: relative_path.to_string(),
+            change_type: if formatting_only {
+                ChangeType::Format
+            } else {
+                ChangeType::Update
+            },
+            old_fingerprint: Some(fp_a),
+            new_fingerprint: Some(fp_b),
+            signature_changes: None,
+        }));
+    }
+    let set_a: HashSet<&String> = sigs_a.iter().collect();
+    let set_b: HashSet<&String> = sigs_b.iter().collect();
+    let changed: Vec<String> = set_a
+        .symmetric_difference(&set_b)
+        .map(|s| (*s).clone())
+        .collect();
+    Ok(Some(FileLevelChange {
+        relative_path: relative_path.to_string(),
+        change_type: ChangeType::Update,
+        old_fingerprint: Some(fp_a),
+        new_fingerprint: Some(fp_b),
+        signature_changes: if changed.is_empty() {
+            None
+        } else {
+            Some(changed)
+        },
+    }))
+}
+
+// =============================================================================
 // Implementation
 // =============================================================================
 
@@ -201,14 +733,14 @@ impl DiffArgs {
                 if !self.file_a.is_dir() || !self.file_b.is_dir() {
                     bail!("File-level (L6) diff requires directories, not individual files");
                 }
-                run_file_level_diff(&self.file_a, &self.file_b)
+                run_file_level_diff(&self.file_a, &self.file_b, self.semantic_only)
             }
             DiffGranularity::Module => {
                 // L7: module-level import graph diff
                 if !self.file_a.is_dir() || !self.file_b.is_dir() {
                     bail!("Module-level (L7) diff requires directories, not individual files");
                 }
-                run_module_level_diff(&self.file_a, &self.file_b)
+                run_module_level_diff(&self.file_a, &self.file_b, self.semantic_only)
             }
             DiffGranularity::Architecture => {
                 // L8: architecture-level diff
@@ -229,21 +761,26 @@ impl DiffArgs {
             }
             DiffGranularity::Statement => {
                 // L3: statement-level diff (Zhang-Shasha tree edit distance)
-                self.run_statement_level_diff()
+                self.run_statement_level_diff().map(|r| self.finalize(r))
             }
             DiffGranularity::Token => {
                 // L1: token-level diff using difftastic graph-based algorithm
-                self.run_token_level_diff()
+                self.run_token_level_diff().map(|r| self.finalize(r))
             }
             DiffGranularity::Expression => {
                 // L2: expression-level diff (stub -- uses L1 until Phase 6)
-                self.run_expression_level_diff()
+                self.run_expression_level_diff().map(|r| self.finalize(r))
             }
             _ => {
                 // L4 and below: function-level diff (original behavior)
-                self.run_function_level_diff()
+                self.run_function_level_diff().map(|r| self.finalize(r))
             }
         }
+    }
+
+    /// issue #32: never report differing files as identical (see `finalize_file_report`).
+    fn finalize(&self, report: DiffReport) -> DiffReport {
+        finalize_file_report(report, &self.file_a, &self.file_b, self.semantic_only)
     }
 
     /// Run the diff command with output formatting.
@@ -343,6 +880,7 @@ impl DiffArgs {
             changes,
             summary: Some(summary),
             granularity: self.granularity,
+            fallback_granularity: None,
             file_changes: None,
             module_changes: None,
             import_graph_summary: None,
@@ -1236,7 +1774,16 @@ fn format_diff_text(report: &DiffReport) -> String {
     out.push_str("===========\n\n");
     out.push_str(&format!("File A: {}\n", report.file_a));
     out.push_str(&format!("File B: {}\n", report.file_b));
-    out.push_str(&format!("Identical: {}\n\n", report.identical));
+    out.push_str(&format!("Identical: {}\n", report.identical));
+    // issue #32: say which granularity produced the reported changes when the
+    // requested one found none but the file bytes differ.
+    if let Some(ref used) = report.fallback_granularity {
+        out.push_str(&format!(
+            "Granularity used: {} (the requested granularity found no change, but the file bytes differ)\n",
+            used
+        ));
+    }
+    out.push('\n');
 
     if report.identical {
         out.push_str("No structural changes detected.\n");
@@ -1334,6 +1881,7 @@ fn format_diff_text(report: &DiffReport) -> String {
                 ChangeType::Insert => "+",
                 ChangeType::Delete => "-",
                 ChangeType::Update => "~",
+                ChangeType::Format => "F",
                 _ => "?",
             };
             out.push_str(&format!("  {} {}\n", change_type, fc.relative_path));
@@ -2315,6 +2863,7 @@ impl DiffArgs {
             changes,
             summary: Some(summary),
             granularity: DiffGranularity::Statement,
+            fallback_granularity: None,
             file_changes: None,
             module_changes: None,
             import_graph_summary: None,
@@ -2461,6 +3010,7 @@ pub fn run_class_diff(file_a: &Path, file_b: &Path, semantic_only: bool) -> Resu
         changes,
         summary: Some(summary),
         granularity: DiffGranularity::Class,
+        fallback_granularity: None,
         file_changes: None,
         module_changes: None,
         import_graph_summary: None,
@@ -2468,7 +3018,9 @@ pub fn run_class_diff(file_a: &Path, file_b: &Path, semantic_only: bool) -> Resu
         arch_summary: None,
     };
 
-    Ok(report)
+    // issue #32: a class-level diff of a file with no classes (or a change outside
+    // them) must not report differing files as identical.
+    Ok(finalize_file_report(report, file_a, file_b, semantic_only))
 }
 
 /// Run class-level diff across two directories, pairing files by relative path.
@@ -2483,41 +3035,45 @@ fn run_class_diff_directory(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> 
     let all_paths: BTreeSet<&str> = map_a.keys().chain(map_b.keys()).copied().collect();
 
     let mut all_changes = Vec::new();
+    let mut fallbacks: Vec<String> = Vec::new();
 
     for rel_path in all_paths {
         match (map_a.get(rel_path), map_b.get(rel_path)) {
             (Some(path_a), Some(path_b)) => {
                 // File exists in both -- run class diff, skip on language error
                 match run_class_diff(path_a, path_b, semantic_only) {
-                    Ok(sub_report) => all_changes.extend(sub_report.changes),
-                    Err(_) => continue, // unsupported language, skip
+                    Ok(sub_report) => {
+                        if let Some(used) = sub_report.fallback_granularity {
+                            if !fallbacks.contains(&used) {
+                                fallbacks.push(used);
+                            }
+                        }
+                        all_changes.extend(sub_report.changes);
+                    }
+                    Err(_) => {
+                        // The pair could not be read or parsed (for example not UTF-8):
+                        // skip it only when its bytes are equal, so a differing pair
+                        // never leaves the directory identical (issue #32).
+                        match (fs::read(path_a), fs::read(path_b)) {
+                            (Ok(a), Ok(b)) if a == b => {}
+                            _ => all_changes.push(unreadable_pair_change(rel_path, path_a, path_b)),
+                        }
+                    }
                 }
             }
-            (None, Some(_)) | (Some(_), None) => {
-                // Added or removed file -- skip at class level (L6 handles file-level adds/removes)
-                continue;
+            (None, Some(path_b)) => {
+                // Added file: a differing directory must not be reported identical (issue #32)
+                all_changes.push(file_presence_change(ChangeType::Insert, rel_path, path_b));
+            }
+            (Some(path_a), None) => {
+                // Removed file (issue #32)
+                all_changes.push(file_presence_change(ChangeType::Delete, rel_path, path_a));
             }
             (None, None) => unreachable!(),
         }
     }
 
-    let mut summary = DiffSummary::default();
-    for change in &all_changes {
-        summary.total_changes += 1;
-        if change.change_type != ChangeType::Format {
-            summary.semantic_changes += 1;
-        }
-        match change.change_type {
-            ChangeType::Insert => summary.inserts += 1,
-            ChangeType::Delete => summary.deletes += 1,
-            ChangeType::Update => summary.updates += 1,
-            ChangeType::Move => summary.moves += 1,
-            ChangeType::Rename => summary.renames += 1,
-            ChangeType::Format => summary.formats += 1,
-            ChangeType::Extract => summary.extracts += 1,
-            ChangeType::Inline => {}
-        }
-    }
+    let summary = summarize_changes(&all_changes);
 
     Ok(DiffReport {
         file_a: dir_a.display().to_string(),
@@ -2526,12 +3082,59 @@ fn run_class_diff_directory(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> 
         changes: all_changes,
         summary: Some(summary),
         granularity: DiffGranularity::Class,
+        fallback_granularity: if fallbacks.is_empty() {
+            None
+        } else {
+            Some(fallbacks.join(","))
+        },
         file_changes: None,
         module_changes: None,
         import_graph_summary: None,
         arch_changes: None,
         arch_summary: None,
     })
+}
+
+/// An added or removed file in a class-level directory diff (issue #32).
+fn file_presence_change(change_type: ChangeType, relative_path: &str, path: &Path) -> ASTChange {
+    let location = Some(Location::new(path.display().to_string(), 1));
+    ASTChange {
+        change_type,
+        node_kind: NodeKind::Block,
+        name: Some(relative_path.to_string()),
+        old_location: if change_type == ChangeType::Delete {
+            location.clone()
+        } else {
+            None
+        },
+        new_location: if change_type == ChangeType::Insert {
+            location
+        } else {
+            None
+        },
+        old_text: None,
+        new_text: None,
+        similarity: None,
+        children: None,
+        base_changes: None,
+    }
+}
+
+/// A file present on both sides whose class diff failed (unreadable or unparsable)
+/// and whose bytes differ, or cannot be compared (issue #32).
+fn unreadable_pair_change(relative_path: &str, path_a: &Path, path_b: &Path) -> ASTChange {
+    ASTChange {
+        change_type: ChangeType::Update,
+        node_kind: NodeKind::Block,
+        name: Some(relative_path.to_string()),
+        old_location: Some(Location::new(path_a.display().to_string(), 1)),
+        new_location: Some(Location::new(path_b.display().to_string(), 1)),
+        old_text: None,
+        new_text: None,
+        similarity: None,
+        children: None,
+        base_changes: None,
+    }
 }
 
 /// Extract class nodes with their members from the AST.
@@ -3532,7 +4135,7 @@ fn compute_structural_fingerprint(path: &Path) -> Result<(u64, Vec<String>)> {
 }
 
 /// Run L6 file-level diff between two directories.
-fn run_file_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
+fn run_file_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
     let files_a = collect_source_files(dir_a)?;
     let files_b = collect_source_files(dir_b)?;
 
@@ -3548,34 +4151,11 @@ fn run_file_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
     for rel_path in all_paths {
         match (map_a.get(rel_path), map_b.get(rel_path)) {
             (Some(path_a), Some(path_b)) => {
-                // File exists in both directories
-                let (fp_a, sigs_a) = compute_structural_fingerprint(path_a)?;
-                let (fp_b, sigs_b) = compute_structural_fingerprint(path_b)?;
-
-                if fp_a == fp_b {
-                    // Identical structure - skip or include as no-change
-                    // (tests filter these out anyway)
-                } else {
+                // File exists in both directories: structural (Update) or
+                // bytes-only (Format) change; none when the bytes are equal (issue #32)
+                if let Some(change) = file_pair_change(rel_path, path_a, path_b, semantic_only)? {
                     has_any_change = true;
-                    // Find which signatures differ
-                    let set_a: HashSet<&String> = sigs_a.iter().collect();
-                    let set_b: HashSet<&String> = sigs_b.iter().collect();
-                    let changed: Vec<String> = set_a
-                        .symmetric_difference(&set_b)
-                        .map(|s| (*s).clone())
-                        .collect();
-
-                    file_changes.push(FileLevelChange {
-                        relative_path: rel_path.to_string(),
-                        change_type: ChangeType::Update,
-                        old_fingerprint: Some(fp_a),
-                        new_fingerprint: Some(fp_b),
-                        signature_changes: if changed.is_empty() {
-                            None
-                        } else {
-                            Some(changed)
-                        },
-                    });
+                    file_changes.push(change);
                 }
             }
             (None, Some(path_b)) => {
@@ -3613,6 +4193,7 @@ fn run_file_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
         changes: Vec::new(),
         summary: None,
         granularity: DiffGranularity::File,
+        fallback_granularity: None,
         file_changes: Some(file_changes),
         module_changes: None,
         import_graph_summary: None,
@@ -3752,7 +4333,7 @@ fn edge_key(edge: &InternalImportEdge) -> String {
 }
 
 /// Run L7 module-level diff between two directories.
-fn run_module_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
+fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
     // Build import graphs
     let edges_a = build_import_graph(dir_a)?;
     let edges_b = build_import_graph(dir_b)?;
@@ -3813,31 +4394,8 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
 
         // Compute file-level change if both exist
         let file_change = if in_a && in_b {
-            let path_a = map_a[rel_path];
-            let path_b = map_b[rel_path];
-            let (fp_a, sigs_a) = compute_structural_fingerprint(path_a)?;
-            let (fp_b, sigs_b) = compute_structural_fingerprint(path_b)?;
-            if fp_a != fp_b {
-                let set_a: HashSet<&String> = sigs_a.iter().collect();
-                let set_b: HashSet<&String> = sigs_b.iter().collect();
-                let changed: Vec<String> = set_a
-                    .symmetric_difference(&set_b)
-                    .map(|s| (*s).clone())
-                    .collect();
-                Some(FileLevelChange {
-                    relative_path: rel_path.to_string(),
-                    change_type: ChangeType::Update,
-                    old_fingerprint: Some(fp_a),
-                    new_fingerprint: Some(fp_b),
-                    signature_changes: if changed.is_empty() {
-                        None
-                    } else {
-                        Some(changed)
-                    },
-                })
-            } else {
-                None
-            }
+            // structural (Update) or bytes-only (Format) change; issue #32
+            file_pair_change(rel_path, map_a[rel_path], map_b[rel_path], semantic_only)?
         } else {
             None
         };
@@ -3908,6 +4466,7 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
         changes: Vec::new(),
         summary: None,
         granularity: DiffGranularity::Module,
+        fallback_granularity: None,
         file_changes: None,
         module_changes: Some(module_changes),
         import_graph_summary: Some(summary),
@@ -4146,6 +4705,7 @@ fn run_arch_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
         changes: Vec::new(),
         summary: None,
         granularity: DiffGranularity::Architecture,
+        fallback_granularity: None,
         file_changes: None,
         module_changes: None,
         import_graph_summary: None,

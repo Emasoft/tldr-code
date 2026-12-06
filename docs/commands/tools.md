@@ -198,6 +198,26 @@ Flags: `--base-ref <BASE_REF>` (default `HEAD`), `--staged`, `--max-findings <N>
 - `module` (L7) — Module-level diff
 - `architecture` (L8) — Architecture-level diff
 
+**`identical`:** without `--semantic-only`, `identical` is `true` only when the two
+files have equal bytes. When the chosen granularity finds no change but the bytes
+differ (Markdown, JSON or YAML text, or a top-level constant, import or comment
+outside any function), a fallback is reported instead: the JSON report gets
+`fallback_granularity` (the text report a `Granularity used:` line) while
+`granularity` keeps the value you asked for. The fallback is `"line"` (one change
+per differing line range, with the old and new text and start lines) for data,
+markup and text formats (Markdown, JSON, YAML, TOML, XML, HTML, CSS, LaTeX, ...) and
+for any file pair where either file is over 64 KB or more than 100 lines changed, and `"token"` (the token-level
+diff) for smaller code files with fewer changes. If that finds nothing (also at `-g token` and
+`-g expression`), the line comparison runs when the words differ; only when just
+whitespace or line endings differ is one `format` change reported, with
+`fallback_granularity: "bytes"`. `--semantic-only` keeps differences in comments,
+blank lines or trailing whitespace only reported as identical (indentation and
+in-line spacing count as content). The directory forms
+(`-g class|file|module`) compare only source files (`.py`, `.rs`, `.ts`, ...; not
+Markdown, JSON or YAML) and report each one whose bytes differ or that was added or
+removed; `-g architecture` compares directory layers only, so a file edit inside an
+unchanged layer still reports `identical: true`.
+
 **Example:**
 ```bash
 tldr diff src/v1/utils.py src/v2/utils.py

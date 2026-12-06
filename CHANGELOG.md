@@ -838,6 +838,44 @@
   text mode prints `showing N of M references (raise -n)` when `--limit` (default 20) cut the
   list (its JSON already had `total_references`, `shown_references` and `truncated`).
 
+- **`tldr diff` no longer reports differing files as `identical: true` (BEHAVIOUR CHANGE)**
+  (diff-identical-v1, issue #32, `crates/tldr-cli/src/commands/remaining/diff.rs`,
+  `crates/tldr-cli/src/commands/remaining/types.rs`). The function, statement and class
+  granularities only compare functions/classes, so two Markdown, JSON or YAML files, or two code
+  files differing in a top-level constant, import or comment, printed `identical: true`,
+  `total_changes: 0` and exit 0 (`-g token` and `-g expression` already found the change).
+  Without `--semantic-only`, `identical` is now true only when the file bytes are equal. When the
+  chosen granularity finds no change but the bytes differ, a fallback is reported instead;
+  `DiffReport` gets one additive field, `fallback_granularity` (serde `default`, omitted when no
+  fallback ran): `"line"` (one change per differing line range, with the old and new text and the
+  start line on each side) for data, markup and text formats (Markdown, JSON, YAML, TOML, XML, HTML,
+  CSS, LaTeX, CSV, TSV, logs, text) and for any pair where either file is over 64 KB
+  (`TOKEN_FALLBACK_MAX_BYTES`) or with more than 100 changed lines
+  (`TOKEN_FALLBACK_MAX_CHANGED_LINES`, because the token diff cost grows with the amount changed:
+  1,500 changed lines in a 15 KB file took 4 s and 565 MB, debug build); `"token"` (the token-level
+  diff) for smaller code files with fewer changes; or `"bytes"`
+  (no granularity finds a change: whitespace or line endings only, reported as one `format` change
+  with `semantic_changes: 0`; a CRLF-only difference is this case). The token diff missed changed
+  words in Markdown and took 12 s and 1.6 GB on two 200 KB JSON files (debug build); the line
+  comparison reuses the Wu diff (`lcs_diff`) below 16 million line pairs and a linear
+  resynchronising scan above, so it stays bounded (8,000-row JSON pair, 3 scattered edits: 0.4 s,
+  47 MB). `granularity` keeps the value you asked for; text
+  mode prints `Granularity used: <value>` under `Identical:`. `-g token`/`-g expression` add
+  the line comparison (a word-only edit the token diff misses) and the `"bytes"` case (a
+  whitespace-only difference used to be `identical: true`); `"bytes"` is reported only when the
+  whitespace-separated words are equal. `--semantic-only`
+  keeps hiding differences in comments, blank lines or trailing whitespace only (so `identical`
+  stays true for them; indentation and in-line spacing count as content) but now reports any other
+  difference. Directory forms: `-g file` and `-g module` report
+  a source file whose bytes differ even when its function/class fingerprint is equal (a `Format`
+  file change for comments/whitespace, else an `Update`), and `-g class` reports an added or
+  removed file (it skipped them), runs the same fallback per file, and reports a pair that fails
+  to read or parse (for example invalid UTF-8) as a change when its bytes differ. Not changed: `-g
+  architecture` compares directory layers only, so a file edit inside an unchanged layer still
+  reports `identical: true`; directories only compare source files (`SOURCE_EXTENSIONS`), never
+  Markdown, JSON or YAML. Scripts that treated `identical: true` as "no function changed" must
+  read `changes` or use `--semantic-only`.
+
 - **A regex search that hits its match cap no longer claims files it never reached** (all
   `tldr search --regex` / `--hybrid` runs, with or without `--lang`; `text::search_collect`,
   `do_regex_search`; found while finishing issue #18). The collector stops at
