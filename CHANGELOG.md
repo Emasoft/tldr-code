@@ -975,6 +975,14 @@
   `crates/tldr-core/src/cfg/extractor.rs`). A backward slice lost the definitions used by a
   condition written over several lines, and parts of multi-line statements inside a `switch`, `when`
   or Python `match` case. Ruby `case` still loses them.
+- **Call graphs of Go code no longer change from run to run** (TRDD-NLRVNMPB,
+  `crates/tldr-core/src/callgraph/builder_v2.rs`). A call through an interface could point at a
+  different implementing type each time. It now points at the first one by file and line, which may
+  not be the one that runs.
+- **More method calls get a receiver type** (TRDD-Z4387RNJ,
+  `crates/tldr-core/src/callgraph/type_resolver.rs`). In languages without their own resolver, the
+  search gave up at the first line above the call that did not mention the variable. It ignores
+  scope, so it can pick a variable of the same name from an earlier function.
 - **Call graphs build much faster** (callgraph-index-v1, TRDD-09L9RYLR,
   `crates/tldr-core/src/callgraph/`). Each unresolved call used to scan every function of the
   project, and each Go file rebuilt the list of all modules. In debug builds a Python tree took 6 s

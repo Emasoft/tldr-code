@@ -1271,8 +1271,11 @@ fn extract_rhs_type(rhs: &str) -> Option<String> {
 }
 
 fn find_generic_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    for line in lines_before_containing(source, call_line, "") {
-        let idx = find_var_in_line(line, var_name)?;
+    for line in lines_before_containing(source, call_line, var_name) {
+        // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
+        let Some(idx) = find_var_in_line(line, var_name) else {
+            continue;
+        };
         let mut tail = line[idx + var_name.len()..].trim_start();
         if let Some(rest) = tail.strip_prefix('?') {
             tail = rest.trim_start();
@@ -1292,8 +1295,11 @@ fn find_generic_constructor_assignment(
     var_name: &str,
     call_line: u32,
 ) -> Option<String> {
-    for line in lines_before_containing(source, call_line, "") {
-        let idx = find_var_in_line(line, var_name)?;
+    for line in lines_before_containing(source, call_line, var_name) {
+        // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
+        let Some(idx) = find_var_in_line(line, var_name) else {
+            continue;
+        };
         let mut tail = line[idx + var_name.len()..].trim_start();
         if tail.starts_with(":=") {
             tail = tail[2..].trim_start();
@@ -1310,8 +1316,11 @@ fn find_generic_constructor_assignment(
 }
 
 fn find_generic_typed_declaration(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    for line in lines_before_containing(source, call_line, "") {
-        let idx = find_var_in_line(line, var_name)?;
+    for line in lines_before_containing(source, call_line, var_name) {
+        // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
+        let Some(idx) = find_var_in_line(line, var_name) else {
+            continue;
+        };
         let left = line[..idx].trim_end();
         if left.is_empty() {
             continue;
@@ -1642,6 +1651,64 @@ mod tests {
             let got: Vec<&str> = lines_before_containing(other, 3, "x").collect();
             assert_eq!(got, vec!["x", "x", "x"]);
         }
+    }
+
+    // TRDD-Z4387RNJ: the generic resolvers look at every line above the call; a line
+    // that does not mention the variable must be skipped, not end the search.
+    #[test]
+    fn generic_annotation_search_skips_lines_without_the_variable() {
+        let source = "val x: Foo = make()\nval y = 1\nx.bar()\n";
+        assert_eq!(
+            find_generic_annotation(source, "x", 3),
+            Some("Foo".to_string())
+        );
+        let (resolved, _) = resolve_generic_receiver_type(source, 3, "x", None);
+        assert_eq!(resolved, Some("Foo".to_string()));
+    }
+
+    #[test]
+    fn generic_constructor_search_skips_lines_without_the_variable() {
+        let source = "x = Foo.new\ny = 1\nx.bar\n";
+        assert_eq!(
+            find_generic_constructor_assignment(source, "x", 3),
+            Some("Foo".to_string())
+        );
+        let (resolved, _) = resolve_generic_receiver_type(source, 3, "x", None);
+        assert_eq!(resolved, Some("Foo".to_string()));
+    }
+
+    #[test]
+    fn generic_typed_declaration_search_skips_lines_without_the_variable() {
+        let source = "Foo x;\nint y = 0;\nx.bar();\n";
+        assert_eq!(
+            find_generic_typed_declaration(source, "x", 3),
+            Some("Foo".to_string())
+        );
+        let (resolved, _) = resolve_generic_receiver_type(source, 3, "x", None);
+        assert_eq!(resolved, Some("Foo".to_string()));
+    }
+
+    #[test]
+    fn generic_search_still_prefers_the_nearest_declaration() {
+        // Nearest first: the later assignment wins, with lines in between.
+        let source = "x = Foo.new\nz = 1\nx = Bar.new\nw = 2\nx.bar\n";
+        assert_eq!(
+            find_generic_constructor_assignment(source, "x", 5),
+            Some("Bar".to_string())
+        );
+    }
+
+    // Known limit, not a goal: the generic search is not scope aware (like the Python, TS,
+    // Go and Rust searches, which also scan every line above the call). A same-named
+    // variable declared in an earlier function is found. Pinned so a later scope-aware
+    // change shows up as a deliberate edit of this test.
+    #[test]
+    fn generic_search_is_not_scope_aware() {
+        let source = "void a() {\n  Foo x;\n}\nvoid b() {\n  int z = 0;\n  x.bar();\n}\n";
+        assert_eq!(
+            find_generic_typed_declaration(source, "x", 6),
+            Some("Foo".to_string())
+        );
     }
 
     #[test]

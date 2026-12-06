@@ -861,8 +861,9 @@ pub fn build_project_call_graph_v2(
     // interface so that resolve_method_in_bases() can resolve interface method
     // calls to concrete implementations.
     if config.language == "go" && !go_interface_names.is_empty() {
-        // Collect interface method sets
-        let interface_methods: Vec<(String, Vec<String>)> = go_interface_names
+        // Collect interface method sets (sorted: the set above iterates in hash
+        // order, and the per-interface work below should not depend on it)
+        let mut interface_methods: Vec<(String, Vec<String>)> = go_interface_names
             .iter()
             .filter_map(|name| {
                 class_index
@@ -870,13 +871,24 @@ pub fn build_project_call_graph_v2(
                     .map(|entry| (name.clone(), entry.methods.clone()))
             })
             .collect();
+        interface_methods.sort();
 
         // For each interface, find concrete implementors
         for (iface_name, iface_methods) in &interface_methods {
             if iface_methods.is_empty() {
                 continue;
             }
-            let mut implementors = Vec::new();
+            // TRDD-NLRVNMPB: the implementors become the interface's "bases",
+            // and resolve_method_in_bases() takes the FIRST base that has the
+            // method, so their order decides which implementor a call through
+            // the interface reaches. `class_index.iter()` is in hash order,
+            // which changes with every map (so run to run). A Go interface has
+            // no written list of implementors, so there is no source order to
+            // keep: use the order the types are declared in (file, line), the
+            // analogue of an explicit base list, with the name as the final
+            // tie-break. It does not move when a type is renamed or when the
+            // hash seed changes.
+            let mut implementors: Vec<(PathBuf, u32, String)> = Vec::new();
             for (class_name, class_entry) in class_index.iter() {
                 // Skip interfaces themselves
                 if go_interface_names.contains(class_name) {
@@ -887,13 +899,18 @@ pub fn build_project_call_graph_v2(
                     .iter()
                     .all(|m| class_entry.methods.contains(m));
                 if has_all {
-                    implementors.push(class_name.to_string());
+                    implementors.push((
+                        class_entry.file_path.clone(),
+                        class_entry.line,
+                        class_name.to_string(),
+                    ));
                 }
             }
+            implementors.sort();
             // Add implementors as "bases" of the interface
             if !implementors.is_empty() {
                 if let Some(iface_entry) = class_index.get_mut(iface_name) {
-                    for imp in implementors {
+                    for (_, _, imp) in implementors {
                         if !iface_entry.bases.contains(&imp) {
                             iface_entry.bases.push(imp);
                         }
@@ -1079,6 +1096,60 @@ def main():
         let process_call = calls.iter().find(|c| c.target == "process");
         assert!(process_call.is_some(), "main() should call process()");
     }
+
+    /// TRDD-NLRVNMPB: a call through a Go interface that only an embedded
+    /// interface declares resolves through the interface's implementors; which
+    /// implementor it reached used to depend on HashMap iteration order, so the
+    /// edge changed from run to run (each new map in a process also gets its own
+    /// seed, so repeated builds in one test show it).
+    #[test]
+    fn go_interface_dispatch_does_not_depend_on_hash_order() {
+        let dir = TempDir::new().unwrap();
+        let mut decls = String::from(
+            "package p\n\ntype Querier interface {\n\tExec() int\n}\n\ntype DB interface {\n\tQuerier\n\tClose() error\n}\n",
+        );
+        for name in ["Alpha", "Beta", "Gamma", "Delta", "Epsilon"] {
+            decls.push_str(&format!(
+                "\ntype {name} struct{{}}\n\nfunc (x {name}) Exec() int {{ return 1 }}\nfunc (x {name}) Close() error {{ return nil }}\n"
+            ));
+        }
+        std::fs::write(dir.path().join("p.go"), decls).unwrap();
+        std::fs::write(
+            dir.path().join("b.go"),
+            "package p\n\nfunc use() int {\n\tvar d DB\n\treturn d.Exec()\n}\n",
+        )
+        .unwrap();
+
+        let mut seen = std::collections::BTreeSet::new();
+        for _ in 0..30 {
+            let config = BuildConfig {
+                language: "go".to_string(),
+                use_type_resolution: true,
+                ..Default::default()
+            };
+            let ir = build_project_call_graph_v2(dir.path(), config).unwrap();
+            let edges: Vec<(String, String, String)> = ir
+                .edges
+                .iter()
+                .map(|e| {
+                    (
+                        e.src_func.clone(),
+                        e.dst_file.display().to_string(),
+                        e.dst_func.clone(),
+                    )
+                })
+                .collect();
+            assert!(
+                edges
+                    .iter()
+                    .any(|(src, _, dst)| src == "use" && dst.ends_with(".Exec")),
+                "use() -> Exec edge missing: {edges:?}"
+            );
+            seen.insert(edges);
+        }
+        assert_eq!(seen.len(), 1, "edge set changed between builds: {seen:?}");
+    }
+
     /// Test: Method resolution - user.save() resolves to User.save
     /// This is a key acceptance test from the plan
     #[test]
