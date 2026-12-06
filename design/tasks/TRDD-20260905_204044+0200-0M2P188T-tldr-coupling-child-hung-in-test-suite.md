@@ -1,9 +1,9 @@
 ---
 trdd-id: 0M2P188T
 title: tldr coupling child hung 30 CPU-minutes once inside the test suite
-column: dev
+column: todo
 created: 2026-09-05T20:40:44+0200
-updated: 2026-12-06T21:16:16+0100
+updated: 2026-12-06T21:33:02+0100
 current-owner: codebase-scan-2026-09-05
 task-type: bugfix
 min-approval-requirement: user
@@ -388,3 +388,8 @@ never observed at the parent commit.
 ## Approval log
 
 - 2026-09-05T21:33:13+0200 — APPROVED by the session Claude under the user's 2026-09-05 directive to decide from verified facts and implement what is good. Work is authorized; no push.
+
+## Progress 2026-12-06
+
+- Commit d240c4fb. Pair mode (the 2026-09-06 hang): likely cause is the call graph over the folder shared by the two files, the temp folder for the named test; it is now skipped for home, temp and root folders. The test has a 120 s bound. The hang was not reproduced.
+- Still open: the single-folder hang of 2026-09-05 has no known cause, so this card stays open. A large ordinary shared folder still has no bound.
