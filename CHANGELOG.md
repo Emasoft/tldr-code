@@ -956,8 +956,9 @@
   - `tldr health` counts and names the files its dead-code analysis could not read
     (`details.dead.details.files_skipped` and `warnings`), says `nothing was analyzed` when all
     failed, and prints a `Skipped:` line in text.
-  - `tldr smells --deep` lists files that its cohesion and complexity passes skipped. Those passes
-    cover every language in the folder, whatever `-l` says, and so do their warnings.
+  - `tldr smells --deep` lists files that its cohesion and complexity passes skipped.
+  - `tldr smells --deep -l LANG` on a folder now applies `-l` to the deep passes too; they used to
+    report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
 - **`bugbot` applies the `.tldrignore` of a project subfolder** (bugbot-tldrignore-v1, TRDD-RUN1K583,

@@ -1057,12 +1057,19 @@ fn annotate_dead_skipped(
     }
     let attempted = analyzed + failures.len();
     let n = failures.len();
+    let warnings = super::skipped_files::skipped_file_warnings("dead", attempted, failures);
     if analyzed == 0 {
         result.error = Some(format!(
             "No module infos collected (nothing was analyzed: {n} of {attempted} files failed)"
         ));
+        // TRDD-U7HXF1C9: a wholly failed run names its files too, as the
+        // complexity and cohesion entries do, instead of only counting them.
+        result.details = Some(serde_json::json!({
+            "files_skipped": n,
+            "warnings": warnings,
+        }));
+        return;
     }
-    let warnings = super::skipped_files::skipped_file_warnings("dead", attempted, failures);
     if let Some(serde_json::Value::Object(map)) = result.details.as_mut() {
         map.insert("files_skipped".to_string(), serde_json::json!(n));
         map.insert("warnings".to_string(), serde_json::json!(warnings));

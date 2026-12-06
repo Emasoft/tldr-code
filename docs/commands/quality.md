@@ -39,6 +39,8 @@ pub struct SmellsArgs {
 - And more...
 
 **Scope flags:**
+- `-l, --lang <LANG>` — report only files of this language in a folder, also
+  in the `--deep` passes
 - `--files <PATH>` — limit the scan to specific files (repeatable;
   **exact paths only**, no glob expansion; each entry must exist and be
   traversal-free). When set, the positional path becomes a project-root
@@ -229,6 +231,10 @@ tldr debt src/ --hourly-rate 150
    - Similarity
    - Coupling
 2. Aggregates into health score
+
+**Skipped files:** text output has a `Skipped:` line when an analyzer could not
+read some files. JSON has `files_skipped` and `warnings` under
+`details.<analyzer>.details`.
 
 **Example:**
 ```bash

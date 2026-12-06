@@ -2682,6 +2682,15 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     // --deep path too, or `--deep` would silently un-announce them.
     let mut warnings: Vec<String> = Vec::new();
     let include_tests = walker_opts.include_tests;
+    // TRDD-FTUZ01GV: `-l` is a filter ("Programming language to filter by"), so
+    // every deep pass gets it too. Without `-l` the deep passes keep scanning
+    // every supported language, as before. A single file is always scanned as
+    // the language it is (like the base scan), so `-l` is not passed for it.
+    let deep_language = if path.is_file() {
+        None
+    } else {
+        walker_opts.lang
+    };
 
     if should_run_original_detectors(smell_type) {
         if let Ok(base_report) = detect_smells_with_walker_opts(
@@ -2699,14 +2708,14 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     }
 
     if should_analyze_smell(smell_type, SmellType::LowCohesion) {
-        collect_low_cohesion_smells(path, suggest, &mut all_smells, &mut warnings);
+        collect_low_cohesion_smells(path, suggest, &mut all_smells, &mut warnings, deep_language);
     }
 
     let needs_coupling = should_analyze_smell(smell_type, SmellType::TightCoupling);
     let needs_tier2 = needs_tier2_analysis(smell_type);
     let needs_call_graph = needs_coupling || needs_tier2;
 
-    let (root_dir, cg_language) = call_graph_context(path, needs_call_graph);
+    let (root_dir, cg_language) = call_graph_context(path, needs_call_graph, deep_language);
     let shared_call_graph_ir = build_shared_call_graph_ir(root_dir, &cg_language, needs_call_graph);
 
     let project_call_graph = if needs_coupling {
@@ -2728,18 +2737,18 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     }
 
     if should_analyze_smell(smell_type, SmellType::DeadCode) {
-        collect_dead_code_smells(path, suggest, &mut all_smells);
+        collect_dead_code_smells(path, suggest, &mut all_smells, deep_language);
     }
 
     if should_analyze_smell(smell_type, SmellType::CodeClone) {
-        collect_code_clone_smells(path, suggest, &mut all_smells);
+        collect_code_clone_smells(path, suggest, &mut all_smells, deep_language);
     }
 
     if should_analyze_smell(smell_type, SmellType::HighCognitiveComplexity) {
-        collect_high_cognitive_smells(path, suggest, &mut all_smells, &mut warnings);
+        collect_high_cognitive_smells(path, suggest, &mut all_smells, &mut warnings, deep_language);
     }
 
-    let inheritance_report = build_inheritance_report(path, needs_tier2);
+    let inheritance_report = build_inheritance_report(path, needs_tier2, deep_language);
 
     let thresholds = Thresholds::from_preset(threshold);
 
@@ -2861,7 +2870,14 @@ fn canonical_scan_root(path: &Path) -> PathBuf {
     dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
-fn call_graph_context(path: &Path, needs_call_graph: bool) -> (&Path, String) {
+/// Root and language of the shared call graph. A directory scan honors `-l`
+/// (`language`, TRDD-FTUZ01GV); without it the first supported file decides, as
+/// before. A single file always uses its own language.
+fn call_graph_context(
+    path: &Path,
+    needs_call_graph: bool,
+    language: Option<Language>,
+) -> (&Path, String) {
     if !needs_call_graph {
         return (path, String::new());
     }
@@ -2871,8 +2887,8 @@ fn call_graph_context(path: &Path, needs_call_graph: bool) -> (&Path, String) {
             .unwrap_or_else(|| "python".to_string());
         return (path.parent().unwrap_or(path), lang);
     }
-    let lang = crate::walker::walk_project(path)
-        .find_map(|e| Language::from_path(e.path()))
+    let lang = language
+        .or_else(|| crate::walker::walk_project(path).find_map(|e| Language::from_path(e.path())))
         .map(|l| l.to_string().to_lowercase())
         .unwrap_or_else(|| "python".to_string());
     (path, lang)
@@ -2914,8 +2930,9 @@ fn collect_low_cohesion_smells(
     suggest: bool,
     all_smells: &mut Vec<SmellFinding>,
     warnings: &mut Vec<String>,
+    language: Option<Language>,
 ) {
-    if let Ok(cohesion_report) = crate::quality::cohesion::analyze_cohesion(path, None, 2) {
+    if let Ok(cohesion_report) = crate::quality::cohesion::analyze_cohesion(path, language, 2) {
         lift_analysis_warnings("cohesion", &cohesion_report.warnings, warnings);
         for class in &cohesion_report.classes {
             if class.lcom4 < 2 {
@@ -3003,8 +3020,13 @@ fn collect_tight_coupling_smells(
     }
 }
 
-fn collect_dead_code_smells(path: &Path, suggest: bool, all_smells: &mut Vec<SmellFinding>) {
-    if let Ok(dead_report) = crate::quality::dead_code::analyze_dead_code(path, None, &[]) {
+fn collect_dead_code_smells(
+    path: &Path,
+    suggest: bool,
+    all_smells: &mut Vec<SmellFinding>,
+    language: Option<Language>,
+) {
+    if let Ok(dead_report) = crate::quality::dead_code::analyze_dead_code(path, language, &[]) {
         for func in &dead_report.dead_functions {
             all_smells.push(SmellFinding {
                 smell_type: SmellType::DeadCode,
@@ -3023,14 +3045,19 @@ fn collect_dead_code_smells(path: &Path, suggest: bool, all_smells: &mut Vec<Sme
     }
 }
 
-fn collect_code_clone_smells(path: &Path, suggest: bool, all_smells: &mut Vec<SmellFinding>) {
+fn collect_code_clone_smells(
+    path: &Path,
+    suggest: bool,
+    all_smells: &mut Vec<SmellFinding>,
+    language: Option<Language>,
+) {
     let sim_options = crate::quality::similarity::SimilarityOptions {
         threshold: 0.6,
         max_functions: 500,
         max_pairs: 50,
     };
     if let Ok(sim_report) =
-        crate::quality::similarity::find_similar_with_options(path, None, &sim_options)
+        crate::quality::similarity::find_similar_with_options(path, language, &sim_options)
     {
         for pair in &sim_report.similar_pairs {
             all_smells.push(SmellFinding {
@@ -3060,6 +3087,7 @@ fn collect_high_cognitive_smells(
     suggest: bool,
     all_smells: &mut Vec<SmellFinding>,
     warnings: &mut Vec<String>,
+    language: Option<Language>,
 ) {
     let complexity_options = crate::quality::complexity::ComplexityOptions {
         hotspot_threshold: 10,
@@ -3067,7 +3095,7 @@ fn collect_high_cognitive_smells(
         include_cognitive: true,
     };
     if let Ok(complexity_report) =
-        crate::quality::complexity::analyze_complexity(path, None, Some(complexity_options))
+        crate::quality::complexity::analyze_complexity(path, language, Some(complexity_options))
     {
         lift_analysis_warnings("complexity", &complexity_report.warnings, warnings);
         for func in &complexity_report.functions {
@@ -3094,13 +3122,17 @@ fn collect_high_cognitive_smells(
     }
 }
 
-fn build_inheritance_report(path: &Path, needs_tier2: bool) -> Option<InheritanceReport> {
+fn build_inheritance_report(
+    path: &Path,
+    needs_tier2: bool,
+    language: Option<Language>,
+) -> Option<InheritanceReport> {
     if !needs_tier2 {
         return None;
     }
     use crate::inheritance::{extract_inheritance, InheritanceOptions};
     let options = InheritanceOptions::default();
-    extract_inheritance(path, None, &options).ok()
+    extract_inheritance(path, language, &options).ok()
 }
 
 fn collect_middle_man_smells(

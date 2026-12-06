@@ -421,6 +421,16 @@ fn transform_core_report(
 ///
 /// Walks the directory (or single file), parses each file with tree-sitter,
 /// and aggregates identifier counts across all files.
+///
+/// TRDD-U7HXF1C9: a file that cannot be parsed is skipped without an entry, on
+/// purpose. Reached by `tldr health` (via `analyze_dead_code_with_refcount`) and
+/// `tldr smells --deep` (via `analyze_dead_code`). `parse_file` is
+/// `parse_file_with_lang(path, None)`, the same call `extract_file` makes before
+/// the infallible-in-practice `extract_from_tree` (its only `?` is
+/// `extract_imports_from_tree_hosted`, which never returns `Err`), so a file
+/// rejected here is rejected by `extract_file` too; `health` reports that in
+/// `details.dead` and `smells` names it in its base scan, so a warning here
+/// would only repeat it.
 fn build_refcounts(path: &Path, language: Language) -> HashMap<String, usize> {
     let mut ref_counts: HashMap<String, usize> = HashMap::new();
 
@@ -459,6 +469,13 @@ fn build_refcounts(path: &Path, language: Language) -> HashMap<String, usize> {
 ///
 /// This replaces the call-graph-based `build_call_graph_and_collect` for the
 /// refcount path, collecting only the ModuleInfo data needed for function enumeration.
+///
+/// TRDD-U7HXF1C9: failures are dropped silently here for the same reason as in
+/// `build_refcounts`; its only callers are `analyze_dead_code` (`smells --deep`)
+/// and `build_call_graph_and_collect`, which nothing calls. Known edge: with a
+/// base folder `extract_file` also rejects a file that resolves outside it (a
+/// symlink out of the tree) as a path-traversal error, which this walk drops
+/// without an entry; the result then covers one file fewer and says nothing.
 fn collect_module_infos_for_dead(path: &Path, language: Language) -> Vec<(PathBuf, ModuleInfo)> {
     let mut module_infos: Vec<(PathBuf, ModuleInfo)> = Vec::new();
 
