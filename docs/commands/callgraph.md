@@ -257,11 +257,11 @@ tldr hubs src/ --threshold 0.6
   A relative file target is the one under the current directory if it exists, else the
   one under PATH; if both exist and differ, a `note:` line on stderr says which was used.
   A PATH that contains the file's nearest marker folder is the scanned root:
-  `tldr whatbreaks packages/core/src/x.ts .` searches every package of the workspace
+  `tldr whatbreaks packages/core/src/x.ts .` searches every package of the workspace for
+  importers; change-impact still covers the file's own package, named in its `root` field
   (except a PATH that is the filesystem root, the home folder or a system temp folder: the
   marker folder then stays the root). Otherwise the nearest marker folder is the scanned
-  root, so importers outside PATH are still found. A wide root is slow without `--quick` in a
-  large repository.
+  root, so importers outside PATH are still found.
 - Refused roots, for any target: when the FINAL scan root (the current
   directory, the file's folder or a marker folder) is the filesystem root, the
   home folder or a system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`,

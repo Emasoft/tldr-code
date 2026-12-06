@@ -842,8 +842,10 @@
   TRDD-Q7VXK3M2, `crates/tldr-core/src/quality/{complexity,cohesion}.rs`,
   `crates/tldr-cli/src/commands/remaining/todo.rs`). A run in which every file failed looked like a
   clean one. Both reports gain an additive `warnings` list (`skipped <path>: <error>`, sorted, at
-  most 20 plus `and N more files skipped`, and `<analysis>: all N files failed; the empty result is
-  not a clean result`); `todo` lifts them into its own `warnings` with the analysis name in front.
+  most 20 plus `and N more files skipped`, and `<analysis>: nothing was analyzed: N of N files
+  failed; the empty result is not a clean result`) and a `files_skipped` count (absent when 0);
+  `tldr dead` says the same when every file failed. The text of `todo` counts files, not warning
+  lines. `todo` lifts them into its own `warnings` with the analysis name in front.
   The run still exits 0. `tldr cohesion` shows them too, in JSON and in text.
 
 - **`tldr patterns --max-files 0` means unlimited, and `tldr tree` draws correct branches** in text
@@ -952,8 +954,8 @@
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for
-  the one name. Output is unchanged. `whatbreaks FILE . --quick` on this repository went from over
-  180 s to 2 s (debug build). Call graphs of large projects are still slow.
+  the one name. `tldr calls` output is byte-identical on three Rust trees and one Python tree; the
+  Rust one took 13 s instead of 37 s (debug build). Call graphs of large projects are still slow.
 - **`tldr whatbreaks` finds the importers of a Rust file** (whatbreaks-rust-v1, TRDD-PVG9CZPB,
   `crates/tldr-core/src/analysis/importers/rust_use.rs`). `mod x;` and `use` or inline paths through
   `crate::`, `self::`, `super::` or the library name now count; before, the answer was 0 importers.
@@ -962,7 +964,8 @@
 - **`tldr whatbreaks FILE PATH` can scan a whole workspace** (whatbreaks-path-root-v1, TRDD-P0NWECVB,
   `crates/tldr-cli/src/commands/whatbreaks.rs`). A PATH that contains the file's nearest project
   marker folder is now the scanned root, in every language, so importers in sibling packages are
-  found. Before, only the file's own package was scanned.
+  found. Before, only the file's own package was scanned. Change-impact still covers only that
+  package, because its call graph can take minutes on a workspace; its data then carries `root`.
 - **`tldr diff` on folders reads each folder once and says when its list is not complete**
   (diff-gaps-v1, TRDD-91K2JZVV, TRDD-7QZZLAG8, `crates/tldr-cli/src/commands/remaining/diff.rs`).
   - A cross-linked tree, such as a pnpm `node_modules`, was walked once per route to each folder.

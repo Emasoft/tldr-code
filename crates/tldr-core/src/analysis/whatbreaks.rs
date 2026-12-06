@@ -631,7 +631,12 @@ fn call_graph_supports(language: Language) -> bool {
 }
 
 /// Run change-impact analysis for a file target
-fn run_change_impact_analysis(target: &str, project_path: &Path, language: Language) -> SubResult {
+fn run_change_impact_analysis(
+    target: &str,
+    project_path: &Path,
+    impact_root: Option<&Path>,
+    language: Language,
+) -> SubResult {
     let start = Instant::now();
 
     // For file targets, provide the file as an explicit changed file
@@ -641,21 +646,31 @@ fn run_change_impact_analysis(target: &str, project_path: &Path, language: Langu
         project_path.join(target)
     };
 
+    // `impact_root` is canonical, so the file is too: one is stripped off the other.
+    let target_path = match impact_root {
+        Some(_) => target_path.canonicalize().unwrap_or(target_path),
+        None => target_path,
+    };
+
     let changed_files = if target_path.exists() {
         Some(vec![target_path])
     } else {
         None
     };
 
-    match change_impact(project_path, changed_files.as_deref(), language) {
-        Ok(report) => SubResult::success(
-            serde_json::json!({
+    let root = impact_root.unwrap_or(project_path);
+    match change_impact(root, changed_files.as_deref(), language) {
+        Ok(report) => {
+            let mut data = serde_json::json!({
                 "changed_files": report.changed_files,
                 "affected_tests": report.affected_tests,
                 "affected_functions": report.affected_functions.len(),
-            }),
-            start.elapsed().as_secs_f64() * 1000.0,
-        ),
+            });
+            if impact_root.is_some() {
+                data["root"] = serde_json::json!(root);
+            }
+            SubResult::success(data, start.elapsed().as_secs_f64() * 1000.0)
+        }
         Err(e) => SubResult::error(e.to_string(), start.elapsed().as_secs_f64() * 1000.0),
     }
 }
@@ -814,6 +829,22 @@ pub fn whatbreaks_analysis(
     project_path: &Path,
     options: &WhatbreaksOptions,
 ) -> TldrResult<WhatbreaksReport> {
+    whatbreaks_analysis_with_impact_root(target, project_path, None, options)
+}
+
+/// [`whatbreaks_analysis`], with the change-impact of a FILE target computed in
+/// `impact_root` (a folder inside `project_path` that holds the target) instead of
+/// `project_path`.
+///
+/// why: importers are found by one parse per file, so a whole workspace takes seconds;
+/// change-impact builds a call graph, which on a workspace can take minutes
+/// (TRDD-P0NWECVB). The change-impact data then names its folder in `root`.
+pub fn whatbreaks_analysis_with_impact_root(
+    target: &str,
+    project_path: &Path,
+    impact_root: Option<&Path>,
+    options: &WhatbreaksOptions,
+) -> TldrResult<WhatbreaksReport> {
     let total_start = Instant::now();
 
     // Determine target type
@@ -913,7 +944,7 @@ pub fn whatbreaks_analysis(
                 // not run and why.
                 if call_graph_supports(language) {
                     let change_impact_result =
-                        run_change_impact_analysis(target, project_path, language);
+                        run_change_impact_analysis(target, project_path, impact_root, language);
 
                     if change_impact_result.success {
                         if let Some(data) = &change_impact_result.data {

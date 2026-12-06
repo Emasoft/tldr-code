@@ -19,7 +19,9 @@ use std::path::{Path, PathBuf};
 use anyhow::Result;
 use clap::{Args, ValueEnum};
 
-use tldr_core::analysis::whatbreaks::{whatbreaks_analysis, TargetType, WhatbreaksOptions};
+use tldr_core::analysis::whatbreaks::{
+    whatbreaks_analysis_with_impact_root, TargetType, WhatbreaksOptions,
+};
 use tldr_core::Language;
 
 use crate::commands::remaining::explain::explain_project_root_marker;
@@ -65,7 +67,8 @@ pub struct WhatbreaksArgs {
     /// pyproject.toml, .git, ...) is in a folder above PATH, that folder is
     /// the root (PATH then only checks containment). A PATH that contains the target's nearest marker
     /// folder is used as it is, so `whatbreaks packages/core/src/x.ts .`
-    /// scans the whole workspace; a PATH that is the filesystem root, the
+    /// searches the whole workspace for importers (change-impact still covers
+    /// the file's own project only); a PATH that is the filesystem root, the
     /// home folder or a system temp folder is not widened to, the marker
     /// folder stays the root. When PATH is omitted and the file TARGET lies
     /// outside the current directory, the target's own
@@ -133,7 +136,13 @@ impl WhatbreaksArgs {
         };
 
         // Run analysis
-        let report = whatbreaks_analysis(&resolved.target, &resolved.root, &options)?;
+        let impact_root = self.impact_root(&resolved);
+        let report = whatbreaks_analysis_with_impact_root(
+            &resolved.target,
+            &resolved.root,
+            impact_root.as_deref(),
+            &options,
+        )?;
 
         writer.progress(&format!(
             "Target type: {} ({})",
@@ -149,6 +158,20 @@ impl WhatbreaksArgs {
         }
 
         Ok(())
+    }
+
+    /// The folder for the change-impact step when PATH widened the scan past the
+    /// file's own project (TRDD-P0NWECVB): that project's marker folder. `None` when
+    /// the scanned root is not wider.
+    fn impact_root(&self, resolved: &Resolved) -> Option<PathBuf> {
+        self.path.as_ref()?;
+        let file = resolved.root.join(&resolved.target);
+        if !file.is_file() {
+            return None;
+        }
+        let marker = canonical_or_raw(&explain_project_root_marker(&file)?);
+        let root = canonical_or_raw(&resolved.root);
+        (marker != root && marker.starts_with(&root)).then_some(marker)
     }
 
     /// PATH as given, or the current directory when it was not given.

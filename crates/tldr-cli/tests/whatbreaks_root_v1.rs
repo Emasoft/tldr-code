@@ -734,6 +734,50 @@ fn g_path_containing_the_marker_folder_is_the_root() {
     assert_eq!(importers, vec![app_main]);
 }
 
+/// A widened PATH widens the importer search only: the change-impact call graph of a
+/// whole workspace can take minutes, so that step stays in the file's own project.
+#[test]
+fn g_change_impact_stays_in_the_files_own_project() {
+    let m = mono();
+    let r = run(
+        &[
+            "whatbreaks",
+            "packages/core/src/index.ts",
+            ".",
+            "-f",
+            "json",
+        ],
+        &m.ws,
+        &[],
+    );
+    let json = json_of(&r, "widened");
+    let impact = &json["sub_results"]["change-impact"];
+    assert_eq!(impact["success"], true, "{json}");
+    assert_eq!(
+        impact["data"]["root"].as_str().map(PathBuf::from),
+        Some(m.ws.join("packages/core")),
+        "{json}"
+    );
+    assert_eq!(
+        impact["data"]["changed_files"].as_array().map(Vec::len),
+        Some(1),
+        "{json}"
+    );
+    // Not widened: no `root`, as before.
+    let r = run(
+        &["whatbreaks", "packages/core/src/index.ts", "-f", "json"],
+        &m.ws,
+        &[],
+    );
+    let json = json_of(&r, "PATH omitted");
+    assert!(
+        json["sub_results"]["change-impact"]["data"]
+            .get("root")
+            .is_none(),
+        "{json}"
+    );
+}
+
 #[test]
 fn g_path_omitted_still_scans_the_nearest_marker_folder() {
     let m = mono();
