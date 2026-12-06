@@ -81,7 +81,10 @@ pub struct VulnArgs {
     /// File or directory to analyze
     pub path: PathBuf,
 
-    /// Programming language to filter by (auto-detected if omitted)
+    /// Programming language to filter by (auto-detected if omitted). Taint
+    /// analysis covers the code languages only: a single file in a data
+    /// format (json, toml, markdown, ...) is rejected, and a folder asked for
+    /// one reports that nothing was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -134,56 +137,28 @@ impl VulnArgs {
             return Err(RemainingError::file_not_found(&self.path).into());
         }
 
-        // Resolve the effective language. When the user passes
-        // --lang <L> explicitly, honor it as-is (this is the VAL-001
-        // contract: the user knows what they're asking for, even if
-        // L lies outside the taint engine's native-analysis set).
-        //
-        // When --lang is omitted, consult Language::from_directory
-        // (the VAL-002 detector: manifest-priority + extension
-        // majority, skipping vendored trees). The detector returns
-        // Some(L) for any recognised language or None for an empty
-        // or unrecognised tree.
-        //
-        // VAL-006: if the autodetected language lies outside the set the
-        // taint engine routes (the code languages), error out early with
-        // exit code 2. Otherwise the run would report "0 findings" and
-        // exit 0 for a file that was never analyzed (misleading).
-        //
-        // The None case (empty/unrecognised tree) preserves the
-        // historical empty-report-exit-0 behavior: the user ran the
-        // command with no analyzable input; that's not an error.
-        let effective_lang: Option<Language> = match self.lang {
-            Some(l) => Some(l),
-            None => {
-                let detected = if self.path.is_dir() {
-                    Language::from_directory(&self.path)
-                } else {
-                    Language::from_path(&self.path)
-                };
-                if let Some(l) = detected {
-                    if !is_natively_analyzed(l) {
-                        return Err(RemainingError::autodetect_unsupported(format!(
-                            "vuln: taint analysis does not cover {lang} files; pass a source file \
-                             or folder, or name the language with --lang (for example --lang \
-                             python) if this file holds code",
-                            lang = l.as_str()
-                        ))
-                        .into());
-                    }
-                }
-                detected
-            }
-        };
+        // Resolve the effective language (see `resolve_taint_language`): an
+        // input in a language the taint engine does not cover is an error
+        // (exit 2), never a clean report (taint-language-scope-v1,
+        // TRDD-W10DSBTZ).
+        let effective_lang = resolve_taint_language("vuln", &self.path, self.lang)?;
 
-        // Collect files to analyze
-        let files = collect_files(&self.path, effective_lang, self.no_default_ignore)?;
+        // Collect files to analyze. A folder asked for an uncovered language
+        // has nothing the engine can analyze: collect nothing, so
+        // `files_scanned` stays 0 instead of counting no-op scans.
+        let files = match effective_lang {
+            Some(l) if self.path.is_dir() && !is_natively_analyzed(l) => Vec::new(),
+            _ => collect_files(&self.path, effective_lang, self.no_default_ignore)?,
+        };
 
         // Analyze all files
         let mut all_findings: Vec<VulnFinding> = Vec::new();
         let mut files_scanned: u32 = 0;
         let mut files_skipped: u32 = 0;
         let mut warnings: Vec<String> = Vec::new();
+        if files.is_empty() {
+            warnings.push(nothing_scanned_warning(&self.path, effective_lang));
+        }
 
         for file_path in &files {
             // SECURE-UTF8-TOLERANCE-V1: classify non-UTF-8 inputs (e.g.
@@ -537,6 +512,88 @@ pub(super) fn is_natively_analyzed(lang: Language) -> bool {
             | Language::Elixir
             | Language::Ocaml
     )
+}
+
+/// Marker text of the warning that says no file was analyzed; the text
+/// renderers of `vuln` and `secure` key on it.
+pub(super) const NOTHING_SCANNED: &str = "nothing was scanned";
+
+/// The one error `vuln` and `secure` give for an input in a language the
+/// taint engine does not cover (taint-language-scope-v1, TRDD-W10DSBTZ).
+///
+/// It never suggests passing the uncovered language itself: `--lang json`
+/// scans nothing. The data formats (json, toml, markdown, ...) have empty
+/// taint pattern sets, so a scan of them would read as clean.
+pub(super) fn uncovered_language_error(cmd: &str, lang: Language) -> RemainingError {
+    RemainingError::autodetect_unsupported(format!(
+        "{cmd}: taint analysis does not cover {lang} files; pass a source file, \
+         or name the code language of a folder with --lang (for example --lang \
+         python)",
+        lang = lang.as_str()
+    ))
+}
+
+/// Resolve the language a `vuln` / `secure` run analyzes, shared so the two
+/// commands cannot drift apart.
+///
+/// - Single file: the engine picks the language from the file's own
+///   extension and ignores `--lang`, so both `--lang L` and the extension
+///   language must be covered, else error: `x.json --lang json` and
+///   `x.toml --lang python` scanned nothing and reported clean (VAL-001
+///   honored `--lang` as-is, which let that happen).
+/// - Folder with `--lang L`: honored as the extension filter, even for an
+///   uncovered `L` (exit 0): the caller collects nothing and adds the
+///   nothing-scanned warning.
+/// - No `--lang`: autodetected (`from_directory` for a folder, `from_path`
+///   for a file; VAL-002); an uncovered result is an error (VAL-006). `None`
+///   (an empty or unrecognised tree) keeps the historical empty report with
+///   exit 0; the caller adds the nothing-scanned warning.
+pub(super) fn resolve_taint_language(
+    cmd: &str,
+    path: &Path,
+    lang: Option<Language>,
+) -> Result<Option<Language>, RemainingError> {
+    if path.is_file() {
+        for l in [lang, Language::from_path(path)].into_iter().flatten() {
+            if !is_natively_analyzed(l) {
+                return Err(uncovered_language_error(cmd, l));
+            }
+        }
+    }
+    if lang.is_some() {
+        return Ok(lang);
+    }
+    let detected = if path.is_dir() {
+        Language::from_directory(path)
+    } else {
+        Language::from_path(path)
+    };
+    if let Some(l) = detected {
+        if !is_natively_analyzed(l) {
+            return Err(uncovered_language_error(cmd, l));
+        }
+    }
+    Ok(detected)
+}
+
+/// The warning for a run that analyzed no file, so an empty report is not
+/// read as a clean scan.
+pub(super) fn nothing_scanned_warning(path: &Path, lang: Option<Language>) -> String {
+    match lang {
+        Some(l) if !is_natively_analyzed(l) => format!(
+            "{NOTHING_SCANNED}: taint analysis does not cover {} files",
+            l.as_str()
+        ),
+        Some(l) => format!(
+            "{NOTHING_SCANNED}: no {} source files found in {}",
+            l.as_str(),
+            path.display()
+        ),
+        None => format!(
+            "{NOTHING_SCANNED}: no file of a language taint analysis covers was found in {}",
+            path.display()
+        ),
+    }
 }
 
 /// Check whether `path` is a source file the vuln scanner should analyze.
@@ -1291,7 +1348,12 @@ fn format_vuln_text(report: &VulnReport) -> String {
     out.push_str("=== Vulnerability Scan Results ===\n\n");
 
     if report.findings.is_empty() {
-        out.push_str("No vulnerabilities found.\n");
+        if report.files_scanned == 0 {
+            // Nothing was analyzed: never read as a clean scan.
+            out.push_str("Nothing was scanned.\n");
+        } else {
+            out.push_str("No vulnerabilities found.\n");
+        }
     } else {
         out.push_str(&format!(
             "Found {} vulnerabilities:\n\n",
@@ -1350,6 +1412,13 @@ fn format_vuln_text(report: &VulnReport) -> String {
 
     out.push_str(&format!("\nScan duration: {}ms\n", report.scan_duration_ms));
     out.push_str(&format!("Files scanned: {}\n", report.files_scanned));
+
+    if !report.warnings.is_empty() {
+        out.push_str("\nWarnings:\n");
+        for warning in &report.warnings {
+            out.push_str(&format!("  - {}\n", warning));
+        }
+    }
 
     out
 }
@@ -1516,6 +1585,26 @@ mod tests {
         assert!(files.iter().any(|f| f.ends_with("a.py")));
         assert!(files.iter().any(|f| f.ends_with("b.rs")));
         assert!(!files.iter().any(|f| f.ends_with("c.txt")));
+    }
+
+    /// `is_natively_analyzed` is the covered set `vuln` and `secure` gate on.
+    /// It must name exactly the languages the taint engine has source/sink
+    /// patterns for: a language in the set without patterns would read as a
+    /// clean scan, one outside it would be refused for no reason. The engine
+    /// side is `fastpath_pattern_strings` (built from the same AST banks the
+    /// analysis uses; empty for the data formats).
+    #[test]
+    fn test_is_natively_analyzed_matches_engine_patterns() {
+        for &lang in Language::all() {
+            let engine_covers =
+                !tldr_core::security::taint::fastpath_pattern_strings(lang).is_empty();
+            assert_eq!(
+                is_natively_analyzed(lang),
+                engine_covers,
+                "{}: is_natively_analyzed disagrees with the taint engine pattern banks",
+                lang.as_str()
+            );
+        }
     }
 
     #[test]

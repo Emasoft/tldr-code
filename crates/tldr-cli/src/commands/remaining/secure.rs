@@ -111,7 +111,10 @@ pub struct SecureArgs {
     /// File path or directory to analyze
     pub path: PathBuf,
 
-    /// Programming language to filter by (auto-detected if omitted)
+    /// Programming language to filter by (auto-detected if omitted). Taint
+    /// analysis covers the code languages only: a single file in a data
+    /// format (json, toml, markdown, ...) is rejected, and a folder asked for
+    /// one reports that nothing was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -196,62 +199,24 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
         FULL_ANALYSES
     };
 
-    // VULN-SECURE-AUTODETECT-PARITY-V1 (M-AA5): mirror `tldr vuln`'s
-    // language-resolution path so secure agrees with vuln on autodetect.
-    //
-    // Pre-fix: `tldr secure /tmp/repos/express` (no `--lang`) reported
-    // `summary.taint_count: 0` while `tldr vuln /tmp/repos/express`
-    // reported `findings: 1`. The discrepancy traced to secure's
-    // `collect_files` lacking the autodetect step: with `lang = None`,
-    // `is_supported_secure_file` matches only `py | rs`, so a JS-only
-    // tree (express) silently produced an empty file set.
-    //
-    // M-Z10 (`secure-test-file-suppression-v1`) made vuln+secure agree
-    // when `--lang` is EXPLICIT by mirroring the test-file suppression
-    // mask. M-AA5 closes the symmetric gap on the autodetect path:
-    //
-    //   1. If `--lang L` provided, honor it as-is.
-    //   2. Else, autodetect via `Language::from_directory` (M-AA1
-    //      `autodetect-dominant-language-v1` made this strict
-    //      extension-majority + manifest-priority).
-    //   3. If the detected language lies outside the natively-analyzed
-    //      set, error with `AutodetectUnsupported` (exit 2) — same
-    //      contract as vuln. This points the user at an explicit
-    //      `--lang` flag.
-    //
-    // The natively-analyzed set is canonical-pipeline-driven and lives
-    // in `vuln::is_natively_analyzed` (Python, Rust, TypeScript,
-    // JavaScript per M-Y3). Reusing it here keeps secure↔vuln gate
-    // semantics in lock-step: if vuln autodetect-rejects a tree, secure
-    // does too, with the same message.
-    let effective_lang: Option<Language> = match args.lang {
-        Some(l) => Some(l),
-        None => {
-            let detected = if args.path.is_dir() {
-                Language::from_directory(&args.path)
-            } else {
-                Language::from_path(&args.path)
-            };
-            if let Some(l) = detected {
-                if !super::vuln::is_natively_analyzed(l) {
-                    return Err(RemainingError::autodetect_unsupported(format!(
-                        "secure: taint analysis for {lang} is not yet supported by autodetect; \
-                         pass --lang {lang} explicitly to scan this file (the canonical taint \
-                         pipeline supports it). Autodetect-by-extension currently routes only \
-                         --lang python, --lang rust, --lang typescript, and --lang javascript; \
-                         other languages require an explicit --lang flag.",
-                        lang = l.as_str()
-                    ))
-                    .into());
-                }
-            }
-            detected
-        }
-    };
+    // VULN-SECURE-AUTODETECT-PARITY-V1 (M-AA5): language resolution is shared
+    // with `tldr vuln` (`vuln::resolve_taint_language`) so secure agrees with
+    // vuln on autodetect and on the gate: an input in a language outside
+    // `vuln::is_natively_analyzed` is an error (exit 2) with the same message,
+    // with or without `--lang` (taint-language-scope-v1, TRDD-W10DSBTZ).
+    let effective_lang = super::vuln::resolve_taint_language("secure", &args.path, args.lang)?;
 
     // Collect files to analyze (autodetected language drives the
-    // extension filter when --lang is omitted).
-    let candidate_files = collect_files(&args.path, effective_lang, args.no_default_ignore)?;
+    // extension filter when --lang is omitted). A folder asked for an
+    // uncovered language has nothing the engine can analyze: collect nothing.
+    // The other sub-analyses do not work on such a language either: resources
+    // and behavioral match Python grammar nodes, the unsafe/pointer/bounds
+    // scanners are Rust-only (a data-format folder holding Python and Rust
+    // constructs gave no finding from any of them).
+    let candidate_files = match effective_lang {
+        Some(l) if args.path.is_dir() && !super::vuln::is_natively_analyzed(l) => Vec::new(),
+        _ => collect_files(&args.path, effective_lang, args.no_default_ignore)?,
+    };
 
     // SECURE-UTF8-TOLERANCE-V1: pre-filter for UTF-8 validity ONCE up front.
     // The 6 sub-analyses (taint, resources, bounds, contracts, behavioral,
@@ -265,8 +230,14 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     // SECURE-OVERSIZE-SEAM-V1: thread the test-only cap override (None in
     // production) into the skip decision; mirrors the daemon warm
     // precedent (`check_size_with_override(path, config.max_file_size)`).
-    let (files, warnings, files_skipped) =
+    let (files, mut warnings, files_skipped) =
         partition_utf8_clean(&candidate_files, args.max_file_size_override);
+    if candidate_files.is_empty() {
+        warnings.push(super::vuln::nothing_scanned_warning(
+            &args.path,
+            effective_lang,
+        ));
+    }
 
     // Run sub-analyses and collect findings
     let mut all_findings = Vec::new();
@@ -1111,7 +1082,16 @@ fn format_text_report(report: &SecureReport) -> String {
     output.push_str(&format!("Path: {}\n\n", report.path));
 
     if report.findings.is_empty() {
-        output.push_str(&format!("{}\n", "No security issues found.".green()));
+        let nothing_scanned = report
+            .warnings
+            .iter()
+            .any(|w| w.starts_with(super::vuln::NOTHING_SCANNED));
+        if nothing_scanned {
+            // No file was analyzed: never read as a clean scan.
+            output.push_str(&format!("{}\n", "Nothing was scanned.".yellow()));
+        } else {
+            output.push_str(&format!("{}\n", "No security issues found.".green()));
+        }
     } else {
         output.push_str(&format!(
             "{}\n",
@@ -1184,6 +1164,13 @@ fn format_text_report(report: &SecureReport) -> String {
     ));
     output.push('\n');
     output.push_str(&format!("Elapsed: {:.2}ms\n", report.total_elapsed_ms));
+
+    if !report.warnings.is_empty() {
+        output.push_str("\nWarnings:\n");
+        for warning in &report.warnings {
+            output.push_str(&format!("  - {}\n", warning));
+        }
+    }
 
     output
 }
@@ -1337,19 +1324,11 @@ def sql():
     fn test_secure_taint_count_matches_vuln_rust() {
         let temp = TempDir::new().unwrap();
         // Real source-to-sink command-injection flow in Rust: env input
-        // (untrusted source) flowing into Command::new(...).arg(...).output()
-        // (sink). Mirrors `command_injection_positive.rs` from
-        // `vuln_migration_v1` fixtures.
-        let source = r#"
-use std::env;
-use std::process::Command;
-
-fn run() {
-    let user = env::var("USER_INPUT").unwrap();
-    let output = Command::new("sh").arg("-c").arg(&user).output();
-    let _ = output;
-}
-"#;
+        // (untrusted source) flowing into Command::new(...).arg(...).status()
+        // (sink). The shared `vuln_migration_v1` fixture, so it cannot drift.
+        let source = include_str!(
+            "../../../tests/fixtures/vuln_migration_v1/rust/command_injection_positive.rs"
+        );
         let path = create_test_file(&temp, "cmd_inj.rs", source);
 
         // Canonical pipeline (same call path tldr vuln uses).

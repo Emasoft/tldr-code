@@ -982,6 +982,12 @@
 - **`tldr vuln FILE` on a language it does not cover** (`crates/tldr-cli/src/commands/remaining/vuln.rs`).
   The error suggested `--lang json` for a JSON file, which finds nothing; it now asks for a source
   file or a source language.
+- **`tldr vuln` and `tldr secure` no longer report a clean scan of something they cannot analyze**
+  (taint-language-scope-v1, TRDD-W10DSBTZ, `crates/tldr-cli/src/commands/remaining/vuln.rs`,
+  `crates/tldr-cli/src/commands/remaining/secure.rs`). A single data-format file (JSON, TOML, ...)
+  or an uncovered `--lang` on a single file exits 2. A folder with nothing to analyze still exits 0
+  but says "nothing was scanned" in `warnings` and in the text report.
+  `secure FOLDER --lang log|text|csv|tsv` now exits 0 with that warning, not 1.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current

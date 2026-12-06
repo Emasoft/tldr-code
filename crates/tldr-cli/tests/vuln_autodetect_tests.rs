@@ -176,8 +176,8 @@ fn test_vuln_errors_on_unsupported_autodetected_lang() {
         "stderr should explain that json files are not covered; got:\n{}",
         stderr
     );
-    // Naming the unsupported format itself is no remedy: `--lang json` finds
-    // nothing and exits 0.
+    // Naming the unsupported format itself is no remedy: `--lang json` is
+    // refused too (exit 2, taint_language_scope_v1), so it must not be advised.
     assert!(
         stderr.contains("--lang python") && !stderr.contains("--lang json"),
         "stderr should point at a usable --lang; got:\n{}",
