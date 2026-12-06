@@ -233,8 +233,13 @@ tldr hubs src/ --threshold 0.6
      names of packages inside the analyzed folder (`exports`, else `module`/`main`). Not found:
      package-style `extends`, `exports` arrays and conditions other than
      `import`/`require`/`default`/`types`, package.json `imports`, and importers outside the
-     analyzed folder: the root is the file's nearest marker, so other packages of a monorepo
-     are not searched
+     analyzed folder: with PATH omitted the root is the file's nearest marker, so pass PATH (for
+     example `.` at the workspace root) to search the other packages of a monorepo.
+     For a Rust file, an importer is the file that declares it (`mod x;`) or a file whose `use` or
+     inline path resolves to it (`crate::`, `self::`, `super::`, or the library name). `crate::`
+     means the importer's own crate, so a same-named module of another crate is not counted. Not
+     found: `#[path]` modules, `[lib]`/`[[bin]]` `path` keys, 2015-edition relative `use`, paths
+     inside macro arguments, and items re-exported through another module
    - Module → importers
 
 **Which folder is analyzed (PATH):**
@@ -251,9 +256,12 @@ tldr hubs src/ --threshold 0.6
   that contains the file, or omit PATH. An explicit `.` counts as given.
   A relative file target is the one under the current directory if it exists, else the
   one under PATH; if both exist and differ, a `note:` line on stderr says which was used.
-  PATH only checks containment: a project marker above PATH still sets the
-  scanned root (PATH is not necessarily the folder that is walked), so importers
-  outside PATH are still found.
+  A PATH that contains the file's nearest marker folder is the scanned root:
+  `tldr whatbreaks packages/core/src/x.ts .` searches every package of the workspace
+  (except a PATH that is the filesystem root, the home folder or a system temp folder: the
+  marker folder then stays the root). Otherwise the nearest marker folder is the scanned
+  root, so importers outside PATH are still found. A wide root is slow without `--quick` in a
+  large repository.
 - Refused roots, for any target: when the FINAL scan root (the current
   directory, the file's folder or a marker folder) is the filesystem root, the
   home folder or a system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`,

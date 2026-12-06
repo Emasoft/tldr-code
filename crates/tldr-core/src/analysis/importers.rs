@@ -14,11 +14,12 @@ use std::path::{Path, PathBuf};
 use crate::analysis::doc_impact::is_doc_language;
 use crate::ast::imports::get_imports_with_dynamic_threadlocal;
 use crate::fs::sniff::sniff_extensionless_files;
-use crate::fs::tree::{collect_files, get_file_tree};
+use crate::fs::tree::{collect_files, get_file_tree, DEFAULT_SKIP_DIRS};
 use crate::types::{IgnoreSpec, ImportInfo, ImporterInfo, ImportersReport, Language};
 use crate::TldrResult;
 use rayon::prelude::*;
 
+mod rust_use;
 mod ts_alias;
 
 /// PERF-2: below this many files the parallel fan-out costs more than it
@@ -120,6 +121,18 @@ fn find_importers_impl(
         ));
     }
 
+    // whatbreaks-rust-v1 (TRDD-PVG9CZPB): the tree walk skips every folder
+    // named `bin` (a build-output name), which is also where Cargo keeps the
+    // extra binaries of a crate (`src/bin/*.rs`). A Rust FILE target adds
+    // those crate roots, and only those.
+    if file_target.is_some() && language == Language::Rust {
+        files.extend(
+            rust_bin_files(root)
+                .into_iter()
+                .map(|file| (file, Language::Rust)),
+        );
+    }
+
     // PERF-2: the per-file work (tree-sitter parse for import extraction
     // plus the matching line scan) dominates this loop. Fan it out across
     // rayon workers and merge the per-file results back in input order:
@@ -207,7 +220,7 @@ pub fn find_importers_of_file(
 ) -> TldrResult<ImportersReport> {
     if !matches!(
         language,
-        Language::TypeScript | Language::JavaScript | Language::Python
+        Language::TypeScript | Language::JavaScript | Language::Python | Language::Rust
     ) {
         return find_importers(root, module, language);
     }
@@ -231,6 +244,9 @@ struct FileTarget {
     /// non-relative imports); shared by the rayon workers, reads each config
     /// once.
     ts: ts_alias::TsResolver,
+    /// Rust module layout and Cargo crates (Rust targets); shared by the rayon
+    /// workers.
+    rust: rust_use::RustScan,
 }
 
 /// Absolute form of `p` without touching the file system beyond the cwd.
@@ -261,6 +277,59 @@ fn normalize_lexical(p: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// `.rs` files under every `src/bin` folder below `root`, skipping the
+/// default build and vendor folders (see `DEFAULT_SKIP_DIRS`) and hidden
+/// folders; symlinked folders are not followed. The ignore spec of the main
+/// walk (`IgnoreSpec`) is NOT applied: an ignored file under `src/bin` can be
+/// reported as an importer of a Rust file target.
+fn rust_bin_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let mut pending = vec![root.to_path_buf()];
+    while let Some(dir) = pending.pop() {
+        let in_src = dir.file_name().is_some_and(|name| name == "src");
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut entries: Vec<_> = entries.flatten().collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let Ok(kind) = entry.file_type() else {
+                continue;
+            };
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if !kind.is_dir() || name.starts_with('.') {
+                continue;
+            }
+            if name == "bin" && in_src {
+                collect_rs_files(&entry.path(), &mut out);
+            } else if !DEFAULT_SKIP_DIRS.contains(&&*name) {
+                pending.push(entry.path());
+            }
+        }
+    }
+    out
+}
+
+fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return;
+    };
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
+        let Ok(kind) = entry.file_type() else {
+            continue;
+        };
+        let path = entry.path();
+        if kind.is_dir() {
+            collect_rs_files(&path, out);
+        } else if kind.is_file() && path.extension().is_some_and(|ext| ext == "rs") {
+            out.push(path);
+        }
+    }
 }
 
 /// `base` with `suffix` appended to its last component (`lib` + `.ts`).
@@ -319,12 +388,16 @@ impl FileTarget {
         // whatbreaks-aliases-v1 (TRDD-EC868AMY): lazy, nothing is read until a
         // non-relative TypeScript / JavaScript import is looked up.
         let ts = ts_alias::TsResolver::new(root_canon.clone());
+        // whatbreaks-rust-v1 (TRDD-PVG9CZPB): lazy too (Cargo.toml and module
+        // files are looked at while a Rust importer is scanned).
+        let rust = rust_use::RustScan::new(targets.first().map(PathBuf::as_path));
         Self {
             root_raw: root.to_path_buf(),
             root_canon,
             targets,
             alt_module,
             ts,
+            rust,
         }
     }
 
@@ -339,6 +412,17 @@ impl FileTarget {
 
     fn is_target(&self, candidate: &Path) -> bool {
         self.targets.iter().any(|t| t == candidate)
+    }
+
+    /// whatbreaks-rust-v1 (TRDD-PVG9CZPB): the first import of the target in
+    /// the Rust file `file_path`, decided by module layout.
+    fn rust_importer(&self, file_path: &Path) -> TldrResult<Option<ImporterInfo>> {
+        let Some(name) = file_path.file_name() else {
+            return Ok(None);
+        };
+        let absolute = self.importer_dir(file_path).join(name);
+        self.rust
+            .scan_file(file_path, &absolute, &|candidate| self.is_target(candidate))
     }
 
     /// whatbreaks-aliases-v1 (TRDD-EC868AMY): `Some(true/false)` when a
@@ -503,6 +587,13 @@ fn find_import_in_file(
     language: Language,
     file_target: Option<&FileTarget>,
 ) -> TldrResult<Option<ImporterInfo>> {
+    // whatbreaks-rust-v1 (TRDD-PVG9CZPB): a Rust FILE target is matched by
+    // module layout (`use` paths, `mod x;`), never by name; see `rust_use`.
+    if language == Language::Rust {
+        if let Some(ft) = file_target {
+            return ft.rust_importer(file_path);
+        }
+    }
     // PERF-2: parse through the per-thread parser cache — the parallel
     // fan-out above shares this body, and the global pool's mutex (held
     // across the whole `parse`) would serialize every rayon worker.

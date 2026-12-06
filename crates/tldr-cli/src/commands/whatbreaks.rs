@@ -60,10 +60,15 @@ pub struct WhatbreaksArgs {
     /// given, a file TARGET must lie inside it, else exit 2. A relative file
     /// TARGET names the file under the current directory if it exists, else
     /// the one under PATH; when both exist and differ, the current directory
-    /// wins and one stderr note says so. PATH only checks containment: a
-    /// project marker (package.json, pyproject.toml, .git, ...)
-    /// above PATH still sets the scanned root. When PATH is omitted and the
-    /// file TARGET lies outside the current directory, the target's own
+    /// wins and one stderr note says so. PATH is the scanned root, except
+    /// that when the file's NEAREST project marker (package.json, Cargo.toml,
+    /// pyproject.toml, .git, ...) is in a folder above PATH, that folder is
+    /// the root (PATH then only checks containment). A PATH that contains the target's nearest marker
+    /// folder is used as it is, so `whatbreaks packages/core/src/x.ts .`
+    /// scans the whole workspace; a PATH that is the filesystem root, the
+    /// home folder or a system temp folder is not widened to, the marker
+    /// folder stays the root. When PATH is omitted and the file TARGET lies
+    /// outside the current directory, the target's own
     /// project root (else its folder) is analyzed. A final root (the current
     /// folder for a function or module TARGET) that is the filesystem root,
     /// the home folder or a system temp folder is refused (exit 2) unless
@@ -334,11 +339,25 @@ impl WhatbreaksArgs {
     /// walk is scoped to that file's marker-based project root
     /// (`explain_project_root_marker`, the same detection `explain`/`impact`
     /// use). When no project marker exists in any ancestor `base` is kept, so
-    /// pre-fix behavior is byte-identical for that case. PATH only checks
-    /// containment: a marker above PATH still sets the root.
+    /// pre-fix behavior is byte-identical for that case.
+    ///
+    /// whatbreaks-path-root-v1 (TRDD-P0NWECVB): an EXPLICIT PATH that
+    /// contains the marker folder (the marker folder is strictly inside it)
+    /// is the root, so a monorepo can be scanned whole
+    /// (`whatbreaks packages/core/src/x.ts .`). A marker above PATH, or
+    /// naming PATH itself, still sets the root; PATH omitted is unchanged; a
+    /// PATH that is a broad folder (the filesystem root, the home folder, a
+    /// system temp folder) is never widened to, the marker folder stays.
     fn analysis_root(&self, base: &Path, file: &Path) -> (PathBuf, bool) {
         if file.is_file() {
             if let Some(root) = explain_project_root_marker(file) {
+                if self.path.is_some() && broad_root_kind(base).is_none() {
+                    let canon_root = canonical_or_raw(&root);
+                    let canon_base = canonical_or_raw(base);
+                    if canon_root != canon_base && canon_root.starts_with(&canon_base) {
+                        return (base.to_path_buf(), false);
+                    }
+                }
                 return (root, true);
             }
         }

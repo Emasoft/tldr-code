@@ -949,6 +949,20 @@
   likely cause of a hang seen in the test suite. For those folders it now skips that step, counts
   from the two files alone and says so in `call_graph_skipped`. `--timeout` is also checked right
   before that step.
+- **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
+  (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
+  Every method call made the builder split and rescan its whole file; it now searches backward for
+  the one name. Output is unchanged. `whatbreaks FILE . --quick` on this repository went from over
+  180 s to 2 s (debug build). Call graphs of large projects are still slow.
+- **`tldr whatbreaks` finds the importers of a Rust file** (whatbreaks-rust-v1, TRDD-PVG9CZPB,
+  `crates/tldr-core/src/analysis/importers/rust_use.rs`). `mod x;` and `use` or inline paths through
+  `crate::`, `self::`, `super::` or the library name now count; before, the answer was 0 importers.
+  Not found: items re-exported through another module, paths inside macro arguments, `#[path]`
+  modules and Cargo `path` keys.
+- **`tldr whatbreaks FILE PATH` can scan a whole workspace** (whatbreaks-path-root-v1, TRDD-P0NWECVB,
+  `crates/tldr-cli/src/commands/whatbreaks.rs`). A PATH that contains the file's nearest project
+  marker folder is now the scanned root, in every language, so importers in sibling packages are
+  found. Before, only the file's own package was scanned.
 - **`tldr diff` on folders reads each folder once and says when its list is not complete**
   (diff-gaps-v1, TRDD-91K2JZVV, TRDD-7QZZLAG8, `crates/tldr-cli/src/commands/remaining/diff.rs`).
   - A cross-linked tree, such as a pnpm `node_modules`, was walked once per route to each folder.
@@ -962,8 +976,8 @@
   `crates/tldr-cli/src/commands/remaining/diff.rs`).
   - Two `.txt`, `.csv`, `.tsv` or `.log` files failed with "Unsupported language" at `-g function`,
     `statement`, `class`, `token` and `expression`; they are now compared by line.
-  - A folder diff follows symlinked folders for every file, not only for source files, and compares
-    a broken symlink by its target path; both could read as identical.
+  - A folder diff follows symlinked folders (except links into the compared folder) for every file,
+    not only for source files, and compares a broken symlink by its target path; both could read as identical.
   - A symlink that points to a folder above itself no longer makes a folder diff run for minutes.
 - **`tldr definition`: wrong project for a `..` path, and imports it missed**
   (definition-fixes-v1, TRDD-S2A9VOEG, `crates/tldr-cli/src/commands/remaining/definition.rs`,

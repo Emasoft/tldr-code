@@ -210,9 +210,11 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `whatbreaks` `[wb]` — what breaks if a target changes (`--type
   function\|file\|module`, `--depth`, `--quick` skips change-impact, `--lang`). A file target
   outside the current directory (no PATH) is analyzed in its own project root, one `note:` on
-  stderr; with an explicit PATH it must lie inside PATH or the command exits 2. PATH only checks
-  containment: a project marker above PATH still sets the scanned root (so PATH does not narrow
-  a file target's scan, which is slow in a large repository; function/module targets walk PATH).
+  stderr; with an explicit PATH it must lie inside PATH or the command exits 2. A PATH
+  that contains the file's nearest project marker folder is the scanned root (pass the workspace
+  root to search sibling packages); otherwise that marker folder is the root, so PATH does not
+  narrow a file target's scan. A wide root is slow without `--quick` in a large repository.
+  Function and module targets walk PATH.
   When the final root is the filesystem root, the home folder or a system temp folder, it exits 2 (unless PATH names it)
 - `references` `[refs]` — all references to a symbol (`--include-definition`,
   `-t/--kinds call,read,write,import,type`, `-s/--scope local\|file\|workspace`,

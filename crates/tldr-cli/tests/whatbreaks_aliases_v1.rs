@@ -280,11 +280,13 @@ fn extends_outside_the_scanned_root_is_not_followed() {
 
 // -------------------------------------------------------------- packages
 //
-// The scanned root of `whatbreaks <file>` is the target's NEAREST project
-// marker folder (package.json, ...), so through the CLI a package's own
-// folder is the root and only files inside it can import it by its name (a
-// sibling package is outside the scan). The cross-package resolution is
-// pinned at the library level in tldr-core/tests/importers_aliases_v1.rs.
+// With PATH omitted the scanned root of `whatbreaks <file>` is the target's
+// NEAREST project marker folder (package.json, ...): a package's own folder.
+// An explicit PATH that contains that folder is the root instead
+// (TRDD-P0NWECVB), so `whatbreaks packages/core/src/index.ts .` also scans the
+// sibling packages and finds their imports of the package by name. These
+// tests pass PATH = the project folder, which contains every package.
+// The library-level cases are in tldr-core/tests/importers_aliases_v1.rs.
 
 #[test]
 fn package_name_self_reference_through_main_is_an_importer() {
@@ -321,6 +323,31 @@ fn package_name_self_reference_through_exports_is_an_importer() {
     assert_eq!(
         importers_of(&p, "packages/ui/src/button.ts"),
         vec!["packages/ui/test/b.test.ts"]
+    );
+}
+
+#[test]
+fn sibling_package_importing_by_name_is_found_with_a_workspace_path() {
+    let p = proj(&[
+        (
+            "packages/core/package.json",
+            r#"{ "name": "@acme/core", "exports": { ".": "./src/index.ts", "./util": "./src/util.ts" } }"#,
+        ),
+        ("packages/core/src/index.ts", LIB),
+        ("packages/core/src/util.ts", LIB),
+        ("packages/app/package.json", r#"{ "name": "@acme/app" }"#),
+        ("packages/app/src/a.ts", &imports("@acme/core")),
+        ("packages/app/src/b.ts", &imports("@acme/core/util")),
+        ("packages/web/package.json", r#"{ "name": "@acme/web" }"#),
+        ("packages/web/src/c.ts", &imports("@acme/core")),
+    ]);
+    assert_eq!(
+        importers_of(&p, "packages/core/src/index.ts"),
+        vec!["packages/app/src/a.ts", "packages/web/src/c.ts"]
+    );
+    assert_eq!(
+        importers_of(&p, "packages/core/src/util.ts"),
+        vec!["packages/app/src/b.ts"]
     );
 }
 

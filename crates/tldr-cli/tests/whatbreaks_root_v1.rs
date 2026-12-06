@@ -13,6 +13,9 @@
 //! - E: PATH given, target inside it: unchanged.
 //! - F: `--type function|module` and names that are not existing files:
 //!   unchanged.
+//! - G: PATH given and it CONTAINS the target's nearest marker folder: PATH is
+//!   the root (a marker above or at PATH still sets it; a broad PATH is not
+//!   widened to).
 //!
 //! No daemon is started; every command takes the direct-compute path.
 
@@ -624,5 +627,152 @@ fn broad_subfolder_cwd_with_function_target_is_allowed() {
         write_pair(&sub);
         let r = run(&["whatbreaks", "betaFn", "-f", "json"], &sub, &fx.envs());
         assert_eq!(r.code, Some(0), "{}", r.stderr);
+    }
+}
+
+// ---------------------------------------------------------------- G
+//
+// whatbreaks-path-root-v1 (TRDD-P0NWECVB): an explicit PATH that CONTAINS the
+// target's nearest marker folder is the scanned root, so a monorepo can be
+// scanned whole (`whatbreaks packages/core/src/index.ts .`).
+
+/// `<top>/ws/packages/core` and `<top>/ws/packages/app`, each with its own
+/// `package.json`; `app` imports the package `@acme/core` by name.
+struct Mono {
+    _top: TempDir,
+    ws: PathBuf,
+}
+
+fn mono() -> Mono {
+    let top = tempfile::tempdir().expect("tempdir");
+    let ws = top.path().join("ws");
+    // A marker at the workspace root too, as in a real monorepo: it is above some
+    // of the PATHs tested, and the NEAREST marker still decides.
+    write(ws.join("package.json"), r#"{ "name": "acme" }"#);
+    write(
+        ws.join("packages/core/package.json"),
+        r#"{ "name": "@acme/core", "main": "src/index.ts" }"#,
+    );
+    write(
+        ws.join("packages/core/src/index.ts"),
+        "export const lib = 1;\n",
+    );
+    write(
+        ws.join("packages/app/package.json"),
+        r#"{ "name": "@acme/app" }"#,
+    );
+    write(
+        ws.join("packages/app/src/main.ts"),
+        "import { lib } from \"@acme/core\";\nexport const x = lib;\n",
+    );
+    Mono {
+        ws: ws.canonicalize().expect("canonicalize"),
+        _top: top,
+    }
+}
+
+/// `(scanned root, importer file names)` of `whatbreaks <target> [path]`, run
+/// from `cwd`.
+fn root_and_importers(args: &[&str], cwd: &Path) -> (PathBuf, Vec<String>) {
+    let mut full = vec!["whatbreaks"];
+    full.extend_from_slice(args);
+    full.extend_from_slice(&["-f", "json"]);
+    let r = run(&full, cwd, &[]);
+    assert_eq!(r.code, Some(0), "{args:?}: stderr={}", r.stderr);
+    let json = json_of(&r, "whatbreaks");
+    let mut files: Vec<String> = json["sub_results"]["importers"]["data"]["importers"]
+        .as_array()
+        .expect("importers array")
+        .iter()
+        .map(|i| {
+            let f = Path::new(i["file"].as_str().expect("file field"));
+            let f = if f.is_absolute() {
+                f.to_path_buf()
+            } else {
+                cwd.join(f)
+            };
+            f.canonicalize()
+                .expect("importer exists")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    files.sort();
+    let root = Path::new(json["path"].as_str().expect("path field"));
+    let root = if root.is_absolute() {
+        root.to_path_buf()
+    } else {
+        cwd.join(root)
+    };
+    (root.canonicalize().expect("root exists"), files)
+}
+
+#[test]
+fn g_path_containing_the_marker_folder_is_the_root() {
+    let m = mono();
+    let app_main = m.ws.join("packages/app/src/main.ts");
+    let app_main = app_main.to_str().expect("utf8").to_string();
+    let target = "packages/core/src/index.ts";
+    // Every spelling of the same PATH (and of the target) gives the same answer.
+    for (target, path) in [
+        (target.to_string(), ".".to_string()),
+        (target.to_string(), s(&m.ws).to_string()),
+        (target.to_string(), "./packages/..".to_string()),
+        (format!("{}/{target}", s(&m.ws)), ".".to_string()),
+    ] {
+        let (root, importers) = root_and_importers(&[&target, &path], &m.ws);
+        assert_eq!(root, m.ws, "`{target}` with PATH `{path}`");
+        assert_eq!(
+            importers,
+            vec![app_main.clone()],
+            "`{target}` with PATH `{path}`"
+        );
+    }
+    // A PATH between the marker folder and the project folder: `packages`.
+    let (root, importers) = root_and_importers(&[target, "packages"], &m.ws);
+    assert_eq!(root, m.ws.join("packages"));
+    assert_eq!(importers, vec![app_main]);
+}
+
+#[test]
+fn g_path_omitted_still_scans_the_nearest_marker_folder() {
+    let m = mono();
+    let (root, importers) = root_and_importers(&["packages/core/src/index.ts"], &m.ws);
+    assert_eq!(root, m.ws.join("packages/core"));
+    assert!(importers.is_empty(), "{importers:?}");
+}
+
+#[test]
+fn g_marker_above_or_at_path_still_sets_the_root() {
+    let m = mono();
+    // PATH below the marker folder: the marker folder is the root (as before).
+    let (root, importers) =
+        root_and_importers(&["packages/core/src/index.ts", "packages/core/src"], &m.ws);
+    assert_eq!(root, m.ws.join("packages/core"));
+    assert!(importers.is_empty(), "{importers:?}");
+    // PATH naming the marker folder.
+    let (root, _) = root_and_importers(&["packages/core/src/index.ts", "packages/core"], &m.ws);
+    assert_eq!(root, m.ws.join("packages/core"));
+}
+
+/// PATH naming the home folder with a project (marker) inside it: the broad
+/// folder is NOT made the root; the marker folder stays, as before.
+#[cfg(unix)]
+#[test]
+fn g_broad_path_containing_a_marker_folder_keeps_the_marker_root() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        let proj = dir.join("proj");
+        write(proj.join("package.json"), r#"{ "name": "p" }"#);
+        write_pair(&proj.join("src"));
+        let target = proj.join("src/lib.ts");
+        let r = run(
+            &["whatbreaks", s(&target), s(dir), "-f", "json"],
+            &fx.cwd,
+            &fx.envs(),
+        );
+        assert_eq!(r.code, Some(0), "{}", r.stderr);
+        let json = json_of(&r, "broad PATH");
+        assert_eq!(reported_path(&json), proj, "{json}");
     }
 }

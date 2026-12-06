@@ -2,10 +2,10 @@
 //! a NON-relative TypeScript / JavaScript import through a workspace package
 //! (package.json `name` found inside the scanned root) to the file it names.
 //!
-//! The CLI's scanned root is the target's nearest project marker, so a
-//! sibling package is outside its scan; the cross-package cases are pinned
-//! here against the library, with the root chosen by the test. The tsconfig
-//! alias cases run through the CLI in tldr-cli/tests/whatbreaks_aliases_v1.rs.
+//! Library level, with the root chosen by the test. Through the CLI the root is
+//! the target's nearest project marker folder unless an explicit PATH contains
+//! it (TRDD-P0NWECVB); the CLI cross-package case and the tsconfig alias cases
+//! run in tldr-cli/tests/whatbreaks_aliases_v1.rs.
 
 use std::fs;
 use std::path::{Path, PathBuf};
