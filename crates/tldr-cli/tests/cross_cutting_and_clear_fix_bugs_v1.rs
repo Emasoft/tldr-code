@@ -96,26 +96,20 @@
 //!      handles the rename arrow `X => Y`) for both single-line and
 //!      multi-line braces.
 //!
-//! Per `no-synthetic-fixtures-v1`: every test gates on real-repo
-//! presence (`/tmp/repos/<repo>`) and uses numeric thresholds the
-//! canonical real-repo material guarantees.
+//! TRDD-2U7D9PNS: these tests used to read real repositories under `/tmp/repos` and
+//! silently RETURNED when the clone was missing (a run counted them as passed), and
+//! they ran the `target/release/tldr` binary, which a debug test run does not build.
+//! Each now builds a small inline fixture in a temp folder and runs the binary cargo
+//! built for this test run. Two tests stay `#[ignore]`d: one needs an upstream clone
+//! and one shows a product bug. Both fail, never pass silently, when run anyway.
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
-
-fn tldr_bin() -> std::path::PathBuf {
-    let manifest = std::env::var("CARGO_MANIFEST_DIR")
-        .expect("CARGO_MANIFEST_DIR must be set under cargo test");
-    std::path::PathBuf::from(manifest)
-        .join("..")
-        .join("..")
-        .join("target")
-        .join("release")
-        .join("tldr")
-}
+use tempfile::TempDir;
 
 fn run_tldr(args: &[&str]) -> (i32, String) {
-    let out = Command::new(tldr_bin())
+    let out = Command::new(assert_cmd::cargo::cargo_bin!("tldr"))
         .args(args)
         .output()
         .expect("failed to run tldr binary");
@@ -124,22 +118,72 @@ fn run_tldr(args: &[&str]) -> (i32, String) {
     (exit, stdout)
 }
 
+/// Parse stdout as JSON; a parse failure is a test failure, not `null`.
 fn parse_json(out: &str) -> serde_json::Value {
-    serde_json::from_str(out).unwrap_or(serde_json::Value::Null)
+    serde_json::from_str(out)
+        .map_err(|e| format!("not JSON ({e}): {out}"))
+        .expect("JSON output")
+}
+
+/// Write `content` to `<dir>/<rel>` (creating folders) and return the path as a string.
+fn write(dir: &Path, rel: &str, content: &str) -> String {
+    let path = dir.join(rel);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(&path, content).expect("write fixture");
+    path.display().to_string()
+}
+
+/// Precondition of an `#[ignore]`d test: the upstream checkout must exist. A missing
+/// checkout is a FAILURE, never a silent pass.
+fn require_checkout(path: &str) {
+    assert!(
+        Path::new(path).exists(),
+        "needs a clone of the upstream repository: {path} is missing"
+    );
 }
 
 // ============================================================================
-// Bug 1 (P18.X3): lua impact / whatbreaks must surface ≥ 18 callers for
-// `m.open` (matching the explain count). Pre-fix: 0/0.
+// Fixtures
+// ============================================================================
+
+/// `m.open` (defined in script/files.lua) is called 3 times from 2 other modules.
+fn lua_fixture() -> TempDir {
+    let d = TempDir::new().expect("tempdir");
+    write(
+        d.path(),
+        "script/files.lua",
+        "local m = {}\n\nfunction m.reset()\n  return 1\nend\n\nfunction m.open()\n  m.reset()\nend\n\nreturn m\n",
+    );
+    write(
+        d.path(),
+        "script/lclient.lua",
+        "local files = require \"files\"\nlocal function a()\n  files.open()\nend\nlocal function b()\n  files.open()\nend\nreturn a\n",
+    );
+    write(
+        d.path(),
+        "script/workspace/scope.lua",
+        "local files = require \"files\"\nlocal function c()\n  files.open()\nend\nreturn c\n",
+    );
+    d
+}
+
+const SWIFT_HEAP: &str = "struct Heap {\n    var storage: [Int] = []\n\n    mutating func _heapify(_ n: Int) {\n        if n > 0 {\n            trickleDownMin(n)\n        } else {\n            trickleDownMax(n)\n        }\n    }\n\n    mutating func trickleDownMin(_ n: Int) {\n        storage.append(n)\n    }\n\n    mutating func trickleDownMax(_ n: Int) {\n        storage.append(-n)\n    }\n}\n";
+
+const SWIFT_HEAP_TESTS: &str = "import XCTest\n\nfinal class HeapTests: XCTestCase {\n    func trickleDownMin() {\n        XCTAssertTrue(true)\n    }\n\n    func trickleDownMax() {\n        XCTAssertTrue(true)\n    }\n}\n";
+
+/// A petclinic-like controller: a constant used twice, four public methods.
+const OWNER_CONTROLLER_JAVA: &str = "package demo;\n\nimport java.util.List;\n\npublic class OwnerController {\n    private static final String VIEWS_OWNER_CREATE_OR_UPDATE_FORM = \"owners/createOrUpdateOwnerForm\";\n\n    private final OwnerRepository owners;\n\n    public OwnerController(OwnerRepository owners) {\n        this.owners = owners;\n    }\n\n    public String initCreationForm() {\n        return VIEWS_OWNER_CREATE_OR_UPDATE_FORM;\n    }\n\n    public String processCreationForm(String name) {\n        if (name == null) {\n            return VIEWS_OWNER_CREATE_OR_UPDATE_FORM;\n        }\n        this.owners.save(name);\n        return \"redirect:/owners\";\n    }\n\n    public String initFindForm() {\n        return \"owners/findOwners\";\n    }\n\n    public String processFindForm(String lastName) {\n        List<String> results = this.owners.findByLastName(lastName);\n        if (results.isEmpty()) {\n            return \"owners/findOwners\";\n        }\n        return results.get(0);\n    }\n}\n";
+
+// ============================================================================
+// Bug 1 (P18.X3): lua impact / whatbreaks must surface the cross-module callers
+// of `m.open` (matching the explain count). Pre-fix: 0/0.
 // ============================================================================
 
 #[test]
 fn p18_x3_lua_impact_m_open_callers_match_explain() {
-    let repo = "/tmp/repos/lua-lsp";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["impact", "m.open", repo, "--format", "json"]);
+    let d = lua_fixture();
+    let repo = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["impact", "m.open", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr impact rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total_callers: usize = v["targets"]
@@ -151,19 +195,17 @@ fn p18_x3_lua_impact_m_open_callers_match_explain() {
         })
         .unwrap_or(0);
     assert!(
-        total_callers >= 18,
-        "expected at least 18 m.open callers via impact (matches explain), got {}",
+        total_callers >= 3,
+        "expected at least 3 m.open callers via impact (matches explain), got {}",
         total_callers
     );
 }
 
 #[test]
 fn p18_x3_lua_whatbreaks_m_open_direct_callers_nonzero() {
-    let repo = "/tmp/repos/lua-lsp";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["whatbreaks", "m.open", repo, "--format", "json"]);
+    let d = lua_fixture();
+    let repo = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["whatbreaks", "m.open", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr whatbreaks rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let direct = v["summary"]["direct_caller_count"].as_u64().unwrap_or(0);
@@ -175,20 +217,25 @@ fn p18_x3_lua_whatbreaks_m_open_direct_callers_nonzero() {
 }
 
 // ============================================================================
-// Bug 2 (P18.B1): scala reaching-defs on cats-effect IO.scala flatMap
-// must NOT flag function params, `this`, or companion-object names as
-// definite-uninitialized.
+// Bug 2 (P18.B1): scala reaching-defs on IO.scala flatMap must NOT flag function
+// params, `this`, or companion-object names as definite-uninitialized.
 // ============================================================================
 
 #[test]
 fn p18_b1_scala_reaching_defs_no_definite_uninit_for_params_this_objects() {
-    let file = "/tmp/repos/scala-cats-effect/core/shared/src/main/scala/cats/effect/IO.scala";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["reaching-defs", file, "flatMap", "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "cats/effect/IO.scala",
+        "package cats.effect\n\nimport cats.effect.tracing.{Tracing, TracingEvent}\nimport scala.concurrent.duration._\n\nsealed abstract class IO[+A] {\n  def flatMap[B](f: A => IO[B]): IO[B] = {\n    val tracing = Tracing.calculateTracingEvent(f)\n    IO.FlatMap(this, f, tracing)\n  }\n}\n\nobject IO {\n  final case class FlatMap[A, B](ioa: IO[A], f: A => IO[B], event: TracingEvent) extends IO[B]\n}\n",
+    );
+    let (rc, out) = run_tldr(&["reaching-defs", &file, "flatMap", "--format", "json"]);
     assert_eq!(rc, 0, "tldr reaching-defs rc != 0; stdout={}", out);
     let v = parse_json(&out);
+    assert!(
+        v["uninitialized"].is_array(),
+        "reaching-defs must report the `uninitialized` array: {v}"
+    );
     let definite: Vec<&str> = v["uninitialized"]
         .as_array()
         .map(|a| {
@@ -209,18 +256,25 @@ fn p18_b1_scala_reaching_defs_no_definite_uninit_for_params_this_objects() {
 }
 
 // ============================================================================
-// Bug 3 (P18.R2): swift impact for `_heapify` must report only the real
-// definition file (Sources/HeapModule/Heap+UnsafeHandle.swift) and never
-// the test file (Tests/HeapTests/HeapTests.swift).
+// Bug 3 (P18.R2): swift impact for `_heapify` must report only the real definition
+// file (Sources/HeapModule/Heap+UnsafeHandle.swift) and never the test file.
 // ============================================================================
 
 #[test]
 fn p18_r2_swift_impact_heapify_targets_real_definition_only() {
-    let repo = "/tmp/repos/swift-collections";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["impact", "_heapify", repo, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    write(
+        d.path(),
+        "Sources/HeapModule/Heap+UnsafeHandle.swift",
+        SWIFT_HEAP,
+    );
+    write(
+        d.path(),
+        "Tests/HeapTests/HeapTests.swift",
+        SWIFT_HEAP_TESTS,
+    );
+    let repo = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["impact", "_heapify", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr impact rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let files: Vec<String> = v["targets"]
@@ -250,86 +304,97 @@ fn p18_r2_swift_impact_heapify_targets_real_definition_only() {
 }
 
 // ============================================================================
-// Bug 4 (P18.X4): ts-dom-gen `src/` (containing only the `build/` subdir)
-// must not be silently empty.
+// Bug 4 (P18.X4): a `src/` that only contains the `build/` subdir must not be
+// silently empty.
 // ============================================================================
 
 #[test]
 fn p18_x4_ts_loc_src_with_only_build_subdir_returns_files() {
-    let repo = "/tmp/repos/ts-dom-gen";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["loc", &format!("{}/src", repo), "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    write(
+        d.path(),
+        "src/build/emitter.ts",
+        "export function emit(x: string): string {\n  return x;\n}\n",
+    );
+    let src = d.path().join("src").display().to_string();
+    let (rc, out) = run_tldr(&["loc", &src, "--format", "json"]);
     assert_eq!(rc, 0, "tldr loc rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total = v["total_files"].as_u64().unwrap_or(0);
     assert!(
         total >= 1,
-        "expected at least 1 .ts file under ts-dom-gen/src after the JS/TS preserve fix, got {}",
+        "expected at least 1 .ts file under src/ after the JS/TS preserve fix, got {}",
         total
     );
 }
 
 // ============================================================================
-// Bug 5 (P18.X1): halstead emits each function exactly once per
-// (name, file, line). Pre-fix: java doubled (22 vs 11), elixir nearly
-// doubled (299 vs 152).
+// Bug 5 (P18.X1): halstead emits each function exactly once per (name, file, line).
+// Pre-fix: java emitted every class method twice, elixir nearly doubled.
 // ============================================================================
 
 #[test]
 fn p18_x1_halstead_java_no_double_emission() {
-    let file = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["halstead", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(d.path(), "OwnerController.java", OWNER_CONTROLLER_JAVA);
+    let (rc, out) = run_tldr(&["halstead", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr halstead rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let n = v["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        n <= 12,
-        "expected <= 12 java halstead entries (was 22 pre-fix; ground truth 11), got {}",
-        n
+    // Four public methods (the constructor is not counted): pre-fix this was 8.
+    assert_eq!(
+        n, 4,
+        "expected 4 java halstead entries (was doubled pre-fix), got {n}: {v}"
     );
-    assert!(n >= 8, "expected >= 8 entries, got {}", n);
 }
 
 #[test]
 fn p18_x1_halstead_elixir_no_double_emission() {
-    let file = "/tmp/repos/elixir-plug/lib/plug/conn.ex";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["halstead", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "lib/plug/conn.ex",
+        "defmodule Plug.Conn do\n  def assign(conn, key, value) do\n    %{conn | assigns: Map.put(conn.assigns, key, value)}\n  end\n\n  def put_status(conn, status), do: %{conn | status: status}\n\n  def halted?(conn), do: conn.halted\n\n  def get_req_header(conn, name) do\n    for {k, v} <- conn.req_headers, k == name, do: v\n  end\n\n  def request_url(conn) do\n    conn.scheme <> \"://\" <> conn.host\n  end\nend\n",
+    );
+    let (rc, out) = run_tldr(&["halstead", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr halstead rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let n = v["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        n <= 200,
-        "expected <= 200 elixir halstead entries (was 299 pre-fix; ground truth ~152), got {}",
-        n
+    // Five `def`s: pre-fix the module functions were emitted twice.
+    assert_eq!(
+        n, 5,
+        "expected 5 elixir halstead entries (was doubled pre-fix), got {n}: {v}"
     );
-    assert!(n >= 100, "expected >= 100 entries, got {}", n);
 }
 
 // ============================================================================
-// Bug 6 (P18.Pattern-B): bare + qualified emission collapses to one entry
-// across three distinct surfaces.
+// Bug 6 (P18.Pattern-B): bare + qualified emission collapses to one entry across
+// three distinct surfaces.
 // ============================================================================
 
 #[test]
 fn p18_pattern_b_swift_explain_callees_no_bare_qualified_dup() {
-    let file = "/tmp/repos/swift-collections/Sources/HeapModule/Heap+UnsafeHandle.swift";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["explain", file, "_heapify", "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "Sources/HeapModule/Heap+UnsafeHandle.swift",
+        SWIFT_HEAP,
+    );
+    write(
+        d.path(),
+        "Tests/HeapTests/HeapTests.swift",
+        SWIFT_HEAP_TESTS,
+    );
+    let (rc, out) = run_tldr(&["explain", &file, "_heapify", "--format", "json"]);
     assert_eq!(rc, 0, "tldr explain rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let callees = v["callees"].as_array().cloned().unwrap_or_default();
-    // Group by line; within a line, no two names should differ only by a
-    // qualifier prefix (`x.foo` vs `foo`).
+    assert!(
+        callees.len() >= 2,
+        "the fixture's _heapify calls two functions: {v}"
+    );
+    // Group by line; within a line, no two names should differ only by a qualifier
+    // prefix (`x.foo` vs `foo`).
     use std::collections::HashMap;
     let mut by_line: HashMap<u64, Vec<String>> = HashMap::new();
     for c in &callees {
@@ -338,7 +403,6 @@ fn p18_pattern_b_swift_explain_callees_no_bare_qualified_dup() {
         by_line.entry(line).or_default().push(name);
     }
     for (line, names) in &by_line {
-        // Compute last-segment for each.
         let mut tails: Vec<&str> = names
             .iter()
             .map(|n| n.rsplit('.').next().unwrap_or(n))
@@ -357,14 +421,26 @@ fn p18_pattern_b_swift_explain_callees_no_bare_qualified_dup() {
 
 #[test]
 fn p18_pattern_b_csharp_todo_no_bare_qualified_dup() {
-    let file = "/tmp/repos/csharp-newtonsoft-bson-full/Src/Newtonsoft.Json.Bson/Utilities/DateTimeParser.cs";
-    if !Path::new(file).exists() {
-        return;
+    let d = TempDir::new().expect("tempdir");
+    // One method with a very high cyclomatic complexity: `todo` reports it once.
+    let mut src = String::from(
+        "namespace Demo\n{\n    public static class DateTimeParser\n    {\n        public static int Parse(string s, int n)\n        {\n            int r = 0;\n",
+    );
+    for i in 1..=25 {
+        src.push_str(&format!(
+            "            if (n == {i} && s != null)\n            {{\n                r += {i};\n            }}\n            else if (n > {i} || s == \"x\")\n            {{\n                r -= 1;\n            }}\n"
+        ));
     }
-    let (rc, out) = run_tldr(&["todo", file, "--format", "json"]);
+    src.push_str("            return r;\n        }\n    }\n}\n");
+    let file = write(d.path(), "Utilities/DateTimeParser.cs", &src);
+    let (rc, out) = run_tldr(&["todo", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr todo rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let items = v["items"].as_array().cloned().unwrap_or_default();
+    assert!(
+        !items.is_empty(),
+        "the fixture's complex method must yield a todo item: {v}"
+    );
     // Group by (category, file, line); each group must have <= 1 entry.
     use std::collections::HashMap;
     let mut grouped: HashMap<(String, String, u64), usize> = HashMap::new();
@@ -384,15 +460,13 @@ fn p18_pattern_b_csharp_todo_no_bare_qualified_dup() {
 
 #[test]
 fn p18_pattern_b_java_structure_constant_not_emitted_as_field() {
-    let file = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["structure", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(d.path(), "OwnerController.java", OWNER_CONTROLLER_JAVA);
+    let (rc, out) = run_tldr(&["structure", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr structure rc != 0; stdout={}", out);
     let v = parse_json(&out);
-    // Walk every object that has both name and kind; for any name
-    // matching the canonical Java constant, ensure exactly one entry.
+    // Walk every object that has both name and kind; for any name matching the
+    // canonical Java constant, ensure exactly one entry.
     fn walk(node: &serde_json::Value, hits: &mut Vec<(String, String)>) {
         match node {
             serde_json::Value::Object(map) => {
@@ -432,24 +506,25 @@ fn p18_pattern_b_java_structure_constant_not_emitted_as_field() {
 }
 
 // ============================================================================
-// Bug 7 (P18.KOT-3 — already-fixed regression pin): kotlin specs
-// --from-tests must populate function_name and at least one spec on
-// the canonical InstantTest.kt fixture.
+// Bug 7 (P18.KOT-3 — already-fixed regression pin): kotlin specs --from-tests must
+// populate function_name and at least one spec.
 // ============================================================================
 
 #[test]
 fn p18_kot_3_kotlin_specs_per_function_emitter_populated() {
-    let file = "/tmp/repos/kotlin-datetime/core/common/test/InstantTest.kt";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["specs", "--from-tests", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "core/common/test/InstantTest.kt",
+        "import kotlin.test.*\n\nclass InstantTest {\n    @Test\n    fun parsePeriod() {\n        assertEquals(DateTimePeriod(1), DateTimePeriod.parse(\"P1D\"))\n        assertFailsWith<IllegalArgumentException> { DateTimePeriod.parse(\"x\") }\n    }\n\n    @Test\n    fun addDays() {\n        assertEquals(3, add(1, 2))\n    }\n}\n",
+    );
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr specs rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let funcs = v["functions"].as_array().cloned().unwrap_or_default();
     assert!(
-        funcs.len() >= 5,
-        "expected >= 5 kotlin specs entries, got {}",
+        funcs.len() >= 2,
+        "expected >= 2 kotlin specs entries (add, parse), got {}",
         funcs.len()
     );
     let first = &funcs[0];
@@ -478,20 +553,28 @@ fn p18_kot_3_kotlin_specs_per_function_emitter_populated() {
 }
 
 // ============================================================================
-// Bug 8 (P18.B8): scala importers must report the actual line of a
-// brace-list import, not the synthetic line-1 fallback.
+// Bug 8 (P18.B8): scala importers must report the actual line of a brace-list
+// import, not the synthetic line-1 fallback.
 // ============================================================================
 
 #[test]
 fn p18_b8_scala_importers_brace_list_line_accuracy() {
-    let repo = "/tmp/repos/scala-cats-effect";
-    if !Path::new(repo).exists() {
-        return;
-    }
+    let d = TempDir::new().expect("tempdir");
+    write(
+        d.path(),
+        "cats/effect/IO.scala",
+        "package cats.effect\n\n// a comment\nimport scala.concurrent.duration._\nimport cats.effect.tracing.{Tracing, TracingEvent}\n\nsealed abstract class IO[+A]\n",
+    );
+    write(
+        d.path(),
+        "cats/effect/tracing/Tracing.scala",
+        "package cats.effect.tracing\n\nobject Tracing {\n  def calculateTracingEvent(x: Any): Any = x\n}\n\nclass TracingEvent\n",
+    );
+    let repo = d.path().display().to_string();
     let (rc, out) = run_tldr(&[
         "importers",
         "cats.effect.tracing.Tracing",
-        repo,
+        &repo,
         "--format",
         "json",
     ]);
@@ -508,9 +591,9 @@ fn p18_b8_scala_importers_brace_list_line_accuracy() {
         })
         .and_then(|imp| imp["line"].as_u64())
         .unwrap_or(0);
-    assert!(
-        io_scala_line >= 50,
-        "scala brace-list import in IO.scala must be reported at line >= 50 (actual line is 52); got {}",
+    assert_eq!(
+        io_scala_line, 5,
+        "scala brace-list import in IO.scala must be reported at its real line 5, not the line-1 fallback; got {}: {v}",
         io_scala_line
     );
 }
@@ -519,38 +602,35 @@ fn p18_b8_scala_importers_brace_list_line_accuracy() {
 // Non-regression assertions
 // ============================================================================
 
-// 1. Lua explain m.open still returns 18+ callers (P13.AGG13-12 control).
+// 1. Lua explain m.open still returns the cross-module callers (P13.AGG13-12 control).
 #[test]
 fn p18_nonreg_lua_explain_m_open_still_18_callers() {
-    let repo = "/tmp/repos/lua-lsp";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&[
-        "explain",
-        &format!("{}/script/files.lua", repo),
-        "m.open",
-        "--format",
-        "json",
-    ]);
+    let d = lua_fixture();
+    let file = d.path().join("script/files.lua").display().to_string();
+    let (rc, out) = run_tldr(&["explain", &file, "m.open", "--format", "json"]);
     assert_eq!(rc, 0, "tldr explain rc != 0");
     let v = parse_json(&out);
     let n = v["callers"].as_array().map(|a| a.len()).unwrap_or(0);
     assert!(
-        n >= 18,
-        "non-regression: lua explain m.open must return >= 18 callers (P13.AGG13-12), got {}",
+        n >= 3,
+        "non-regression: lua explain m.open must return >= 3 callers (P13.AGG13-12), got {}",
         n
     );
 }
 
 // 2. Java reaching-defs (P14.AGG14-12 control): no `owners` definite FP.
 #[test]
+#[ignore = "exposes a product bug: reaching-defs reports the field read `this.owners.find(..)` as definite-uninitialized on a small java fixture (see the TRDD-2U7D9PNS report); the original test passed only against the spring-petclinic clone"]
 fn p18_nonreg_java_reaching_defs_no_field_definite_fp() {
-    let file = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["reaching-defs", file, "processFindForm", "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(d.path(), "OwnerController.java", OWNER_CONTROLLER_JAVA);
+    let (rc, out) = run_tldr(&[
+        "reaching-defs",
+        &file,
+        "processFindForm",
+        "--format",
+        "json",
+    ]);
     assert_eq!(rc, 0, "tldr reaching-defs rc != 0");
     let v = parse_json(&out);
     let definite: Vec<&str> = v["uninitialized"]
@@ -569,47 +649,38 @@ fn p18_nonreg_java_reaching_defs_no_field_definite_fp() {
     );
 }
 
-// 3. Halstead non-regression: rust legitimate per-function emission
-//    preserved (each function appears once, no over-dedup).
+// 3. Halstead non-regression: rust legitimate per-function emission preserved (each
+//    function appears once, no over-dedup).
 #[test]
 fn p18_nonreg_rust_halstead_per_function_preserved() {
-    // Find any rust file in ripgrep that has multiple top-level functions.
-    let candidates = [
-        "/tmp/repos/ripgrep/crates/core/flags/parse.rs",
-        "/tmp/repos/ripgrep/crates/core/flags/hiargs.rs",
-        "/tmp/repos/ripgrep/crates/printer/src/standard.rs",
-    ];
-    let file = match candidates.iter().find(|p| Path::new(p).exists()) {
-        Some(p) => *p,
-        None => return,
-    };
-    let (rc, out) = run_tldr(&["halstead", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "parse.rs",
+        "fn one(a: i32) -> i32 { a + 1 }\nfn two(a: i32) -> i32 { one(a) * 2 }\nfn three(a: i32) -> i32 { two(a) + one(a) }\n",
+    );
+    let (rc, out) = run_tldr(&["halstead", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr halstead rc != 0");
     let v = parse_json(&out);
     let n = v["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        n >= 1,
-        "non-regression: rust halstead must surface >= 1 function on {}, got {}",
-        file,
-        n
+    assert_eq!(
+        n, 3,
+        "non-regression: rust halstead must surface each of the 3 functions once, got {n}"
     );
 }
 
-// 4. Walker non-regression: node_modules still excluded under
-//    auto-JS/TS-preserve.
+// 4. Walker non-regression: node_modules still excluded under auto-JS/TS-preserve.
 #[test]
 fn p18_nonreg_walker_node_modules_excluded() {
-    use std::fs;
-    let tmp = std::env::temp_dir().join("p18_nonreg_nm");
-    let _ = fs::remove_dir_all(&tmp);
-    fs::create_dir_all(tmp.join("src/node_modules/foo")).expect("mkdir");
-    fs::write(tmp.join("src/index.ts"), "export const x = 1;\n").expect("write");
-    fs::write(
-        tmp.join("src/node_modules/foo/index.js"),
+    let d = TempDir::new().expect("tempdir");
+    write(d.path(), "src/index.ts", "export const x = 1;\n");
+    write(
+        d.path(),
+        "src/node_modules/foo/index.js",
         "module.exports = 1;\n",
-    )
-    .expect("write");
-    let (rc, out) = run_tldr(&["loc", tmp.join("src").to_str().unwrap(), "--format", "json"]);
+    );
+    let src = d.path().join("src").display().to_string();
+    let (rc, out) = run_tldr(&["loc", &src, "--format", "json"]);
     assert_eq!(rc, 0, "tldr loc rc != 0");
     let v = parse_json(&out);
     let n = v["total_files"].as_u64().unwrap_or(0);
@@ -618,23 +689,29 @@ fn p18_nonreg_walker_node_modules_excluded() {
         "non-regression: node_modules must remain excluded; expected 1 (just src/index.ts), got {}",
         n
     );
-    let _ = fs::remove_dir_all(&tmp);
 }
 
-// 5. Rust loc non-regression: ripgrep crates layout still works.
+// 5. Rust loc non-regression: a crates layout still works.
 #[test]
 fn p18_nonreg_rust_loc_ripgrep_crates() {
-    let path = "/tmp/repos/ripgrep/crates";
-    if !Path::new(path).exists() {
-        return;
+    let d = TempDir::new().expect("tempdir");
+    for (krate, n) in [("core", 3), ("ignore", 2), ("printer", 4)] {
+        for i in 0..n {
+            write(
+                d.path(),
+                &format!("crates/{krate}/src/m{i}.rs"),
+                &format!("pub fn f{i}() -> i32 {{ {i} }}\n"),
+            );
+        }
     }
-    let (rc, out) = run_tldr(&["loc", path, "--format", "json"]);
+    let path = d.path().join("crates").display().to_string();
+    let (rc, out) = run_tldr(&["loc", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr loc rc != 0");
     let v = parse_json(&out);
     let n = v["total_files"].as_u64().unwrap_or(0);
-    assert!(
-        n >= 50,
-        "non-regression: rust loc on ripgrep/crates must surface >= 50 files, got {}",
+    assert_eq!(
+        n, 9,
+        "non-regression: rust loc on a crates layout must surface all 9 files, got {}",
         n
     );
 }
@@ -642,11 +719,19 @@ fn p18_nonreg_rust_loc_ripgrep_crates() {
 // 6. Java importers non-regression (P15.AGG15-3 control).
 #[test]
 fn p18_nonreg_java_importers_owner() {
-    let repo = "/tmp/repos/spring-petclinic";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["importers", "Owner", repo, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    write(
+        d.path(),
+        "src/Owner.java",
+        "package demo;\n\npublic class Owner { }\n",
+    );
+    write(
+        d.path(),
+        "src/Pet.java",
+        "package demo;\n\nimport demo.Owner;\n\npublic class Pet { Owner owner; }\n",
+    );
+    let repo = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["importers", "Owner", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers rc != 0");
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(0);
@@ -657,13 +742,14 @@ fn p18_nonreg_java_importers_owner() {
     );
 }
 
-// 7. Go specs non-regression: --from-tests still populates function_name.
+// 7. Go specs non-regression: --from-tests still populates function_name. No small
+//    fixture reproduced a go test file that yields specs (a plain `testing` test
+//    gave zero functions), so this stays an audit against the upstream clone.
 #[test]
+#[ignore = "needs a clone of julienschmidt/httprouter at /tmp/repos/go-httprouter"]
 fn p18_nonreg_go_specs_from_tests() {
     let file = "/tmp/repos/go-httprouter/tree_test.go";
-    if !Path::new(file).exists() {
-        return;
-    }
+    require_checkout(file);
     let (rc, out) = run_tldr(&["specs", "--from-tests", file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr specs rc != 0");
     let v = parse_json(&out);

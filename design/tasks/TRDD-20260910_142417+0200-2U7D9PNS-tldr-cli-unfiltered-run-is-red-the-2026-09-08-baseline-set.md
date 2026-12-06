@@ -1,9 +1,9 @@
 ---
 trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
-column: todo
+column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-06T21:01:08+0100
+updated: 2026-12-07T00:27:00+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -11,6 +11,9 @@ min-approval-requirement: none
 labels: [test-failure, baseline, suite-health]
 status: tasked
 implementation-commits: [141d0373]
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-07T00:27:00+0100
 ---
 
 # tldr-cli unfiltered run is red — the 2026-09-08 baseline set
@@ -106,7 +109,12 @@ a green run bought by a machine-local side effect is not a green run.
   crates/tldr-core/tests/perf_abstract_interp_benchmark.rs:394
   (unnecessary_sort_by); fmt is TRDD-U5KJ5A8R.
 2026-12-06: the 16 flask tests are ignored with that reason, because a hand-made clone would hide the precondition. All other listed reds pass. Left: an unfiltered run; flask-gated suites outside the list (named in reports/known-red).
+2026-12-07: 6 of 38 files that mention /tmp/repos now use inline fixtures (89 tests: 85 run, 4 ignored). List of the other 32 in reports/tmp-repos-tests/20261207_002237+0100-tmp-repos-tests.md. The fixtures were built against current behaviour; the original bugs were not put back to see the tests fail. Product bugs found: TRDD-1VQ21MO3.
 
 ## Unexplained failure 2026-12-06
 
 med_cleanup_bundle_v1::m14_smells_notes_deep_only_analyzers fails on main (the --deep notice is missing from stderr). No baseline run shows when it started.
+
+## Approval log
+
+- 2026-12-07T00:27:00+0100 — column → dev by main-agent@tldr-code. worker rewriting the tests
