@@ -121,10 +121,8 @@ mod message_tests {
         assert_eq!(status, StatusCode::OK, "{route}: envelope: {envelope}");
         assert_eq!(envelope["status"], "ok", "{route}: envelope: {envelope}");
         assert!(envelope.get("error").is_none(), "{route}: {envelope}");
-        envelope
-            .get("result")
-            .cloned()
-            .unwrap_or_else(|| Value::String(format!("{route}: no result in {envelope}")))
+        assert!(envelope.get("result").is_some(), "{route}: {envelope}");
+        envelope["result"].clone()
     }
 
     #[tokio::test]
@@ -306,25 +304,3 @@ mod message_tests {
 // `test_get_or_build_call_graph_caches_per_language`). Per the no-conceptual-
 // tests rule, a placeholder duplicating real coverage elsewhere is deleted,
 // not kept as dead weight.
-
-// =============================================================================
-// Performance tests
-// =============================================================================
-
-mod daemon_performance_tests {
-
-    #[test]
-    #[ignore] // Performance test
-    fn daemon_handles_concurrent_requests() {
-        // This would require starting an actual daemon
-        // and sending concurrent requests
-        // For now, marked as ignored
-    }
-
-    #[test]
-    #[ignore] // Performance test
-    fn daemon_memory_under_100mb_idle() {
-        // Would require starting daemon and measuring memory
-        // For now, marked as ignored
-    }
-}
