@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-06T17:23:47+0100
+updated: 2026-12-06T17:25:34+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -33,3 +33,7 @@ parent-trdd: 20BE6NQT
 ## Revised S1 proposal (2026-12-06, replaces the Scope correction; wins over the plan spec)
 
 - Keep parsing and the function/class/module indices project-wide (builder_v2.rs steps before 10): alias slots are first-writer-wins and Go interface dispatch uses the whole class index, so leaving files out could change callers, not only omit them. Narrow only Step 10, to result files plus files whose parsed calls or import aliases name a result function. TLDR_CALLGRAPH_MAX_FILES bounds that expanded set (common names such as new or run); above it, skip with the warning. Fixture comparison against the full graph must cover inheritance, Go interfaces, aliases, re-exports and same-named functions. The flask 935/910/922 counts predate the sorted-path fix; results do not vary that way today. Not measured yet: time spent in Step 10 versus the steps before it; baseline first.
+
+## Resolver order check
+
+Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the current file, and the trace cache stores the result for (module, name) without max_depth. No order dependence seen in those lines; resolve_uncached and all_cache were not read in full. Still open: files that define a same-named function, constructor callers (class name), and a project-wide bound for the parse.

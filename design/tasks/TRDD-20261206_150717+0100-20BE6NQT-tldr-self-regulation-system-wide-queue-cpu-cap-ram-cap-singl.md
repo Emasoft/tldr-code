@@ -1,10 +1,10 @@
 ---
 trdd-id: 20BE6NQT
 title: tldr self-regulation - system-wide queue, CPU cap, RAM cap, single shared model instance
-column: dev
+column: todo
 status: tasked
 created: 2026-12-06T15:07:17+0100
-updated: 2026-12-06T17:17:10+0100
+updated: 2026-12-06T17:25:35+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -28,3 +28,7 @@ Owner directive 2026-12-06 (verbatim): "kill it, but you must find a way to reen
 ## Approved plan
 
 2026-12-06: owner approved the plan (ExitPlanMode). Full text: design/specs/20BE6NQT-self-regulation-plan.md. Owner answers: CPU cap 'Both' (7 threads machine-wide + 50% duty cycle per thread); RAM 'maybe lower the percentage to 15% of ram'; model 'Both'; reinstall 'Yes, after checks'. Optimization orders: 'use the rust skills for the performances optimizations', 'read ALL skills about rust optimization. then optimize it further with the techniques from blazing-rust skill', 'check the rust skills i added'. Step 0 done: #18 parked on wip/search-18-all-langs 78180bb1, Z7CK9I4C blocked.
+
+## Owner order 2026-12-06
+
+Verbatim: "fix the bugs before making structural changed" and "and commit often." The structural cards (H5A8IN11 G1, YH1U942P S1, AP4YKG3G M1, S760HRF3 E1) wait in todo until the open bug cards are done.
