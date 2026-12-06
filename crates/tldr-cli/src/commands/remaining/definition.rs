@@ -4061,6 +4061,7 @@ fn resolve_cross_file_walk(
     language: Language,
 ) -> RemainingResult<Option<DefinitionResult>> {
     let extensions = language.extensions();
+    let plain_identifier = symbol.chars().all(|c| c == '_' || c.is_alphanumeric());
     let current_canonical = fs::canonicalize(current_file).ok();
 
     // walk-determinism-v2 (T5 ripple of 1491e826): sort by full path so the
@@ -4116,6 +4117,13 @@ fn resolve_cross_file_walk(
         let Ok(source) = fs::read_to_string(path) else {
             continue;
         };
+        // Parsing dominates this walk (TRDD-VE44AUAJ, issue 21). A file that
+        // never spells a plain identifier cannot define it. Other spellings
+        // (`A::b`, `M.f`) may be assembled by an extractor, so they are
+        // always parsed.
+        if plain_identifier && !source.contains(symbol) {
+            continue;
+        }
         if let Some(result) = find_symbol_in_file(symbol, path, &source, language)? {
             return Ok(Some(result));
         }
