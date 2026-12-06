@@ -344,6 +344,20 @@ impl<'a> CfgBuilder<'a> {
     /// recurses, so a multi-line call sitting in a `with` body is still ONE
     /// node rather than one node per row. A LEAF node contributes its whole
     /// source span. Span collection only — the CFG shape is untouched.
+    ///
+    /// Nested functions (TRDD-EX9JW9O4, N1): a `def`/`function` reached DIRECTLY
+    /// by `process_statement` gets its own CFG and NO span here. One reached
+    /// through a container this walk descends into (the body of a `with`, the
+    /// `class_body` of a local class) is NOT delegated: its header and body
+    /// statements get spans attributed to the ENCLOSING block. That is kept on
+    /// purpose. Observed on a Python fixture (`n1b.py`: a `def` inside a `with`,
+    /// pinned by `tests/pdg_residue_by_kind_v1.rs`), the DFG gives the nested
+    /// body's definitions to the enclosing function as well; without spans a
+    /// multi-row statement there splits into one node per row and a slice keeps
+    /// the defining row and drops the rows that use `a`/`b`. With spans each
+    /// nested statement is whole. Not verified for other languages: that test is
+    /// the only evidence.
+    /// Test: `pdg_residue_by_kind_v1::nested_function_in_a_container_keeps_each_statement_whole`.
     fn record_spans_for_statement(&mut self, node: Node, depth: usize) {
         if depth > MAX_NESTING_DEPTH {
             return;
@@ -363,6 +377,36 @@ impl<'a> CfgBuilder<'a> {
                 | "declaration_list"
                 | "field_declaration_list"
                 | "do_block"
+                // TRDD-EX9JW9O4 (N2): the clauses of a `switch`/`when`/`match` and
+                // the blocks that hold them are containers too. Without them the
+                // whole `switch` (Go, C, Java, PHP, C#, Kotlin, Swift) or the whole
+                // `case` (JS/TS, Python `match`) fell to the leaf branch below as
+                // ONE span, which the PDG builder then split into one node per
+                // ROW whenever a later row defined something — so a multi-line
+                // statement inside a case lost its continuation rows and the defs
+                // those rows use. Descending makes every statement of a clause its
+                // own span, exactly as for an `if`/`with` body.
+                | "compound_statement"
+                | "switch_block"
+                | "switch_block_statement_group"
+                | "switch_section"
+                | "switch_case"
+                | "switch_default"
+                | "case_statement"
+                | "default_statement"
+                | "case_clause"
+                | "default_clause"
+                | "expression_case"
+                | "default_case"
+                | "type_case"
+                | "communication_case"
+                | "expression_switch_statement"
+                | "type_switch_statement"
+                | "select_statement"
+                | "switch_entry"
+                | "when_expression"
+                | "when_entry"
+                | "statements"
         ) {
             for i in 0..node.named_child_count() {
                 if let Some(child) = node.named_child(i) {
@@ -381,7 +425,64 @@ impl<'a> CfgBuilder<'a> {
                 self.record_statement_span(start, start.max(body_start.saturating_sub(1)));
                 self.record_spans_for_statement(body, depth + 1);
             }
+            // A `switch_statement` WITHOUT a `body` field (Swift: the `switch_entry`
+            // clauses are direct children) is a container of clauses, not a leaf.
+            None if node.kind() == "switch_statement" => {
+                for i in 0..node.named_child_count() {
+                    if let Some(child) = node.named_child(i) {
+                        self.record_spans_for_statement(child, depth + 1);
+                    }
+                }
+            }
             None => self.record_statement_span(start, end),
+        }
+    }
+
+    /// Record the HEADER of a branching construct (`if`/`while`/`for`/`match`)
+    /// as ONE statement span on its Branch/LoopHeader block, when it spans more
+    /// than one source row.
+    ///
+    /// why (TRDD-EX9JW9O4): the CFG reports a Branch/LoopHeader block as its first
+    /// row only, so the rest of a wrapped condition (`if (a and\n b):`,
+    /// `match compute(\n a,\n b,\n) {`) belonged to no block and no PDG node. A
+    /// use of `b` on the second row then had no node to carry its data edge, and a
+    /// backward slice through the condition silently dropped the definition of
+    /// `b`. The header runs from the construct's first row to the last row of
+    /// every child that ends before its first body-like child (the condition, the
+    /// iterable, the scrutinee, the `:`/`)`), found by byte offset so no
+    /// grammar-specific field name is needed beyond the body fields below. A
+    /// header on ONE row records nothing: the per-line fallback already makes
+    /// exactly that one node. No body child (nothing to bound the header) records
+    /// nothing either. The CFG shape and the block line ranges are untouched.
+    fn record_header_span(&mut self, node: Node, block_id: usize) {
+        let mut first_body: Option<usize> = None;
+        for field in ["consequence", "body", "alternative"] {
+            if let Some(child) = node.child_by_field_name(field) {
+                first_body =
+                    Some(first_body.map_or(child.start_byte(), |b| b.min(child.start_byte())));
+            }
+        }
+        for kind in ["then_clause", "do_clause"] {
+            if let Some(child) = find_child_by_kind(node, kind) {
+                first_body =
+                    Some(first_body.map_or(child.start_byte(), |b| b.min(child.start_byte())));
+            }
+        }
+        let Some(first_body) = first_body else {
+            return;
+        };
+
+        let start = node.start_position().row as u32 + 1;
+        let mut end = start;
+        for i in 0..node.child_count() {
+            let Some(child) = node.child(i) else { continue };
+            if child.start_byte() >= first_body {
+                break;
+            }
+            end = end.max(child.end_position().row as u32 + 1);
+        }
+        if end > start {
+            self.statements.push((block_id, start, end));
         }
     }
 
@@ -563,6 +664,7 @@ impl<'a> CfgBuilder<'a> {
 
         // Create branch block
         let branch_block = self.new_block(BlockType::Branch, start_line, start_line);
+        self.record_header_span(node, branch_block);
 
         // Connect current block to branch
         self.add_edge(
@@ -648,6 +750,7 @@ impl<'a> CfgBuilder<'a> {
 
         // Create loop header
         let header_block = self.new_block(BlockType::LoopHeader, start_line, start_line);
+        self.record_header_span(node, header_block);
 
         // Connect current to header
         self.add_edge(
@@ -713,6 +816,7 @@ impl<'a> CfgBuilder<'a> {
 
         // Create loop header
         let header_block = self.new_block(BlockType::LoopHeader, start_line, start_line);
+        self.record_header_span(node, header_block);
 
         // Connect current to header
         self.add_edge(
@@ -1074,6 +1178,7 @@ impl<'a> CfgBuilder<'a> {
 
         // Create branch block for the match
         let branch_block = self.new_block(BlockType::Branch, start_line, start_line);
+        self.record_header_span(node, branch_block);
 
         // Connect current block to branch
         self.add_edge(
