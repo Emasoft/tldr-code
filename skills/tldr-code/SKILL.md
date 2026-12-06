@@ -99,7 +99,7 @@ tldr calls src/                           # cross-file call graph
 tldr search 'retry.*backoff' src/         # BM25 + structure + call-graph context cards
 tldr search --regex 'NEEDLE-42' .         # exact text in EVERY language/format under . (no --lang needed)
 # every match: default -k 10 cuts the list and says "showing N of M"; -k 0 over a large tree is slow
-# with the call graph on, so add --no-callgraph
+# with the call graph on (search builds one whole-project call graph; the default search too), so add --no-callgraph
 tldr search --regex 'NEEDLE-42' . -k 0 --no-callgraph
 # (`tldr semantic` — natural-language search — requires the `semantic` build
 #  feature, which the default build does NOT include; see the * footnote in the
@@ -209,7 +209,9 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `whatbreaks` `[wb]` — what breaks if a target changes (`--type
   function\|file\|module`, `--depth`, `--quick` skips change-impact, `--lang`). A file target
   outside the current directory (no PATH) is analyzed in its own project root, one `note:` on
-  stderr; with an explicit PATH it must lie inside PATH or the command exits 2
+  stderr; with an explicit PATH it must lie inside PATH or the command exits 2. PATH only checks
+  containment: a project marker above PATH still sets the scanned root. A file target whose
+  final root is the filesystem root, the home folder or a system temp folder exits 2 (unless PATH names it)
 - `references` `[refs]` — all references to a symbol (`--include-definition`,
   `-t/--kinds call,read,write,import,type`, `-s/--scope local\|file\|workspace`,
   `-n/--limit` (default 20; text mode prints `showing N of M references` when it cuts the list;
@@ -321,7 +323,7 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   says a cap stopped the search, so the total is "at least". Text mode prints `showing N of M
   results (raise -k, or -k 0 for all)`. `-k 0` means no limit and lifts the caps (over 1000
   results it prints one stderr note unless `--quiet` or `TLDR_QUIET`); over a large tree it is slow
-  with the call graph on, so pair it with `--no-callgraph`
+  with the call graph on (`search` builds one whole-project call graph; the default search pays the same cost), so pair it with `--no-callgraph`
 - `semantic` `[sem]` * — natural-language code search
 - `similar` `[sim]` * — find similar code fragments
 - `dice` — similarity between two code fragments (targets: `file`, `file::function`,

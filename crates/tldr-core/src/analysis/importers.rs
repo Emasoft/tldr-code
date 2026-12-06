@@ -15,7 +15,7 @@ use crate::analysis::doc_impact::is_doc_language;
 use crate::ast::imports::get_imports_threadlocal;
 use crate::fs::sniff::sniff_extensionless_files;
 use crate::fs::tree::{collect_files, get_file_tree};
-use crate::types::{IgnoreSpec, ImporterInfo, ImportersReport, Language};
+use crate::types::{IgnoreSpec, ImportInfo, ImporterInfo, ImportersReport, Language};
 use crate::TldrResult;
 use rayon::prelude::*;
 
@@ -46,6 +46,16 @@ pub fn find_importers(
     root: &Path,
     module: &str,
     language: Language,
+) -> TldrResult<ImportersReport> {
+    find_importers_impl(root, module, language, None)
+}
+
+/// Shared walk of [`find_importers`] and [`find_importers_of_file`].
+fn find_importers_impl(
+    root: &Path,
+    module: &str,
+    language: Language,
+    file_target: Option<&FileTarget>,
 ) -> TldrResult<ImportersReport> {
     let extensions: HashSet<String> = language
         .extensions()
@@ -86,12 +96,16 @@ pub fn find_importers(
     let per_file: Vec<TldrResult<Option<ImporterInfo>>> = if files.len() > PARALLEL_MIN_FILES {
         files
             .par_iter()
-            .map(|(file_path, file_lang)| find_import_in_file(file_path, module, *file_lang))
+            .map(|(file_path, file_lang)| {
+                find_import_in_file(file_path, module, *file_lang, file_target)
+            })
             .collect()
     } else {
         files
             .iter()
-            .map(|(file_path, file_lang)| find_import_in_file(file_path, module, *file_lang))
+            .map(|(file_path, file_lang)| {
+                find_import_in_file(file_path, module, *file_lang, file_target)
+            })
             .collect()
     };
 
@@ -123,11 +137,258 @@ pub fn find_importers(
     })
 }
 
+/// Find the files that import the FILE `target_file`.
+///
+/// whatbreaks-importers-v1 (TRDD-E5HGBZN4). For TypeScript, JavaScript and
+/// Python a RELATIVE import (`./lib`, `../lib`, `from .lib import x`,
+/// `from . import lib`) is resolved against the IMPORTING file's folder and
+/// counted only when it lands on `target_file`; matching its spelling against
+/// the root-relative dotted `module` name (what [`find_importers`] does) can
+/// neither find `./lib` for `src.lib` nor tell two same-named files apart.
+/// Non-relative imports still go through `module_matches` with `module`, and
+/// every other language is exactly [`find_importers`].
+///
+/// Resolution is lexical (the file system is probed only to confirm a folder
+/// index match): the root and the target are canonicalized once, so `/tmp` versus `/private/tmp` or a
+/// symlinked folder cannot make the two spellings disagree. tsconfig path
+/// aliases and package `exports` maps are not resolved.
+pub fn find_importers_of_file(
+    root: &Path,
+    target_file: &Path,
+    module: &str,
+    language: Language,
+) -> TldrResult<ImportersReport> {
+    if !matches!(
+        language,
+        Language::TypeScript | Language::JavaScript | Language::Python
+    ) {
+        return find_importers(root, module, language);
+    }
+    let file_target = FileTarget::new(root, target_file);
+    find_importers_impl(root, module, language, Some(&file_target))
+}
+
+/// The target FILE of a [`find_importers_of_file`] query, in absolute
+/// canonical form, plus what is needed to bring walked files to that form.
+struct FileTarget {
+    /// The root exactly as the walk joined it onto every file path.
+    root_raw: PathBuf,
+    /// Canonical absolute form of the root.
+    root_canon: PathBuf,
+    /// Accepted absolute spellings of the target (canonical; and, for a
+    /// symlinked file, its canonical parent plus its own name).
+    targets: Vec<PathBuf>,
+}
+
+/// Absolute form of `p` without touching the file system beyond the cwd.
+fn absolute_path(p: &Path) -> PathBuf {
+    if p.is_absolute() {
+        p.to_path_buf()
+    } else {
+        std::env::current_dir()
+            .map(|cwd| cwd.join(p))
+            .unwrap_or_else(|_| p.to_path_buf())
+    }
+}
+
+/// Drop `.` components and fold `..` against the preceding component,
+/// purely lexically.
+fn normalize_lexical(p: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in p.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `base` with `suffix` appended to its last component (`lib` + `.ts`).
+fn with_suffix(base: &Path, suffix: &str) -> PathBuf {
+    let mut s = base.as_os_str().to_os_string();
+    s.push(suffix);
+    PathBuf::from(s)
+}
+
+/// Extensions a TypeScript / JavaScript import may omit.
+const TS_IMPORT_EXTENSIONS: [&str; 9] = [
+    ".ts", ".tsx", ".d.ts", ".js", ".jsx", ".mjs", ".cjs", ".mts", ".cts",
+];
+
+/// A `.js`-style specifier naming the TypeScript source that compiles to it.
+const TS_JS_SPECIFIER_SOURCES: [(&str, &[&str]); 4] = [
+    (".js", &[".ts", ".tsx", ".d.ts"]),
+    (".jsx", &[".tsx"]),
+    (".mjs", &[".mts"]),
+    (".cjs", &[".cts"]),
+];
+
+impl FileTarget {
+    fn new(root: &Path, target_file: &Path) -> Self {
+        let root_canon = absolute_path(root)
+            .canonicalize()
+            .unwrap_or_else(|_| normalize_lexical(&absolute_path(root)));
+        let target_abs = absolute_path(target_file);
+        let mut targets = Vec::new();
+        if let Ok(canon) = target_abs.canonicalize() {
+            targets.push(canon);
+        }
+        // A symlinked FILE keeps its own name under its canonical folder.
+        if let (Some(parent), Some(name)) = (target_abs.parent(), target_abs.file_name()) {
+            let spelled = parent
+                .canonicalize()
+                .map(|p| p.join(name))
+                .unwrap_or_else(|_| normalize_lexical(&target_abs));
+            if !targets.contains(&spelled) {
+                targets.push(spelled);
+            }
+        }
+        Self {
+            root_raw: root.to_path_buf(),
+            root_canon,
+            targets,
+        }
+    }
+
+    /// Absolute canonical-root-based folder of a walked file.
+    fn importer_dir(&self, file_path: &Path) -> PathBuf {
+        let abs = match file_path.strip_prefix(&self.root_raw) {
+            Ok(rel) => self.root_canon.join(rel),
+            Err(_) => absolute_path(file_path),
+        };
+        abs.parent().map(Path::to_path_buf).unwrap_or(abs)
+    }
+
+    fn is_target(&self, candidate: &Path) -> bool {
+        self.targets.iter().any(|t| t == candidate)
+    }
+
+    /// `Some(true/false)` when `import` is RELATIVE for `language`: whether
+    /// it resolves to the target. `None` for a non-relative import (and for
+    /// languages without relative-import resolution), which keeps the
+    /// module-name match.
+    fn relative_import_hit(
+        &self,
+        file_path: &Path,
+        import: &ImportInfo,
+        language: Language,
+    ) -> Option<bool> {
+        match language {
+            Language::TypeScript | Language::JavaScript => {
+                let spec = import.module.replace('\\', "/");
+                let relative = spec == "."
+                    || spec == ".."
+                    || spec.starts_with("./")
+                    || spec.starts_with("../");
+                relative.then(|| self.ts_resolves(&self.importer_dir(file_path), &spec))
+            }
+            Language::Python => import
+                .module
+                .starts_with('.')
+                .then(|| self.python_resolves(&self.importer_dir(file_path), import)),
+            _ => None,
+        }
+    }
+
+    /// TypeScript / JavaScript relative specifier: exact path, omitted
+    /// extension, `.js` specifier naming the `.ts` source, or a folder whose
+    /// index file is the target.
+    fn ts_resolves(&self, importer_dir: &Path, spec: &str) -> bool {
+        let joined = normalize_lexical(&importer_dir.join(spec));
+        let index_hit = TS_IMPORT_EXTENSIONS
+            .iter()
+            .any(|ext| self.is_target(&joined.join(format!("index{ext}"))));
+        // `.`, `..`, `./` and `../dir/` name a FOLDER: only its index file
+        // counts, never a sibling file that shares the folder's name.
+        if matches!(spec.rsplit('/').next(), Some("" | "." | "..")) {
+            return index_hit;
+        }
+        if self.is_target(&joined) {
+            return true;
+        }
+        if TS_IMPORT_EXTENSIONS
+            .iter()
+            .any(|ext| self.is_target(&with_suffix(&joined, ext)))
+        {
+            return true;
+        }
+        if let Some(name) = joined.file_name().and_then(|n| n.to_str()) {
+            for (from, tos) in TS_JS_SPECIFIER_SOURCES {
+                if let Some(stem) = name.strip_suffix(from) {
+                    let stem_path = joined.with_file_name(stem);
+                    if tos
+                        .iter()
+                        .any(|to| self.is_target(&with_suffix(&stem_path, to)))
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        // `./dir` -> `./dir/index.<ext>`, unless a sibling `dir.<ext>` file
+        // exists: module resolution tries the file first.
+        index_hit
+            && !TS_IMPORT_EXTENSIONS
+                .iter()
+                .any(|ext| with_suffix(&joined, ext).is_file())
+    }
+
+    /// Python relative import: `from .m import x` -> `m.py` or
+    /// `m/__init__.py`; `from . import m` / `from .p import m` -> the
+    /// submodule `m` of the package folder.
+    fn python_resolves(&self, importer_dir: &Path, import: &ImportInfo) -> bool {
+        let dots = import.module.chars().take_while(|c| *c == '.').count();
+        let rest = &import.module[dots..];
+        let mut base = importer_dir.to_path_buf();
+        for _ in 1..dots {
+            if !base.pop() {
+                return false;
+            }
+        }
+        let package = if rest.is_empty() {
+            base
+        } else {
+            base.join(rest.replace('.', "/"))
+        };
+        let module_hit = |module_path: &Path| {
+            self.is_target(&with_suffix(module_path, ".py"))
+                || self.is_target(&module_path.join("__init__.py"))
+        };
+        if !rest.is_empty() && module_hit(&package) {
+            return true;
+        }
+        import
+            .names
+            .iter()
+            .filter(|n| n.as_str() != "*")
+            .any(|n| module_hit(&package.join(n)))
+    }
+}
+
+/// The text to look for when reporting the line of a RELATIVE import: the
+/// module itself, except Python `from . import x`, whose module `.` alone
+/// would match any `from` line.
+fn relative_import_line_query(import: &ImportInfo, language: Language) -> String {
+    if language == Language::Python && import.module.chars().all(|c| c == '.') {
+        format!("{} import", import.module)
+    } else {
+        import.module.clone()
+    }
+}
+
 /// Check if a file imports the specified module
 fn find_import_in_file(
     file_path: &Path,
     target_module: &str,
     language: Language,
+    file_target: Option<&FileTarget>,
 ) -> TldrResult<Option<ImporterInfo>> {
     // PERF-2: parse through the per-thread parser cache — the parallel
     // fan-out above shares this body, and the global pool's mutex (held
@@ -135,6 +396,28 @@ fn find_import_in_file(
     let imports = get_imports_threadlocal(file_path, language)?;
 
     for import in &imports {
+        // whatbreaks-importers-v1 (TRDD-E5HGBZN4): for a FILE target, a RELATIVE
+        // import (`./lib`, `from .lib import x`) is decided by resolving it
+        // against this file's folder and comparing with the target file; it is
+        // never matched by name, so a same-named module in another folder is
+        // not counted. Non-relative imports fall through to the module match.
+        if let Some(ft) = file_target {
+            if let Some(hit) = ft.relative_import_hit(file_path, import, language) {
+                if !hit {
+                    continue;
+                }
+                let content = std::fs::read_to_string(file_path)?;
+                let lines: Vec<&str> = content.lines().collect();
+                let query = relative_import_line_query(import, language);
+                let (line_number, import_statement) =
+                    find_import_line(&lines, &query, import.is_from, language);
+                return Ok(Some(ImporterInfo {
+                    file: file_path.to_path_buf(),
+                    line: line_number,
+                    import_statement,
+                }));
+            }
+        }
         if module_matches(&import.module, target_module, language) {
             // Read file to get the import statement text
             let content = std::fs::read_to_string(file_path)?;

@@ -64,7 +64,7 @@ use serde::{Deserialize, Serialize};
 use crate::analysis::change_impact::change_impact;
 use crate::analysis::clones::is_test_file;
 use crate::analysis::impact::impact_analysis_with_ast_fallback;
-use crate::analysis::importers::find_importers;
+use crate::analysis::importers::{find_importers, find_importers_of_file};
 use crate::callgraph::build_project_call_graph;
 use crate::types::{Language, ProjectCallGraph};
 use crate::TldrResult;
@@ -577,13 +577,33 @@ fn resolve_file_target_language(
 }
 
 /// Run importers analysis for a file or module target
-fn run_importers_analysis(target: &str, project_path: &Path, language: Language) -> SubResult {
+fn run_importers_analysis(
+    target: &str,
+    target_type: TargetType,
+    project_path: &Path,
+    language: Language,
+) -> SubResult {
     let start = Instant::now();
 
     // Derive module name from target (root-relative — see `derive_module_name`)
     let module_name = derive_module_name(target, project_path, language);
 
-    match find_importers(project_path, &module_name, language) {
+    // whatbreaks-importers-v1 (TRDD-E5HGBZN4): a FILE target that exists is
+    // matched by resolving relative imports to the file (TypeScript,
+    // JavaScript, Python); module-name targets and every other language keep
+    // the name match, exactly as before.
+    let target_path = if Path::new(target).is_absolute() {
+        PathBuf::from(target)
+    } else {
+        project_path.join(target)
+    };
+    let found = if target_type == TargetType::File && target_path.is_file() {
+        find_importers_of_file(project_path, &target_path, &module_name, language)
+    } else {
+        find_importers(project_path, &module_name, language)
+    };
+
+    match found {
         Ok(report) => SubResult::success(
             serde_json::json!({
                 "module": report.module,
@@ -874,7 +894,8 @@ pub fn whatbreaks_analysis(
 
         TargetType::File => {
             // Run importers analysis
-            let importers_result = run_importers_analysis(target, project_path, language);
+            let importers_result =
+                run_importers_analysis(target, target_type, project_path, language);
 
             if importers_result.success {
                 if let Some(data) = &importers_result.data {
@@ -932,7 +953,8 @@ pub fn whatbreaks_analysis(
 
         TargetType::Module => {
             // Run importers analysis
-            let importers_result = run_importers_analysis(target, project_path, language);
+            let importers_result =
+                run_importers_analysis(target, target_type, project_path, language);
 
             if importers_result.success {
                 if let Some(data) = &importers_result.data {

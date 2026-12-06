@@ -891,6 +891,42 @@
   stay exact with CRLF and non-UTF-8 bytes. `tldr structure` on such a `.log` reports the same
   per-line entries.
 
+- **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
+  (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
+  `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current
+  directory and no project marker, the file's folder was walked whole, for example all of `/tmp`
+  or the home folder, which can run for minutes. For a file target, when the FINAL scan root
+  (the current directory, the file's folder or a project-marker folder, with or without PATH)
+  is the filesystem root, the home folder or a system temp folder (`/tmp`, `/private/tmp`,
+  `/var/tmp`, `std::env::temp_dir()`, compared canonicalized), the command now exits 2 with
+  nothing on stdout. Subfolders of those folders are still analyzed, and so is an explicit PATH
+  that itself names such a folder. When a marker caused it the message names the marker folder
+  and says that a PATH below the marker does not move the root. Documented
+  in `--help`, `docs/commands/callgraph.md`, the skill and the README: PATH only checks
+  containment, and a project marker above PATH still sets the scanned root (unchanged).
+
+- **`tldr whatbreaks <file>` finds importers that use a relative import**
+  (whatbreaks-importers-v1, TRDD-E5HGBZN4, `crates/tldr-core/src/analysis/importers.rs`,
+  `crates/tldr-core/src/analysis/whatbreaks.rs`). With a project marker, the importers query
+  used the root-relative dotted name (`src.lib`) while TypeScript writes `./lib`, so
+  `tldr whatbreaks src/lib.ts` reported 0 importers, exit 0. For an existing FILE target in
+  TypeScript, JavaScript or Python, each relative import is now resolved lexically against the
+  importing file's folder and counted only if it lands on the target: exact path, an omitted
+  extension (`.ts .tsx .d.ts .js .jsx .mjs .cjs .mts .cts`), a `.js`/`.jsx`/`.mjs`/`.cjs`
+  specifier naming the TypeScript source, or a folder whose index file is the target; Python
+  `from .lib import x`, `from . import lib`, `from ..pkg import lib` likewise. A same-named file
+  in another folder is no longer counted. The root and the target are canonicalized once, so
+  `/tmp` versus `/private/tmp` or a symlinked folder agree. Unchanged: non-relative imports,
+  module-name targets, other languages and `tldr importers`. Not found: tsconfig path aliases,
+  package `exports` maps, dynamic `import()`, importers with another language's extension (a
+  `.js` file importing a `.ts` file), `.mts`/`.cts` importers, and `from . import x` for a
+  package's `__init__.py`.
+
+- **Docs: why `search -k 0` is slow** (`docs/commands/search.md`,
+  `skills/tldr-code/references/search.md`, `skills/tldr-code/SKILL.md`). `search` builds one
+  whole-project call graph, which is the cost over a large tree, not a per-card enrichment; the
+  default search pays the same cost, and `--no-callgraph` skips it.
+
 - **A regex search that hits its match cap no longer claims files it never reached** (all
   `tldr search --regex` / `--hybrid` runs, with or without `--lang`; `text::search_collect`,
   `do_regex_search`; found while finishing issue #18). The collector stops at

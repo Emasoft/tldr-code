@@ -137,7 +137,8 @@ empty. Regex output (abridged, `-f json`):
   results it prints one note on stderr (not with `--quiet`, and not when
   `TLDR_QUIET` is set, which `-f json`, `compact` and `sarif` do). A `-k 0` run is computed by the
   CLI itself, never by a running daemon. Over a large tree `-k 0` is slow with the call
-  graph on (every card is enriched with callers/callees): add `--no-callgraph`.
+  graph on because `search` builds ONE whole-project call graph (it is not that every
+  card is enriched one by one); the default search pays the same cost: add `--no-callgraph`.
 
 ---
 
