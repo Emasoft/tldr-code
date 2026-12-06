@@ -1,10 +1,10 @@
 ---
 trdd-id: RPSNUOAB
 title: Whatbreaks file form scans the current directory
-column: backburner
+column: dev
 status: tasked
 created: 2026-12-06T03:49:13+0100
-updated: 2026-12-06T13:16:44+0100
+updated: 2026-12-06T18:13:48+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
