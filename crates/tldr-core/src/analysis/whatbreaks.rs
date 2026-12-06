@@ -841,25 +841,16 @@ pub fn whatbreaks_analysis(
         .language
         .unwrap_or_else(|| resolve_file_target_language(target, target_type, project_path));
 
-    // Build call graph (needed for function targets, optional for others)
-    let call_graph = match target_type {
-        TargetType::Function => {
-            // Must build call graph for impact analysis
-            build_project_call_graph(project_path, language, None, true)?
-        }
-        _ => {
-            // Try to build but don't fail if it doesn't work
-            build_project_call_graph(project_path, language, None, true)
-                .unwrap_or_else(|_| ProjectCallGraph::new())
-        }
-    };
-
     // Run sub-analyses based on target type
     let mut sub_results: HashMap<String, SubResult> = HashMap::new();
     let mut summary = WhatbreaksSummary::default();
 
     match target_type {
         TargetType::Function => {
+            // why: only this branch uses the call graph. It was built for file and module
+            // targets too and thrown away, which made `--quick` take minutes.
+            let call_graph = build_project_call_graph(project_path, language, None, true)?;
+
             // Run impact analysis
             let impact_result =
                 run_impact_analysis(target, project_path, &call_graph, options.depth, language);

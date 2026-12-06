@@ -280,22 +280,50 @@ fn extract_class_name(line: &str) -> Option<String> {
     }
 }
 
+/// The lines of `source` from line `call_line` (1-indexed; clamped to the last line) up to
+/// line 1, nearest first, that contain `needle`; every line when `needle` is empty.
+///
+/// why: the resolvers below run once per method call. Splitting the whole file into
+/// lines and searching each one made a call-graph build quadratic in the file size (over
+/// 3 minutes on this repository). One backward substring search skips the other lines.
+/// `needle` only has to be part of what the caller looks for: the caller checks the line.
+fn lines_before_containing<'a>(
+    source: &'a str,
+    call_line: u32,
+    needle: &'a str,
+) -> impl Iterator<Item = &'a str> + 'a {
+    let mut head = call_line
+        .checked_sub(1)
+        .filter(|_| !source.is_empty())
+        .map(|skip| match source.match_indices('\n').nth(skip as usize) {
+            Some((newline, _)) => &source[..newline],
+            None => source.strip_suffix('\n').unwrap_or(source),
+        });
+    std::iter::from_fn(move || {
+        let text = head?;
+        let Some(hit) = text.rfind(needle) else {
+            head = None;
+            return None;
+        };
+        let start = text[..hit].rfind('\n').map_or(0, |newline| newline + 1);
+        let stop = text[hit..].find('\n').map_or(text.len(), |len| hit + len);
+        head = start.checked_sub(1).map(|newline| &source[..newline]);
+        // `str::lines` drops a `\r` only before a `\n`.
+        let line = &source[start..stop];
+        Some(if source[stop..].starts_with('\n') {
+            line.strip_suffix('\r').unwrap_or(line)
+        } else {
+            line
+        })
+    })
+}
+
 /// Find type annotation for a variable
 ///
 /// Searches backwards from call_line to find `var: Type = ...` pattern
 fn find_type_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
     // Search backwards from call_line
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
-
+    for line in lines_before_containing(source, call_line, &format!("{var_name}: ")) {
         // Pattern: `var_name: Type = ` or `var_name: Type`
         let pattern = format!("{}: ", var_name);
         if let Some(idx) = line.find(&pattern) {
@@ -381,17 +409,8 @@ fn extract_type_from_annotation(s: &str) -> Option<String> {
 ///
 /// Searches backwards from call_line to find `var = Type(...)` pattern
 fn find_constructor_assignment(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
     // Search backwards from call_line
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, var_name) {
         let idx = match find_var_in_line(line, var_name) {
             Some(i) => i,
             None => continue,
@@ -547,18 +566,8 @@ fn extract_typescript_class_name(line: &str) -> Option<String> {
 
 /// Find type annotation for TypeScript variable
 fn find_typescript_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
     // Search backwards from call_line
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
-
+    for line in lines_before_containing(source, call_line, &format!("{var_name}: ")) {
         // Patterns: `const/let/var name: Type` or `name: Type` (in params/destructuring)
         for prefix in &["const ", "let ", "var ", ""] {
             let pattern = format!("{}{}: ", prefix, var_name);
@@ -606,18 +615,8 @@ fn extract_typescript_type(s: &str) -> Option<String> {
 
 /// Find constructor call for TypeScript variable
 fn find_typescript_constructor(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
     // Search backwards from call_line
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
-
+    for line in lines_before_containing(source, call_line, &format!("{var_name} = new ")) {
         // Patterns: `const/let/var name = new Type(...)` or `name = new Type(...)`
         for prefix in &["const ", "let ", "var ", ""] {
             let pattern = format!("{}{} = new ", prefix, var_name);
@@ -707,14 +706,8 @@ pub fn resolve_go_receiver_type(
 
 /// Find Go var declaration for a variable
 fn find_go_var_declaration(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("var {var_name} ")) {
+        let line = line.trim();
 
         // Pattern: `var name Type` or `var name *Type`
         let pattern = format!("var {} ", var_name);
@@ -730,14 +723,8 @@ fn find_go_var_declaration(source: &str, var_name: &str, call_line: u32) -> Opti
 
 /// Find Go struct literal assignment
 fn find_go_struct_literal(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("{var_name} := ")) {
+        let line = line.trim();
 
         // Pattern: `name := Type{` or `name := Type{}`
         let pattern = format!("{} := ", var_name);
@@ -761,14 +748,8 @@ fn find_go_struct_literal(source: &str, var_name: &str, call_line: u32) -> Optio
 
 /// Find Go pointer struct literal: `x := &Type{}`
 fn find_go_pointer_struct(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("{var_name} := &")) {
+        let line = line.trim();
 
         // Pattern: `name := &Type{`
         let pattern = format!("{} := &", var_name);
@@ -971,14 +952,8 @@ fn extract_rust_type_name(s: &str) -> Option<String> {
 
 /// Find Rust type annotation for a variable
 fn find_rust_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("{var_name}: ")) {
+        let line = line.trim();
 
         // Pattern: `let name: Type = ...` or `let mut name: Type = ...`
         for prefix in &["let ", "let mut "] {
@@ -1028,14 +1003,8 @@ fn extract_rust_type_from_annotation(s: &str) -> Option<String> {
 
 /// Find Rust associated function call: `let x = Type::new()`
 fn find_rust_associated_function(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("{var_name} = ")) {
+        let line = line.trim();
 
         // Pattern: `let name = Type::` or `let mut name = Type::`
         for prefix in &["let ", "let mut "] {
@@ -1061,14 +1030,8 @@ fn find_rust_associated_function(source: &str, var_name: &str, call_line: u32) -
 
 /// Find Rust struct literal: `let x = Type { ... }`
 fn find_rust_struct_literal(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-
-    for line_num in (0..call_line as usize).rev() {
-        // why: same out-of-range abort as above — clamp by skipping instead of bailing.
-        let line = match lines.get(line_num) {
-            Some(l) => l.trim(),
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, &format!("{var_name} = ")) {
+        let line = line.trim();
 
         // Pattern: `let name = Type {` or `let mut name = Type {`
         for prefix in &["let ", "let mut "] {
@@ -1207,15 +1170,7 @@ fn extract_rhs_type(rhs: &str) -> Option<String> {
 }
 
 fn find_generic_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, "") {
         let idx = find_var_in_line(line, var_name)?;
         let mut tail = line[idx + var_name.len()..].trim_start();
         if let Some(rest) = tail.strip_prefix('?') {
@@ -1236,15 +1191,7 @@ fn find_generic_constructor_assignment(
     var_name: &str,
     call_line: u32,
 ) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, "") {
         let idx = find_var_in_line(line, var_name)?;
         let mut tail = line[idx + var_name.len()..].trim_start();
         if tail.starts_with(":=") {
@@ -1262,15 +1209,7 @@ fn find_generic_constructor_assignment(
 }
 
 fn find_generic_typed_declaration(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    let lines: Vec<&str> = source.lines().collect();
-    for line_num in (0..call_line as usize).rev() {
-        // why: `?` aborted the whole backward search on the very first (largest,
-        // out-of-range) index whenever call_line exceeded the real line count, instead
-        // of clamping and continuing from the last valid line.
-        let line = match lines.get(line_num) {
-            Some(l) => l,
-            None => continue,
-        };
+    for line in lines_before_containing(source, call_line, "") {
         let idx = find_var_in_line(line, var_name)?;
         let left = line[..idx].trim_end();
         if left.is_empty() {
@@ -1549,6 +1488,36 @@ pub fn create_typed_edge(params: TypedEdgeParams<'_>) -> TypedCallEdge {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lines_before_containing_equals_a_plain_backward_scan() {
+        let sources = [
+            "",
+            "\n",
+            "one",
+            "a x\nb\nc x x\n",
+            "a x\r\nb\r\nx c\r",
+            "\n\nx\n\n",
+            "é x\n日本 x\nend x",
+        ];
+        for source in sources {
+            let lines: Vec<&str> = source.lines().collect();
+            for needle in ["", "x", "x x", "é", "absent"] {
+                for call_line in 0..8u32 {
+                    let expected: Vec<&str> = lines
+                        .iter()
+                        .take(call_line as usize)
+                        .rev()
+                        .copied()
+                        .filter(|line| line.contains(needle))
+                        .collect();
+                    let got: Vec<&str> =
+                        lines_before_containing(source, call_line, needle).collect();
+                    assert_eq!(got, expected, "{source:?} {needle:?} {call_line}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn test_find_enclosing_class_simple() {
