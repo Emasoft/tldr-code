@@ -1,10 +1,10 @@
 ---
 trdd-id: FTUZ01GV
 title: smells --deep runs its extra passes on every language despite -l
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T23:14:24+0100
-updated: 2026-12-06T23:14:24+0100
+updated: 2026-12-06T23:33:51+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,4 @@ tldr smells --deep -l python calls analyze_cohesion and analyze_complexity with 
 ## Approval log
 
 - 2026-12-06T23:14:24+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T23:33:51+0100 — column → dev by main-agent@tldr-code. assigned to a worker

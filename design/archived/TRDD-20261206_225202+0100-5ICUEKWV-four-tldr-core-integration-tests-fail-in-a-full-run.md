@@ -1,10 +1,10 @@
 ---
 trdd-id: 5ICUEKWV
 title: Four tldr-core integration tests fail in a full run
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T22:52:02+0100
-updated: 2026-12-06T22:52:09+0100
+updated: 2026-12-06T23:33:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,3 +25,8 @@ By the worker's report (cargo test -p tldr-core --no-fail-fast, 2026-12-06, 7300
 
 - 2026-12-06T22:52:02+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-06T22:52:09+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-06T23:33:39+0100 — COMPLETE by main-agent@tldr-code. fixed and committed.
+
+## Acceptance
+
+- [x] The four tests pass. All four expected behaviour the product had changed on purpose; the tests were corrected, and the Ruby one now checks its source on the regular path only
