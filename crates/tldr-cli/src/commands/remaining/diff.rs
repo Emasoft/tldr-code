@@ -293,11 +293,18 @@ fn bytes_only_change(file_a: &Path, file_b: &Path) -> ASTChange {
 }
 
 /// True when the two files differ in more than whitespace and line endings: the
-/// whitespace-separated word sequences are not equal.
+/// sequences of non-whitespace characters are not equal.
 fn differs_beyond_whitespace(bytes_a: &[u8], bytes_b: &[u8]) -> bool {
-    String::from_utf8_lossy(bytes_a)
-        .split_whitespace()
-        .ne(String::from_utf8_lossy(bytes_b).split_whitespace())
+    // why: compare the characters, not the words. Splitting into words would
+    // call `X=1` and `X = 1` different content (issue #32 review).
+    let (text_a, text_b) = (
+        String::from_utf8_lossy(bytes_a),
+        String::from_utf8_lossy(bytes_b),
+    );
+    text_a
+        .chars()
+        .filter(|c| !c.is_whitespace())
+        .ne(text_b.chars().filter(|c| !c.is_whitespace()))
 }
 
 /// One differing line range of a line-level comparison (1-based start lines).
@@ -540,7 +547,7 @@ fn differs_only_in_comments_or_whitespace(source_a: &str, source_b: &str, lang: 
 /// when more than `TOKEN_FALLBACK_MAX_CHANGED_LINES` lines changed,
 /// else the token-level diff (`"token"`; the line comparison if it cannot run). When
 /// that finds nothing (also at `-g token` and `-g expression`), the line comparison
-/// runs if the words differ; only when the words are the same (whitespace or line
+/// runs if the text differs beyond whitespace; only when it does not (whitespace or line
 /// endings only) is one `Format` change reported (`"bytes"`). `--semantic-only` first
 /// returns the report unchanged when the sources differ only in comments, blank
 /// lines or trailing whitespace (indentation and in-line spacing are kept, since they

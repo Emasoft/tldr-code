@@ -20,6 +20,7 @@ const PY_IMPORT: &str = "import os\nX = 1\n\n\ndef f():\n    return 1\n";
 const PY_COMMENT: &str = "X = 1\n# a new top-level comment\n\n\ndef f():\n    return 1\n";
 const PY_WS: &str = "X = 1\n\n\ndef f():\n    return 1\n\n\n";
 const PY_CRLF: &str = "X = 1\r\n\r\n\r\ndef f():\r\n    return 1\r\n";
+const PY_SPACING: &str = "X=1\n\n\ndef f():\n    return 1\n";
 
 fn tldr() -> Command {
     Command::new(assert_cmd::cargo::cargo_bin!("tldr"))
@@ -285,7 +286,7 @@ fn python_top_level_changes_outside_functions_differ() {
 fn whitespace_only_is_not_identical_and_reports_one_format_change() {
     let d = TempDir::new().expect("tempdir");
     let a = write(d.path(), "a.py", PY_A);
-    for (name, body) in [("ws", PY_WS), ("crlf", PY_CRLF)] {
+    for (name, body) in [("ws", PY_WS), ("crlf", PY_CRLF), ("spacing", PY_SPACING)] {
         let b = write(d.path(), &format!("b_{name}.py"), body);
         for g in FILE_GRANULARITIES {
             let (v, _) = diff_json(&a, &b, g, false);
