@@ -235,8 +235,18 @@ pub struct TodoReport {
     /// `todo.rs` for the shape, and its tests for what is pinned.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// Lower bound of the files skipped: the most any ONE analysis skipped (the
+    /// analyses overlap, so a sum would count one file up to three times, while
+    /// the max understates when they skip different files). TRDD-Q7VXK3M2:
+    /// the count behind `warnings`, readable without parsing it. Omitted when 0.
+    #[serde(default, skip_serializing_if = "is_zero_files")]
+    pub files_skipped: usize,
     /// Total elapsed time in milliseconds
     pub total_elapsed_ms: f64,
+}
+
+fn is_zero_files(n: &usize) -> bool {
+    *n == 0
 }
 
 impl TodoReport {
@@ -249,6 +259,7 @@ impl TodoReport {
             summary: TodoSummary::default(),
             sub_results: HashMap::new(),
             warnings: Vec::new(),
+            files_skipped: 0,
             total_elapsed_ms: 0.0,
         }
     }

@@ -23,6 +23,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::quality::skipped_files::{is_zero, skipped_file_warnings};
 use crate::walker::walk_project;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -123,14 +124,20 @@ pub struct ComplexityReport {
     pub functions: Vec<FunctionComplexity>,
     /// Summary statistics
     pub summary: ComplexitySummary,
-    /// One entry per file that failed to analyse ("skipped <path>: <error>",
-    /// sorted by path, at most [`MAX_SKIP_WARNINGS`] plus an "and N more"
-    /// entry), preceded by an "all N files failed" entry when none succeeded.
+    /// One entry per file that failed to analyse (`"skipped <path>: <error>"`,
+    /// sorted by path, at most `MAX_SKIP_WARNINGS` plus an "and N more"
+    /// entry), preceded by a "nothing was analyzed: N of N files failed" entry when
+    /// none succeeded.
     /// TRDD-Q7VXK3M2: without it an empty report cannot be told from a run
     /// where every file failed. Files skipped on purpose (unsupported
     /// language) are not failures and get no entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// How many files failed to analyse (the number of `skipped <path>` entries
+    /// before the cap). TRDD-Q7VXK3M2: a count a consumer can read without
+    /// parsing `warnings`. Omitted when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files_skipped: usize,
 }
 
 impl Default for ComplexityReport {
@@ -144,6 +151,7 @@ impl Default for ComplexityReport {
             functions: Vec::new(),
             summary: ComplexitySummary::default(),
             warnings: Vec::new(),
+            files_skipped: 0,
         }
     }
 }
@@ -255,7 +263,19 @@ pub fn analyze_complexity(
     let mut purposely_skipped = 0usize;
     for (file_path, outcome) in outcomes {
         match outcome {
-            Ok(functions) => all_functions.extend(functions),
+            Ok(functions) => {
+                // A data/markup file (markdown, json, ...) that yields no
+                // function is skipped on purpose, not an attempt that
+                // succeeded: it must not hide that every real source file
+                // failed (TRDD-Q7VXK3M2).
+                if functions.is_empty()
+                    && Language::from_path(file_path)
+                        .is_some_and(|l| !l.is_project_language_signal())
+                {
+                    purposely_skipped += 1;
+                }
+                all_functions.extend(functions);
+            }
             Err(e) => {
                 eprintln!(
                     "Warning: skipping {} due to parse error: {}",
@@ -271,6 +291,7 @@ pub fn analyze_complexity(
             }
         }
     }
+    let files_skipped = failures.len();
     let warnings =
         skipped_file_warnings("complexity", file_paths.len() - purposely_skipped, failures);
 
@@ -351,57 +372,8 @@ pub fn analyze_complexity(
         functions: all_functions,
         summary,
         warnings,
+        files_skipped,
     })
-}
-
-/// Most failed files a report lists one by one in `warnings`; the rest are
-/// summarised by one "and N more files skipped" entry.
-pub(crate) const MAX_SKIP_WARNINGS: usize = 20;
-
-/// Build the `warnings` of an analysis that degrades per file.
-///
-/// TRDD-Q7VXK3M2. A failed file must not abort a whole-project run, but the
-/// degradation has to be visible in the payload: an `Ok` report with no
-/// functions (or classes) is otherwise the same as a run where every file
-/// failed. `failures` holds one `(path, error text)` per failed file;
-/// `attempted` counts the files the analysis tried to read, WITHOUT the ones
-/// skipped on purpose (unsupported language), which are not failures and must
-/// be absent from both arguments.
-///
-/// Entries: when every attempted file failed, first
-/// "<analysis>: all <N> files failed; the empty result is not a clean result";
-/// then "skipped <path>: <error>" for the first [`MAX_SKIP_WARNINGS`] failures
-/// sorted by path (so the output is deterministic whatever order the files
-/// were analysed in); then "and <N> more files skipped" for the rest. The
-/// first and last entries sit outside the cap.
-pub(crate) fn skipped_file_warnings(
-    analysis: &str,
-    attempted: usize,
-    mut failures: Vec<(PathBuf, String)>,
-) -> Vec<String> {
-    let mut warnings = Vec::new();
-    if failures.is_empty() {
-        return warnings;
-    }
-    failures.sort_by(|a, b| a.0.cmp(&b.0));
-    if failures.len() == attempted {
-        warnings.push(format!(
-            "{analysis}: all {attempted} files failed; the empty result is not a clean result"
-        ));
-    }
-    warnings.extend(
-        failures
-            .iter()
-            .take(MAX_SKIP_WARNINGS)
-            .map(|(path, error)| format!("skipped {}: {}", path.display(), error)),
-    );
-    if failures.len() > MAX_SKIP_WARNINGS {
-        warnings.push(format!(
-            "and {} more files skipped",
-            failures.len() - MAX_SKIP_WARNINGS
-        ));
-    }
-    warnings
 }
 
 /// Analyze complexity of all functions in a single file
@@ -494,6 +466,7 @@ fn analyze_file_complexity(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::quality::skipped_files::MAX_SKIP_WARNINGS;
     use tempfile::TempDir;
 
     /// Helper to create a test directory with files
@@ -939,7 +912,7 @@ class MyClass:
 
         assert_eq!(
             warnings.first().map(String::as_str),
-            Some("complexity: all 23 files failed; the empty result is not a clean result")
+            Some("complexity: nothing was analyzed: 23 of 23 files failed; the empty result is not a clean result")
         );
         assert_eq!(warnings[1], "skipped f00.py: boom");
         assert_eq!(warnings[MAX_SKIP_WARNINGS], "skipped f19.py: boom");

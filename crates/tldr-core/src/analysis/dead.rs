@@ -313,6 +313,24 @@ pub fn dead_code_analysis_refcount(
     })
 }
 
+/// The warning that tells a run where every file failed from one that found
+/// no dead code (TRDD-Q7VXK3M2). `analyzed_modules` is how many files produced
+/// a module, `skipped` the per-file skip warnings the walk collected; when
+/// nothing was analysed and something was skipped, every file failed. The run
+/// stays `Ok`: an `Err` would change the exit code of `tldr dead` on a folder
+/// whose only file is unparseable while the same file among others exits 0,
+/// and `todo` combines several analyses. Same wording as the complexity and
+/// cohesion reports.
+pub fn nothing_analyzed_warning(analyzed_modules: usize, skipped: &[String]) -> Option<String> {
+    if analyzed_modules > 0 || skipped.is_empty() {
+        return None;
+    }
+    let n = skipped.len();
+    Some(format!(
+        "dead: nothing was analyzed: {n} of {n} files failed; the empty result is not a clean result"
+    ))
+}
+
 /// Check if a function name matches entry point patterns
 fn is_entry_point_name(name: &str, custom_patterns: Option<&[String]>) -> bool {
     // Standard entry point names

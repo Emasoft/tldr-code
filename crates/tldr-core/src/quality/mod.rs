@@ -34,6 +34,7 @@ pub mod hotspots;
 pub mod maintainability;
 pub mod martin;
 pub mod similarity;
+pub mod skipped_files;
 pub mod smells;
 
 #[cfg(test)]

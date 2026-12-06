@@ -363,6 +363,7 @@ fn analyze_single_file(path: &Path, args: &CohesionArgs) -> PatternsResult<Cohes
         classes,
         summary,
         warnings: Vec::new(),
+        files_skipped: 0,
     })
 }
 
@@ -414,6 +415,7 @@ fn analyze_single_file_core(path: &Path, args: &CohesionArgs) -> PatternsResult<
         classes,
         summary,
         warnings: core_report.warnings,
+        files_skipped: core_report.files_skipped,
     })
 }
 
@@ -462,6 +464,13 @@ fn analyze_directory(
                 continue;
             }
 
+            // A file whose language has no class extractor (markdown, plain C,
+            // ...) is skipped on purpose: not an attempt, so it cannot hide
+            // that every real source file failed (TRDD-Q7VXK3M2).
+            if !core_cohesion::supports_cohesion_file(path) {
+                continue;
+            }
+
             // Analyze file, collecting errors but continuing
             attempted += 1;
             match analyze_single_file(path, args) {
@@ -486,51 +495,17 @@ fn analyze_directory(
     }
 
     let summary = compute_summary(&all_classes);
-    let warnings = skipped_file_warnings("cohesion", attempted, failures);
+    let files_skipped = failures.len();
+    // Same shape as the core `quality::cohesion` report (TRDD-Q7VXK3M2).
+    let warnings =
+        tldr_core::quality::skipped_files::skipped_file_warnings("cohesion", attempted, failures);
 
     Ok(CohesionReport {
         classes: all_classes,
         summary,
         warnings,
+        files_skipped,
     })
-}
-
-/// Most failed files listed one by one in `warnings`; the rest are summarised.
-const MAX_SKIP_WARNINGS: usize = 20;
-
-/// Build the `warnings` of a directory run (same shape as the core
-/// `quality::cohesion` report, TRDD-Q7VXK3M2): when every attempted file
-/// failed, first "<analysis>: all N files failed; ..."; then
-/// "skipped <path>: <error>" for the first 20 failures sorted by path; then
-/// "and N more files skipped" for the rest.
-fn skipped_file_warnings(
-    analysis: &str,
-    attempted: usize,
-    mut failures: Vec<(PathBuf, String)>,
-) -> Vec<String> {
-    let mut warnings = Vec::new();
-    if failures.is_empty() {
-        return warnings;
-    }
-    failures.sort_by(|a, b| a.0.cmp(&b.0));
-    if failures.len() == attempted {
-        warnings.push(format!(
-            "{analysis}: all {attempted} files failed; the empty result is not a clean result"
-        ));
-    }
-    warnings.extend(
-        failures
-            .iter()
-            .take(MAX_SKIP_WARNINGS)
-            .map(|(path, error)| format!("skipped {}: {}", path.display(), error)),
-    );
-    if failures.len() > MAX_SKIP_WARNINGS {
-        warnings.push(format!(
-            "and {} more files skipped",
-            failures.len() - MAX_SKIP_WARNINGS
-        ));
-    }
-    warnings
 }
 
 /// Parse Python source code with tree-sitter.
@@ -1342,6 +1317,7 @@ mod tests {
     fn test_format_cohesion_text_sorts_worst_first() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![
                 make_class("Low", ("src/a.py", 1), 2, 3, 2, vec![], None),
                 make_class("High", ("src/b.py", 5), 5, 8, 6, vec![], None),
@@ -1373,6 +1349,7 @@ mod tests {
     fn test_format_cohesion_text_filters_cohesive_classes() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![
                 make_class("Cohesive", ("src/a.py", 1), 1, 3, 2, vec![], None),
                 make_class("NeedsSplit", ("src/b.py", 5), 3, 6, 4, vec![], None),
@@ -1415,6 +1392,7 @@ mod tests {
             .collect();
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes,
             summary: CohesionSummary {
                 total_classes: 35,
@@ -1434,6 +1412,7 @@ mod tests {
     fn test_format_cohesion_text_strips_common_path_prefix() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![
                 make_class("A", ("src/models/user.py", 1), 3, 5, 4, vec![], None),
                 make_class("B", ("src/models/order.py", 10), 2, 4, 3, vec![], None),
@@ -1466,6 +1445,7 @@ mod tests {
     fn test_format_cohesion_text_has_header() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![make_class("A", ("src/a.py", 1), 2, 3, 2, vec![], None)],
             summary: CohesionSummary {
                 total_classes: 1,
@@ -1493,6 +1473,7 @@ mod tests {
     fn test_format_cohesion_text_summary_line() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![],
             summary: CohesionSummary {
                 total_classes: 47,
@@ -1527,6 +1508,7 @@ mod tests {
         ];
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![make_class(
                 "UserManager",
                 ("src/user.py", 1),
@@ -1570,6 +1552,7 @@ mod tests {
     fn test_format_cohesion_text_empty_report() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![],
             summary: CohesionSummary {
                 total_classes: 0,
@@ -1589,6 +1572,7 @@ mod tests {
     fn test_format_cohesion_text_all_cohesive() {
         let report = CohesionReport {
             warnings: vec![],
+            files_skipped: 0,
             classes: vec![
                 make_class("Good1", ("src/a.py", 1), 1, 5, 3, vec![], None),
                 make_class("Good2", ("src/b.py", 10), 1, 4, 2, vec![], None),

@@ -195,7 +195,7 @@ fn cohesion_says_so_when_every_file_failed() {
     let warnings = warnings_of(&cohesion_json(dir.path()));
     assert_eq!(
         warnings.first().map(String::as_str),
-        Some("cohesion: all 1 files failed; the empty result is not a clean result"),
+        Some("cohesion: nothing was analyzed: 1 of 1 files failed; the empty result is not a clean result"),
         "{warnings:?}"
     );
     assert!(

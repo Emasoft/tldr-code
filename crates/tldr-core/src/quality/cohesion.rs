@@ -45,7 +45,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::parser::parse;
 use crate::error::TldrError;
-use crate::quality::complexity::skipped_file_warnings;
+use crate::quality::skipped_files::skipped_file_warnings;
 use crate::types::Language;
 use crate::TldrResult;
 
@@ -127,13 +127,20 @@ pub struct CohesionReport {
     pub classes: Vec<ClassCohesion>,
     /// Summary statistics
     pub summary: CohesionSummary,
-    /// One entry per file that failed to analyse ("skipped <path>: <error>",
+    /// One entry per file that failed to analyse (`"skipped <path>: <error>"`,
     /// sorted by path, capped like `ComplexityReport::warnings`), preceded by
-    /// an "all N files failed" entry when none succeeded. TRDD-Q7VXK3M2:
+    /// a "nothing was analyzed: N of N files failed" entry when none succeeded. TRDD-Q7VXK3M2:
     /// without it an empty report cannot be told from a run where every file
     /// failed. Files skipped on purpose (unsupported language) get no entry.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// How many files failed to analyse (the number of `skipped <path>`
+    /// entries before the cap). Omitted when zero. TRDD-Q7VXK3M2.
+    #[serde(
+        default,
+        skip_serializing_if = "crate::quality::skipped_files::is_zero"
+    )]
+    pub files_skipped: usize,
 }
 
 /// Options for cohesion analysis
@@ -330,6 +337,7 @@ pub fn analyze_cohesion_with_options(
             Err(e) => failures.push((file_path.clone(), e.to_string())),
         }
     }
+    let files_skipped = failures.len();
     let warnings =
         skipped_file_warnings("cohesion", file_paths.len() - purposely_skipped, failures);
 
@@ -367,6 +375,7 @@ pub fn analyze_cohesion_with_options(
         classes: all_classes,
         summary,
         warnings,
+        files_skipped,
     })
 }
 
@@ -375,7 +384,6 @@ fn analyze_file_cohesion(
     file_path: &Path,
     options: &CohesionOptions,
 ) -> TldrResult<Vec<ClassCohesion>> {
-    let source = std::fs::read_to_string(file_path)?;
     let mut language = Language::from_path(file_path).ok_or_else(|| {
         TldrError::UnsupportedLanguage(
             file_path
@@ -385,6 +393,13 @@ fn analyze_file_cohesion(
                 .to_string(),
         )
     })?;
+    // A language with no class extractor is skipped before the file is read,
+    // so an unreadable markdown file is not counted as a failure. `.h` (C) is
+    // read first: it may be promoted to C++ below.
+    if !has_class_extractor(language) && !matches!(language, Language::C) {
+        return Err(TldrError::UnsupportedLanguage(language.to_string()));
+    }
+    let source = std::fs::read_to_string(file_path)?;
     // p19-secondary-fixes-v1 (BUG-P19-08): `Language::from_path` maps
     // `.h` → C. Headers in mixed C++ codebases (tinyxml2.h, Boost,
     // Folly, …) carry the C++ class declarations; cohesion run with
@@ -406,6 +421,14 @@ fn analyze_file_cohesion(
         language = Language::Cpp;
     }
 
+    // A language with no class extractor (markdown, C, Kotlin, ...) cannot be
+    // analysed for cohesion: a deliberate skip, like an unknown extension, not
+    // an attempt that succeeded (TRDD-Q7VXK3M2: it must not hide that every
+    // real source file failed).
+    if !has_class_extractor(language) {
+        return Err(TldrError::UnsupportedLanguage(language.to_string()));
+    }
+
     // Parse the file using the global parser pool
     let tree = parse(&source, language)?;
     let root = tree.root_node();
@@ -423,25 +446,54 @@ fn analyze_file_cohesion(
     Ok(results)
 }
 
-/// Extract classes from the AST based on language
-fn extract_classes(root: tree_sitter::Node, source: &str, language: Language) -> Vec<ClassInfo> {
+/// The one table of class extractors: `extract_classes` calls what it returns,
+/// `has_class_extractor` asks whether it exists, so the two cannot drift apart
+/// (a language with no entry reports no classes and is skipped as unsupported).
+fn class_extractor(language: Language) -> Option<fn(tree_sitter::Node, &str) -> Vec<ClassInfo>> {
     match language {
-        Language::Python => extract_python_classes(root, source),
-        Language::TypeScript | Language::JavaScript => extract_typescript_classes(root, source),
-        Language::Go => extract_go_structs(root, source),
-        Language::Rust => extract_rust_structs(root, source),
-        Language::Java => extract_java_classes(root, source),
-        Language::Ruby => extract_ruby_classes(root, source),
-        Language::CSharp => extract_csharp_classes(root, source),
-        Language::Scala => extract_scala_classes(root, source),
-        Language::Php => extract_php_classes(root, source),
+        Language::Python => Some(extract_python_classes),
+        Language::TypeScript | Language::JavaScript => Some(extract_typescript_classes),
+        Language::Go => Some(extract_go_structs),
+        Language::Rust => Some(extract_rust_structs),
+        Language::Java => Some(extract_java_classes),
+        Language::Ruby => Some(extract_ruby_classes),
+        Language::CSharp => Some(extract_csharp_classes),
+        Language::Scala => Some(extract_scala_classes),
+        Language::Php => Some(extract_php_classes),
         // p19-secondary-fixes-v1 (BUG-P19-08): cpp `health` previously
         // reported `classes_analyzed=0` while `structure` (after the
         // BUG-P19-05 fix) and `interface` report ~26 for the same
         // header. Add cpp class extraction so the three pipelines agree
         // on the class count surface.
-        Language::Cpp => extract_cpp_classes_cohesion(root, source),
-        _ => vec![], // Unsupported language
+        Language::Cpp => Some(extract_cpp_classes_cohesion),
+        _ => None,
+    }
+}
+
+/// Whether cohesion has a class extractor for `language`.
+pub fn has_class_extractor(language: Language) -> bool {
+    class_extractor(language).is_some()
+}
+
+/// Whether cohesion analysis applies to this file at all: its language has a
+/// class extractor. `.h`/`.hpp` count even though they map to C, because they
+/// are promoted to C++ when they declare classes.
+pub fn supports_cohesion_file(path: &Path) -> bool {
+    match Language::from_path(path) {
+        Some(Language::C) => path
+            .extension()
+            .and_then(|e| e.to_str())
+            .is_some_and(|e| e.eq_ignore_ascii_case("h") || e.eq_ignore_ascii_case("hpp")),
+        Some(language) => has_class_extractor(language),
+        None => false,
+    }
+}
+
+/// Extract classes from the AST based on language
+fn extract_classes(root: tree_sitter::Node, source: &str, language: Language) -> Vec<ClassInfo> {
+    match class_extractor(language) {
+        Some(extract) => extract(root, source),
+        None => vec![], // Unsupported language
     }
 }
 
@@ -3644,7 +3696,7 @@ class Counter {
         assert_eq!(report.classes_analyzed, 0);
         assert_eq!(
             report.warnings.first().map(String::as_str),
-            Some("cohesion: all 1 files failed; the empty result is not a clean result")
+            Some("cohesion: nothing was analyzed: 1 of 1 files failed; the empty result is not a clean result")
         );
         assert!(
             report.warnings[1].starts_with("skipped ") && report.warnings[1].contains("bad.py"),

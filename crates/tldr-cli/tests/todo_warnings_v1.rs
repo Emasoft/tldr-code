@@ -74,7 +74,7 @@ fn skipped_names(warnings: &[String], analysis: &str) -> Vec<String> {
 }
 
 fn all_failed(analysis: &str, n: usize) -> String {
-    format!("{analysis}: all {n} files failed; the empty result is not a clean result")
+    format!("{analysis}: nothing was analyzed: {n} of {n} files failed; the empty result is not a clean result")
 }
 
 #[test]

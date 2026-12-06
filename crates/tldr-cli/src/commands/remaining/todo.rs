@@ -198,6 +198,7 @@ impl TodoArgs {
         // Run sub-analyses and collect results
         let mut sub_results: HashMap<String, Value> = HashMap::new();
         let mut warnings: Vec<String> = Vec::new();
+        let mut files_skipped: usize = 0;
         let mut all_items: Vec<TodoItem> = Vec::new();
         let mut summary = TodoSummary::default();
 
@@ -227,6 +228,10 @@ impl TodoArgs {
                     // under the same prefix.
                     let lifted_from = warnings.len();
                     lift_warnings(&result_value, &mut warnings);
+                    // TRDD-Q7VXK3M2: the analyses overlap (one unparseable file
+                    // is skipped by dead, complexity and cohesion alike), so the
+                    // report-level count is the largest single count, never a sum.
+                    files_skipped = files_skipped.max(lift_files_skipped(&result_value));
                     if matches!(*analysis, SubAnalysis::Complexity | SubAnalysis::Cohesion) {
                         for warning in &mut warnings[lifted_from..] {
                             *warning = prefix_analysis_warning(analysis.category(), warning);
@@ -295,6 +300,7 @@ impl TodoArgs {
             summary,
             sub_results,
             warnings,
+            files_skipped,
             total_elapsed_ms: elapsed_ms,
         };
 
@@ -399,6 +405,15 @@ fn lift_warnings(result_value: &Value, out: &mut Vec<String>) {
         Some(s) => s.to_string(),
         None => w.to_string(),
     }));
+}
+
+/// `files_skipped` of one sub-report (0 when absent: a clean run omits it).
+fn lift_files_skipped(result_value: &Value) -> usize {
+    result_value
+        .get("files_skipped")
+        .and_then(Value::as_u64)
+        .map(|n| n as usize)
+        .unwrap_or(0)
 }
 
 /// Name the analysis a lifted warning came from.
@@ -565,6 +580,12 @@ fn run_dead_analysis(path: &Path, language: Language) -> RemainingResult<(Vec<To
         .map_err(|e| RemainingError::analysis_error(format!("Dead code analysis failed: {}", e)))?;
     report.files_skipped = skipped.len();
     report.warnings = skipped;
+    // TRDD-Q7VXK3M2: every file failed => say so; stays Ok.
+    if let Some(header) =
+        tldr_core::analysis::dead::nothing_analyzed_warning(module_infos.len(), &report.warnings)
+    {
+        report.warnings.insert(0, header);
+    }
 
     // Convert to TodoItems. Preserve the real start line from DeadFunction
     // (BUG-05: previously hardcoded 0, losing the line of the dead symbol).
@@ -794,10 +815,19 @@ pub fn format_todo_text(report: &TodoReport, truncated: bool, total_items: usize
     // siblings' wording; "items" is the todo-specific analogue of their
     // "results"/"edges".
     if !report.warnings.is_empty() {
-        lines.push(format!(
-            "Files skipped: {} (items exclude them)",
-            report.warnings.len()
-        ));
+        // TRDD-Q7VXK3M2: the count is `files_skipped` (a LOWER BOUND of the
+        // distinct files: the most any one analysis skipped), not the number of warning lines:
+        // three analyses skipping the same 3 files write 3 lines each plus
+        // their "nothing was analyzed" headers. A todo run whose only warning
+        // is a failed sub-analysis skipped no file and says "Warnings".
+        if report.files_skipped > 0 {
+            lines.push(format!(
+                "Files skipped: {} (items exclude them; at least, each analysis counts its own)",
+                report.files_skipped
+            ));
+        } else {
+            lines.push(format!("Warnings: {}", report.warnings.len()));
+        }
         for warning in &report.warnings {
             lines.push(format!("  {}", warning));
         }

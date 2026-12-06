@@ -129,7 +129,7 @@ impl DeadArgs {
         // whole-program analysis — a function whose only caller lives in a
         // skipped file comes out as dead. The collectors hand back one
         // warning per dropped file; it goes into the report, not to /dev/null.
-        let (mut report, skipped) = if self.call_graph {
+        let (mut report, skipped, analyzed_modules) = if self.call_graph {
             // Old path: build call graph, then analyze
             writer.progress(&format!(
                 "Building call graph for {} ({:?})...",
@@ -142,12 +142,14 @@ impl DeadArgs {
             writer.progress("Extracting all functions...");
             let (module_infos, skipped) =
                 collect_module_infos(&self.path, language, self.no_default_ignore);
+            let analyzed_modules = module_infos.len();
             let all_functions: Vec<FunctionRef> = collect_all_functions(&module_infos);
 
             writer.progress("Analyzing dead code (call graph)...");
             (
                 dead_code_analysis(&graph, &all_functions, entry_points_for_analysis.as_deref())?,
                 skipped,
+                analyzed_modules,
             )
         } else {
             // New default path: reference counting (single-pass)
@@ -159,6 +161,7 @@ impl DeadArgs {
 
             let (module_infos, merged_ref_counts, skipped) =
                 collect_module_infos_with_refcounts(&self.path, language, self.no_default_ignore);
+            let analyzed_modules = module_infos.len();
             let all_functions: Vec<FunctionRef> = collect_all_functions(&module_infos);
 
             writer.progress("Analyzing dead code (refcount)...");
@@ -169,10 +172,18 @@ impl DeadArgs {
                     entry_points_for_analysis.as_deref(),
                 )?,
                 skipped,
+                analyzed_modules,
             )
         };
         report.files_skipped = skipped.len();
         report.warnings = skipped;
+        // TRDD-Q7VXK3M2: a run in which every file failed stays Ok (exit 0) but
+        // must not read as a clean empty result.
+        if let Some(header) =
+            tldr_core::analysis::dead::nothing_analyzed_warning(analyzed_modules, &report.warnings)
+        {
+            report.warnings.insert(0, header);
+        }
 
         // Apply truncation if needed
         let (truncated_report, truncated, total_count, shown_count) =
@@ -402,14 +413,18 @@ pub(crate) fn collect_module_infos_with_refcounts(
         }
         match parse_file(path) {
             Ok((tree, source, lang)) => {
-                // Extract ModuleInfo from the parsed tree
-                if let Ok(mut info) = extract_from_tree(&tree, &source, lang, path, path.parent()) {
-                    tag_directive_functions(&mut info, &source, path);
-                    let rel_path = path
-                        .file_name()
-                        .map(PathBuf::from)
-                        .unwrap_or_else(|| path.to_path_buf());
-                    module_infos.push((rel_path, info));
+                // Extract ModuleInfo from the parsed tree. A failure is reported
+                // (TRDD-Q7VXK3M2), not dropped.
+                match extract_from_tree(&tree, &source, lang, path, path.parent()) {
+                    Ok(mut info) => {
+                        tag_directive_functions(&mut info, &source, path);
+                        let rel_path = path
+                            .file_name()
+                            .map(PathBuf::from)
+                            .unwrap_or_else(|| path.to_path_buf());
+                        module_infos.push((rel_path, info));
+                    }
+                    Err(e) => skipped.push(tldr_core::fs::skipped_file_warning(path, e)),
                 }
                 // Count identifiers from the same parsed tree
                 let file_counts = count_identifiers_in_tree(&tree, source.as_bytes(), lang);
@@ -458,17 +473,22 @@ pub(crate) fn collect_module_infos_with_refcounts(
                         }
                         match parse_file(file_path) {
                             Ok((tree, source, lang)) => {
-                                // Extract ModuleInfo from the parsed tree
-                                if let Ok(mut info) =
-                                    extract_from_tree(&tree, &source, lang, file_path, Some(path))
+                                // Extract ModuleInfo from the parsed tree. A failure is
+                                // reported (TRDD-Q7VXK3M2), not dropped: the file's
+                                // functions are then missing from the analysis.
+                                match extract_from_tree(&tree, &source, lang, file_path, Some(path))
                                 {
-                                    // Tag functions with framework directive while we have the source
-                                    tag_directive_functions(&mut info, &source, file_path);
-                                    let rel_path = file_path
-                                        .strip_prefix(path)
-                                        .unwrap_or(file_path)
-                                        .to_path_buf();
-                                    module_infos.push((rel_path, info));
+                                    Ok(mut info) => {
+                                        // Tag functions with framework directive while we have the source
+                                        tag_directive_functions(&mut info, &source, file_path);
+                                        let rel_path = file_path
+                                            .strip_prefix(path)
+                                            .unwrap_or(file_path)
+                                            .to_path_buf();
+                                        module_infos.push((rel_path, info));
+                                    }
+                                    Err(e) => skipped
+                                        .push(tldr_core::fs::skipped_file_warning(file_path, e)),
                                 }
                                 // Count identifiers from the same parsed tree
                                 let file_counts =

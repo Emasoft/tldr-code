@@ -252,9 +252,17 @@ pub struct CohesionReport {
     /// Summary statistics
     pub summary: CohesionSummary,
     /// One entry per file that failed to analyse (TRDD-Q7VXK3M2), preceded by
-    /// an "all N files failed" entry when none succeeded. Omitted when empty.
+    /// a "nothing was analyzed: N of N files failed" entry when none succeeded.
+    /// Omitted when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
+    /// How many files failed to analyse (TRDD-Q7VXK3M2), the count behind
+    /// `warnings`. Omitted when zero.
+    #[serde(
+        default,
+        skip_serializing_if = "tldr_core::quality::skipped_files::is_zero"
+    )]
+    pub files_skipped: usize,
 }
 
 // =============================================================================
