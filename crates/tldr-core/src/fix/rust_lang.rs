@@ -638,26 +638,24 @@ fn analyze_e0308(error: &ParsedError, source: &str) -> Option<Diagnosis> {
             let lines: Vec<&str> = source.lines().collect();
             if line_no > 0 && line_no <= lines.len() {
                 let old_line = lines[line_no - 1];
-                let new_line;
-
                 // Subpattern 1: .cloned() present -> replace with .map(|s| s.to_string())
-                if old_line.contains(".cloned()") {
-                    new_line = old_line.replace(".cloned()", ".map(|s| s.to_string())");
+                let new_line = if old_line.contains(".cloned()") {
+                    old_line.replace(".cloned()", ".map(|s| s.to_string())")
                 } else if old_line.contains(".ok_or(") && !old_line.contains(".map(") {
                     // Subpattern 2: .ok_or() without prior .map() -> insert .map(|s| s.to_string())
-                    new_line = old_line.replace(".ok_or(", ".map(|s| s.to_string()).ok_or(");
+                    old_line.replace(".ok_or(", ".map(|s| s.to_string()).ok_or(")
                 } else if expected_type == "String" && found_type == "&str" {
                     // Pattern 3: generic "expected String, found &str"
                     // Append .to_string() to the rightmost expression before ; or )
-                    new_line = apply_to_string_coercion(old_line);
+                    apply_to_string_coercion(old_line)
                 } else if expected_type == "&str" && found_type == "String" {
                     // Pattern 4: "expected &str, found String"
                     // Prepend & to the rhs expression
-                    new_line = apply_borrow_coercion(old_line);
+                    apply_borrow_coercion(old_line)
                 } else {
                     // Cannot determine specific fix
-                    new_line = old_line.to_string();
-                }
+                    old_line.to_string()
+                };
 
                 if new_line != old_line {
                     let description = if expected_type == "&str" {

@@ -808,11 +808,7 @@ impl VarType {
             "constructor",
             "assertion",
         ];
-        if !valid_sources.contains(&self.source.as_str()) {
-            return false;
-        }
-
-        true
+        valid_sources.contains(&self.source.as_str())
     }
 }
 

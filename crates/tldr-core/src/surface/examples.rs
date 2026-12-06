@@ -170,12 +170,7 @@ fn conventional_var_name(class_name: &str) -> String {
 fn format_example_args(params: &[Param], skip_self: bool) -> String {
     let filtered: Vec<&Param> = params
         .iter()
-        .filter(|p| {
-            if skip_self && (p.name == "self" || p.name == "cls") {
-                return false;
-            }
-            true
-        })
+        .filter(|p| !(skip_self && (p.name == "self" || p.name == "cls")))
         .collect();
 
     filtered

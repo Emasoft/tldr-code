@@ -109,7 +109,7 @@ fn is_plausible_cpp_public_api(api: &ApiEntry) -> bool {
 
     let is_top_level = segments.len() <= 2;
 
-    if is_top_level
+    !(is_top_level
         && matches!(
             symbol,
             "unwrap"
@@ -126,12 +126,7 @@ fn is_plausible_cpp_public_api(api: &ApiEntry) -> bool {
                 | "void_t_impl"
                 | "ignore_unused"
                 | "accessor"
-        )
-    {
-        return false;
-    }
-
-    true
+        ))
 }
 
 fn is_cpp_header_ext(ext: &str) -> bool {

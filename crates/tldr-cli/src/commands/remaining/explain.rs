@@ -1707,10 +1707,7 @@ fn paths_equivalent(edge_path: &std::path::Path, target_file: &std::path::Path) 
         }
     }
     // Fall back to suffix match in either direction (relative vs absolute).
-    if edge_path.ends_with(target_file) || target_file.ends_with(edge_path) {
-        return true;
-    }
-    false
+    edge_path.ends_with(target_file) || target_file.ends_with(edge_path)
 }
 
 /// Strict last-segment compare for qualified names

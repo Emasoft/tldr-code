@@ -6406,11 +6406,7 @@ fn ssa_sink_is_tainted(
     // Final fallback: the sink line might not have an SSA instruction at all
     // (e.g., a multi-line call where the sink token sits on a continuation
     // line). Fall back to the Raw-key check on the variable name.
-    if block_taint.contains(&TaintKey::Raw(sink.var.clone())) {
-        return true;
-    }
-
-    false
+    block_taint.contains(&TaintKey::Raw(sink.var.clone()))
 }
 
 #[cfg(test)]
