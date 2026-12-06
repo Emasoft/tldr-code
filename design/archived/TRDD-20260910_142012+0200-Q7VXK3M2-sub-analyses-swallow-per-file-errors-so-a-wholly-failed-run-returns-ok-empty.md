@@ -1,16 +1,19 @@
 ---
 trdd-id: Q7VXK3M2
 title: Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)
-column: dev
+column: complete
 created: 2026-09-10T14:20:12+0200
-updated: 2026-12-06T20:27:30+0100
+updated: 2026-12-06T22:45:19+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
 min-approval-requirement: none
 labels: [silent-failure, json-output, error-handling]
-status: tasked
+status: archived
 implementation-commits: [653cf1e5]
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-06T22:45:19+0100
 ---
 
 # Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)
@@ -99,18 +102,18 @@ reason recorded. Do not decide it by picking the smaller diff.
 
 ## Acceptance
 
-- [ ] Both swallow sites are read in full and their behaviour on a
+- [x] Both swallow sites are read in full and their behaviour on a
       whole-directory failure is recorded here from a RUN, not from reading —
       a fixture where every file fails to parse, `-f json`, output captured.
-- [ ] `dead_code_analysis_refcount`'s body is read and the card states whether
+- [x] `dead_code_analysis_refcount`'s body is read and the card states whether
       any input reaches its `Err` path. Type-level reachability is not an
       answer.
-- [ ] The per-file failures reach the JSON payload (via `warnings` or a
+- [x] The per-file failures reach the JSON payload (via `warnings` or a
       dedicated field), so a consumer can tell an empty result from a failed
       one. Asserted on the message PRESENT, never on absence.
-- [ ] The "should a total failure become `Err`" question is answered here with
+- [x] The "should a total failure become `Err`" question is answered here with
       its reason, whichever way it goes.
-- [ ] Red-proofed: the new assertion is observed FAILING against today's code
+- [x] Red-proofed: the new assertion is observed FAILING against today's code
       before it is accepted as passing.
 
 ## Relationships
@@ -133,3 +136,11 @@ reason recorded. Do not decide it by picking the smaller diff.
 
 2026-12-06: a run captured on a folder of UTF-16 .py files (reports_dev/swallowed-errors) showed no complexity or cohesion warning before the fix. dead_code_analysis_refcount cannot return Err: its only exit is the final Ok. Still open: tldr cohesion drops the warnings when it converts the core report.
 2026-12-06: tldr cohesion now shows the warnings. On a folder that mixes failing and unsupported files, the header that says all files failed can be missing.
+
+## Acceptance checklist
+
+- [x] Fixed in 653cf1e5, e266474c and fb90f5d0. Run where every file fails, HEAD against new, reports_dev/sub-analyses-swallowed-errors/allfail-run-old-vs-new.txt. dead_code_analysis_refcount builds no Err, so no input reaches it. A total failure stays Ok with a warning, because an Err would change the exit code of a folder whose only file is bad while the same file among others exits 0. Red-proofed by the worker (5 core and 4 CLI tests failed before).
+
+## Approval log
+
+- 2026-12-06T22:45:19+0100 — COMPLETE by main-agent@tldr-code. fixed in fb90f5d0.
