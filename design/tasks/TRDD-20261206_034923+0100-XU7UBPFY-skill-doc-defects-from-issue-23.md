@@ -1,10 +1,10 @@
 ---
 trdd-id: XU7UBPFY
 title: Skill doc defects from issue 23
-column: backburner
+column: todo
 status: tasked
 created: 2026-12-06T03:49:23+0100
-updated: 2026-12-06T03:49:23+0100
+updated: 2026-12-06T20:14:30+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T03:49:23+0100
+implementation-commits: [587060b4]
 ---
 
 # Skill doc defects from issue 23
@@ -24,3 +25,7 @@ GitHub issue 23, 14 items. Run all 14 examples against the new binary after the 
 ## Approval log
 
 - 2026-12-06T03:49:23+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Open
+
+Items 1, 4, 11 and 14 remain. The folder diff text in docs/commands/tools.md must also say that architecture level compares layers first, and that the remaining files are skipped once a change is found.

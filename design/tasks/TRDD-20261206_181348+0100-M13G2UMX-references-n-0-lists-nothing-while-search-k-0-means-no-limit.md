@@ -4,7 +4,7 @@ title: references -n 0 lists nothing while search -k 0 means no limit
 column: todo
 status: tasked
 created: 2026-12-06T18:13:48+0100
-updated: 2026-12-06T18:13:48+0100
+updated: 2026-12-06T20:14:29+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ Found while fixing issue 19 (89143762), by the worker's report. tldr references 
 ## Approval log
 
 - 2026-12-06T18:13:48+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Findings
+
+2026-12-06: calls --max-items 0 also returns no edges (documented as such in 587060b4).
