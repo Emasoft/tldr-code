@@ -1,10 +1,10 @@
 ---
 trdd-id: DTRI819U
 title: diff token level misses Markdown word edits
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T20:53:27+0100
-updated: 2026-12-06T21:01:09+0100
+updated: 2026-12-06T21:29:11+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,9 @@ Left by TRDD-ETIAOVBO, whose closing line (compares every file) is too wide: bro
 ## Approval log
 
 - 2026-12-06T20:53:27+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:29:11+0100 — COMPLETE by main-agent@tldr-code. Committed in 80745dad.
+
+## Acceptance checklist
+
+- [x] Symlinks, text formats and link cycles: commit 80745dad; diff_gaps_v1 13, diff_identical_v1 17, diff_directories_v1 10 passed. The Markdown word edit does not reproduce and is pinned
+- [x] The comparison still stops at the first level that finds a change: split out to its own card
