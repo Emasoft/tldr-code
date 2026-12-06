@@ -1,10 +1,10 @@
 ---
 trdd-id: JC5WUKRQ
 title: Many folder walks still drop unreadable folders in silence
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T00:13:21+0100
-updated: 2026-12-07T00:13:21+0100
+updated: 2026-12-07T00:40:17+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,6 +24,7 @@ Left by TRDD-9LWUVMOU, which fixed vuln, secure and scan_secrets only. Use Proje
 ## Approval log
 
 - 2026-12-07T00:13:21+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T00:40:17+0100 — column → dev by main-agent@tldr-code. assigned to a worker
 
 ## Acceptance
 
