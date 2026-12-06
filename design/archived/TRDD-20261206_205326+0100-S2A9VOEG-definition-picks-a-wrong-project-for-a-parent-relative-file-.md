@@ -1,10 +1,10 @@
 ---
 trdd-id: S2A9VOEG
 title: definition picks a wrong project for a parent-relative file and misses imports
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T20:53:26+0100
-updated: 2026-12-06T20:53:26+0100
+updated: 2026-12-06T21:15:42+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Reproduced 2026-12-06 at 5a37ce6e. 1) From a folder with a marker, --file ../out
 ## Approval log
 
 - 2026-12-06T20:53:26+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:15:42+0100 — COMPLETE by main-agent@tldr-code. Committed in 7605339f.
+
+## Acceptance checklist
+
+- [x] Items 1 to 6 have tests recorded as failing first; item 7 is pinned by a 13-language table that also passed before: commit 7605339f, definition_fixes_v1 50 passed
