@@ -214,7 +214,15 @@ pub fn detect_changes(
     // repo top level anyway. Passing the non-canonical `project` here panics
     // when it differs from `repo_root` only by symlink resolution (e.g.
     // macOS /var/folders vs /private/var/folders).
-    let changed_files = tldr_core::callgraph::filter_tldrignored(&repo_root, changed_files);
+    // The repo-root `.tldrignore` governs every changed file; when `project` is a
+    // subdirectory, its own `.tldrignore` also governs the files under it and, as in
+    // git, wins over the root one for them (TRDD-RUN1K583). The set of changed files
+    // is not narrowed to `project`. `project` is canonicalized so a path under it can
+    // never look outside the matcher root (`/var` vs `/private/var`, symlinks); when it
+    // cannot be, only the root file applies.
+    let project_root = project.canonicalize().unwrap_or_else(|_| repo_root.clone());
+    let changed_files =
+        tldr_core::callgraph::filter_tldrignored_nested(&repo_root, &project_root, changed_files);
 
     Ok(ChangeDetectionResult {
         changed_files,
@@ -557,6 +565,199 @@ mod tests {
                 .any(|f| f.to_string_lossy().contains("skip.py")),
             "crate/vendor/ is .tldrignore'd and must not survive, got: {:?}",
             result.changed_files
+        );
+    }
+
+    /// TRDD-RUN1K583: the changed files of a `project` that is a subdirectory of the
+    /// repo, for the given `.tldrignore` contents at the repo root and in `project`
+    /// (`None` = no such file). Returns the repo-root-relative paths, sorted.
+    fn changed_with_ignore_files(
+        root_ignore: Option<&str>,
+        project_ignore: Option<&str>,
+    ) -> Vec<String> {
+        changed_with_files(
+            &[
+                "crate/src/main.py",
+                "crate/gen/out.py",
+                "crate/sub/gen/deep.py",
+                "crate/vendor/cv.py",
+                "gen/top.py",
+                "vendor/v.py",
+            ],
+            root_ignore,
+            project_ignore,
+        )
+    }
+
+    /// `changed_with_ignore_files` over the given repo-root-relative `files`.
+    fn changed_with_files(
+        files: &[&str],
+        root_ignore: Option<&str>,
+        project_ignore: Option<&str>,
+    ) -> Vec<String> {
+        let tmp = init_git_repo();
+        let dir = tmp.path();
+        for file in files {
+            let path = dir.join(file);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, "x = 1\n").unwrap();
+        }
+        if let Some(text) = root_ignore {
+            std::fs::write(dir.join(".tldrignore"), text).unwrap();
+        }
+        if let Some(text) = project_ignore {
+            std::fs::write(dir.join("crate/.tldrignore"), text).unwrap();
+        }
+        Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir)
+            .output()
+            .expect("git add");
+
+        // `project` is the non-canonical spelling (`/var/...` on macOS), the shape
+        // that used to panic.
+        let result = detect_changes(&dir.join("crate"), "HEAD", true, &Language::Python)
+            .expect("detect_changes");
+        let repo_root = dir.canonicalize().expect("canonicalize repo root");
+        let mut relative: Vec<String> = result
+            .changed_files
+            .iter()
+            .map(|f| {
+                f.strip_prefix(&repo_root)
+                    .expect("changed file is under the repo root")
+                    .to_string_lossy()
+                    .to_string()
+            })
+            .collect();
+        relative.sort();
+        relative
+    }
+
+    /// The decision of TRDD-RUN1K583: the repo-root `.tldrignore` applies to every
+    /// changed file; the `.tldrignore` of a `project` subdirectory also applies to the
+    /// files under it, with its patterns anchored at that subdirectory. The set of
+    /// changed files is not narrowed to `project`.
+    #[test]
+    fn test_detect_changes_ignore_file_at_root_only() {
+        // `vendor/` is unanchored: it drops vendor/ at the root and crate/vendor/.
+        assert_eq!(
+            changed_with_ignore_files(Some("vendor/\n"), None),
+            vec![
+                "crate/gen/out.py",
+                "crate/src/main.py",
+                "crate/sub/gen/deep.py",
+                "gen/top.py",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_detect_changes_ignore_file_in_subdirectory_only() {
+        // `/gen/` is anchored at `crate/`: it drops crate/gen/ but not crate/sub/gen/
+        // and not the repo-root gen/. This is the case that used to filter nothing.
+        assert_eq!(
+            changed_with_ignore_files(None, Some("/gen/\n")),
+            vec![
+                "crate/src/main.py",
+                "crate/sub/gen/deep.py",
+                "crate/vendor/cv.py",
+                "gen/top.py",
+                "vendor/v.py",
+            ]
+        );
+    }
+
+    #[test]
+    fn test_detect_changes_ignore_files_at_root_and_in_subdirectory() {
+        assert_eq!(
+            changed_with_ignore_files(Some("vendor/\n"), Some("/gen/\n")),
+            vec!["crate/src/main.py", "crate/sub/gen/deep.py", "gen/top.py"]
+        );
+    }
+
+    /// Git semantics for nested ignore files: the `.tldrignore` of `project` is nearer
+    /// to the files under it, so its verdict wins over the repo-root file, in both
+    /// directions. A `!pattern` re-includes a file the root file ignores; a pattern
+    /// ignores a file the root file re-includes; where the project file has no opinion
+    /// the root file decides.
+    #[test]
+    fn test_detect_changes_subdirectory_ignore_file_wins_over_the_root_one() {
+        let files = [
+            "crate/src/main.py",
+            "crate/a_gen.py",
+            "crate/keep_gen.py",
+            "crate/sub/keep_gen.py",
+            "crate/lib_x.py",
+            "top_gen.py",
+        ];
+        // Root ignores every `*_gen.py` and re-includes `lib_x.py`; the project file
+        // re-includes only `crate/keep_gen.py` (anchored) and ignores `lib_x.py`.
+        let got = changed_with_files(
+            &files,
+            Some("*_gen.py\n!lib_x.py\n"),
+            Some("!/keep_gen.py\nlib_x.py\n"),
+        );
+        assert_eq!(
+            got,
+            vec![
+                // re-included by `!/keep_gen.py`
+                "crate/keep_gen.py",
+                "crate/src/main.py",
+            ],
+            "got: {got:?}"
+        );
+        // No opinion in the project file: the root file decides.
+        let got = changed_with_files(&files, Some("*_gen.py\n"), Some("unrelated.py\n"));
+        assert_eq!(
+            got,
+            vec!["crate/lib_x.py", "crate/src/main.py"],
+            "got: {got:?}"
+        );
+    }
+
+    #[test]
+    fn test_detect_changes_without_ignore_files_keeps_every_changed_file() {
+        assert_eq!(
+            changed_with_ignore_files(None, None),
+            vec![
+                "crate/gen/out.py",
+                "crate/src/main.py",
+                "crate/sub/gen/deep.py",
+                "crate/vendor/cv.py",
+                "gen/top.py",
+                "vendor/v.py",
+            ]
+        );
+    }
+
+    /// A `project` reached through a symlink (a spelling that differs from the
+    /// canonical repo root on every platform, not only `/var` on macOS) must neither
+    /// panic nor skip the subdirectory `.tldrignore`.
+    #[cfg(unix)]
+    #[test]
+    fn test_detect_changes_project_given_through_a_symlink() {
+        let tmp = init_git_repo();
+        let dir = tmp.path();
+        std::fs::create_dir_all(dir.join("crate/gen")).unwrap();
+        std::fs::create_dir_all(dir.join("crate/src")).unwrap();
+        std::fs::write(dir.join("crate/gen/out.py"), "x = 1\n").unwrap();
+        std::fs::write(dir.join("crate/src/main.py"), "y = 2\n").unwrap();
+        std::fs::write(dir.join("crate/.tldrignore"), "/gen/\n").unwrap();
+        Command::new("git")
+            .args(["add", "."])
+            .current_dir(dir)
+            .output()
+            .expect("git add");
+
+        let alias = TempDir::new().expect("alias dir");
+        std::os::unix::fs::symlink(dir, alias.path().join("repo")).expect("symlink");
+        let project = alias.path().join("repo/crate");
+        let result =
+            detect_changes(&project, "HEAD", true, &Language::Python).expect("detect_changes");
+        let repo_root = dir.canonicalize().expect("canonicalize repo root");
+        assert_eq!(
+            result.changed_files,
+            vec![repo_root.join("crate/src/main.py")]
         );
     }
 

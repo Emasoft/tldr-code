@@ -960,6 +960,10 @@
     cover every language in the folder, whatever `-l` says, and so do their warnings.
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
+- **`bugbot` applies the `.tldrignore` of a project subfolder** (bugbot-tldrignore-v1, TRDD-RUN1K583,
+  `crates/tldr-cli/src/commands/bugbot/changes.rs`). Before, only the one at the repository root was
+  read, so a crate's own file was ignored without a word. For files under the subfolder its patterns
+  win over the root's, also `!pattern`. A `.tldrignore` in any other folder is still not read.
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for

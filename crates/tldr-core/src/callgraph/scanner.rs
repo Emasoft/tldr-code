@@ -595,6 +595,51 @@ pub fn filter_tldrignored(root: &Path, paths: Vec<PathBuf>) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Filter changed paths through the repo-root `.tldrignore` and, for the paths under
+/// `project`, the `.tldrignore` of `project` (TRDD-RUN1K583).
+///
+/// Git semantics for nested ignore files: the file nearer to a path wins. For a path
+/// under `project`, the `project` file decides when it has an opinion (a pattern
+/// ignores the path, a `!pattern` keeps it even if the root file ignores it); when
+/// it has none, the root file decides. Its patterns are anchored at `project`. Paths
+/// outside `project` are decided by the root file alone and are never dropped for
+/// being outside `project`. With `project == root`, or a `project` not under `root`,
+/// only the root file is read.
+///
+/// Every path must be under `root`, and `root` and `project` should be in the same
+/// spelling (both canonical): `matched_path_or_any_parents` panics on a path outside
+/// the matcher's root.
+pub fn filter_tldrignored_nested(root: &Path, project: &Path, paths: Vec<PathBuf>) -> Vec<PathBuf> {
+    let root_ignore = load_tldrignore(root);
+    let project_ignore = if project != root && project.starts_with(root) {
+        load_tldrignore(project)
+    } else {
+        None
+    };
+    if root_ignore.is_none() && project_ignore.is_none() {
+        return paths;
+    }
+    paths
+        .into_iter()
+        .filter(|p| {
+            let is_dir = p.is_dir();
+            if let Some(ig) = project_ignore.as_ref().filter(|_| p.starts_with(project)) {
+                let verdict = ig.matched_path_or_any_parents(p, is_dir);
+                if verdict.is_ignore() {
+                    return false;
+                }
+                if verdict.is_whitelist() {
+                    return true;
+                }
+            }
+            match root_ignore.as_ref() {
+                Some(ig) => !ig.matched_path_or_any_parents(p, is_dir).is_ignore(),
+                None => true,
+            }
+        })
+        .collect()
+}
+
 // =============================================================================
 // Tests
 // =============================================================================
@@ -936,5 +981,68 @@ mod tests {
 
         let result = filter_tldrignored(dir.path(), Vec::new());
         assert!(result.is_empty());
+    }
+
+    /// TRDD-RUN1K583: `filter_tldrignored_nested` applies the root file to every path,
+    /// and the file of `project` to the paths under it, the nearer file winning.
+    #[test]
+    fn test_filter_tldrignored_nested_nearer_file_wins() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        let project = root.join("crate");
+        fs::create_dir_all(project.join("gen")).unwrap();
+        fs::create_dir_all(root.join("gen")).unwrap();
+        fs::write(root.join(".tldrignore"), "*_gen.py\n!lib_x.py\n").unwrap();
+        fs::write(
+            project.join(".tldrignore"),
+            "/gen/\n!/keep_gen.py\nlib_x.py\n",
+        )
+        .unwrap();
+        let paths: Vec<PathBuf> = [
+            "crate/gen/out.py",
+            "crate/keep_gen.py",
+            "crate/a_gen.py",
+            "crate/lib_x.py",
+            "crate/main.py",
+            "gen/top.py",
+            "top_gen.py",
+        ]
+        .iter()
+        .map(|p| root.join(p))
+        .collect();
+        let kept = filter_tldrignored_nested(root, &project, paths);
+        assert_eq!(
+            kept,
+            vec![
+                root.join("crate/keep_gen.py"),
+                root.join("crate/main.py"),
+                root.join("gen/top.py"),
+            ]
+        );
+    }
+
+    /// With no `project` file, with `project == root`, and with a `project` outside
+    /// `root`, only the root file applies and nothing panics.
+    #[test]
+    fn test_filter_tldrignored_nested_degenerate_projects_use_the_root_file_only() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("corpus")).unwrap();
+        fs::write(root.join(".tldrignore"), "corpus/\n").unwrap();
+        let paths = vec![root.join("corpus/a.py"), root.join("src/b.py")];
+        let expected = vec![root.join("src/b.py")];
+        assert_eq!(
+            filter_tldrignored_nested(root, root, paths.clone()),
+            expected
+        );
+        assert_eq!(
+            filter_tldrignored_nested(root, &root.join("src"), paths.clone()),
+            expected
+        );
+        let other = TempDir::new().unwrap();
+        assert_eq!(
+            filter_tldrignored_nested(root, other.path(), paths),
+            expected
+        );
     }
 }

@@ -175,6 +175,8 @@ tldr bugbot check --max-findings 20 --no-fail --no-tools
 
 Flags: `--base-ref <BASE_REF>` (default `HEAD`), `--staged`, `--max-findings <N>` (default 50, `0` = unlimited), `--no-fail`, `--no-tools` (disable L1 commodity tool analysis), `--tool-timeout <SECONDS>` (default 60). There is no `--uncommitted` flag.
 
+**Ignored files:** the `.tldrignore` at the repository root applies to every changed file. When the project is a subfolder of the repository, the `.tldrignore` in that subfolder wins for the files under it, also with `!pattern`. No other `.tldrignore` is read.
+
 **Checks performed:**
 - Syntax errors introduced
 - Type errors from changes

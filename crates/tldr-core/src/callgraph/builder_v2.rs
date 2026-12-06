@@ -48,7 +48,10 @@ pub use super::resolution::{
     apply_type_resolution, resolve_call, resolve_call_with_receiver, ResolutionContext,
     ResolvedTarget,
 };
-pub use super::scanner::{filter_tldrignored, scan_project_files, should_skip_path, ScannedFile};
+pub use super::scanner::{
+    filter_tldrignored, filter_tldrignored_nested, scan_project_files, should_skip_path,
+    ScannedFile,
+};
 pub use super::types::{
     BuildConfig, BuildDiagnostics, BuildError, BuildResult, ClassEntry, ClassIndex, FuncEntry,
     FuncIndex, ParseDiagnostic, ResolutionWarning, SkipReason,

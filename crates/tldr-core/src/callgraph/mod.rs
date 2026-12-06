@@ -191,6 +191,7 @@ pub use type_resolver::{
 pub use builder_v2::{
     build_project_call_graph_v2,
     filter_tldrignored,
+    filter_tldrignored_nested,
     // Phase 14: Builder V2 types
     BuildConfig,
     BuildDiagnostics,
