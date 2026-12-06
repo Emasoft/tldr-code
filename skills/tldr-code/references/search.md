@@ -24,7 +24,16 @@ pub struct SmartSearchArgs {
 1. **BM25 ranking**: tokenized relevance ranking over the files of ONE language
    (`--lang`, else auto-detected from the directory, Python when none)
 2. **Structural context**: Enriches results with function signatures
-3. **Call graph**: Adds callers/callees to result cards
+3. **Call graph**: Adds callers/callees to result cards. The graph covers ONE
+   language (`--lang`, else the one detected for the directory): only a
+   non-`module` card whose file the call-graph scanner walks for that language
+   gets callers/callees (the TypeScript graph covers `.js` files too); every
+   other card gets none. The graph is built only when at least one card
+   qualifies. `warnings` gets `callers and callees cover <language> only; <N>
+   cards in other languages have none` when code cards in other languages were
+   left out, and `call graph unavailable: <error>; callers and callees are not
+   shown` when the build fails. A single-file PATH never builds a graph.
+   `search_mode` has no `+callgraph` when no graph was built
 4. **Regex mode** (`--regex`): the query is a regex. Without `--lang` a directory
    is searched across EVERY supported language/format; a named single file is
    searched as given. Files with no extension, or an extension no supported

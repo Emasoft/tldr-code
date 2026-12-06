@@ -70,6 +70,10 @@ mod var_types; // call resolution logic (strategies 0-9)
 // construction.
 pub(crate) use scanner::is_supported_language;
 
+// search-callgraph-scope-v1 (TRDD-W1K1JKFY): the scanner's own "does the
+// call-graph builder walk this file for this language" rule, for `tldr search`.
+pub(crate) use scanner::path_in_scan_scope;
+
 // issue #89 (change-impact `.` prefix mismatch): crate-level handle on the
 // path normalizer that call-graph construction itself uses for every edge
 // key. `analysis::change_impact` must funnel git-detected / explicit changed

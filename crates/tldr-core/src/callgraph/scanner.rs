@@ -543,6 +543,17 @@ fn has_matching_extension(path: &Path, extensions: &[&str]) -> bool {
         .unwrap_or(false)
 }
 
+/// search-callgraph-scope-v1 (TRDD-W1K1JKFY): true when [`scan_project_files`]
+/// would walk `path` for `language`: the same extension rule, so a consumer
+/// (`tldr search` call-graph enrichment) asks THIS rule instead of keeping a
+/// second list of extensions. A language the builder does not support walks no
+/// file, so it is `false` for every path.
+pub(crate) fn path_in_scan_scope(path: &Path, language: &str) -> bool {
+    get_language_extensions(language)
+        .map(|extensions| has_matching_extension(path, &extensions))
+        .unwrap_or(false)
+}
+
 /// Load .tldrignore patterns from project root.
 fn load_tldrignore(root: &Path) -> Option<Gitignore> {
     let tldrignore_path = root.join(".tldrignore");

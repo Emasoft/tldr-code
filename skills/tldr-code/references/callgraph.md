@@ -224,8 +224,9 @@ tldr hubs src/ --threshold 0.6
      file, which has no call graph). For TypeScript, JavaScript and Python files,
      each relative import is resolved to the file it names. Not found: tsconfig
      path aliases, package `exports` maps, dynamic `import()`, a `.js` file
-     importing a `.ts` file, `.mts`/`.cts` importers, and `from . import x` for a
-     package `__init__.py`
+     importing a `.ts` file, `.mts`/`.cts` importers, `from . import x` for a
+     package `__init__.py`, and absolute Python imports when the package lives
+     under `src/` below the project marker
    - Module → importers
 
 **Which folder is analyzed (PATH):**

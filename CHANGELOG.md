@@ -919,8 +919,28 @@
   `/tmp` versus `/private/tmp` or a symlinked folder agree. Unchanged: non-relative imports,
   module-name targets, other languages and `tldr importers`. Not found: tsconfig path aliases,
   package `exports` maps, dynamic `import()`, importers with another language's extension (a
-  `.js` file importing a `.ts` file), `.mts`/`.cts` importers, and `from . import x` for a
-  package's `__init__.py`.
+  `.js` file importing a `.ts` file), `.mts`/`.cts` importers, `from . import x` for a
+  package's `__init__.py`, and absolute Python imports when the package lives under `src/`
+  below the project marker.
+
+- **`tldr search` gives callers and callees only to cards the call graph covers**
+  (search-callgraph-scope-v1, TRDD-W1K1JKFY, `crates/tldr-core/src/search/enriched.rs`,
+  `crates/tldr-core/src/callgraph/scanner.rs`). The call graph is built for ONE language (the
+  one detected for the folder, or `--lang`), but every card got its callers and callees, with
+  a name-only fallback: in an all-languages `--regex` search a TypeScript card could show the
+  callers of a same-named Python function, and the reverse. Now a card gets callers and
+  callees only if it is not a `module` card and its file is one the call-graph scanner walks
+  for that language (its own extension rule, so the TypeScript graph covers `.js` files too);
+  any other card gets none, neither by file and name nor by name only. The live graph is built
+  only when at least one card qualifies, so a Markdown/JSON/YAML-only match set no longer
+  builds the whole graph. `warnings` gains `callers and callees cover <language> only; <N>
+  cards in other languages have none` when code cards in another language were left out, and
+  `call graph unavailable: <error>; callers and callees are not shown` when a needed build
+  fails (it used to fail silently). A single-file search never had a graph and is not warned
+  about. `search_mode` drops `+callgraph` when no graph was built or the build
+  failed. Unchanged: `--lang`, BM25, `--hybrid` and single-language results otherwise. The
+  cached call-graph variant (`enriched_search_with_callgraph_cache`) applies the same
+  card filter.
 
 - **Docs: why `search -k 0` is slow** (`docs/commands/search.md`,
   `skills/tldr-code/references/search.md`, `skills/tldr-code/SKILL.md`). `search` builds one

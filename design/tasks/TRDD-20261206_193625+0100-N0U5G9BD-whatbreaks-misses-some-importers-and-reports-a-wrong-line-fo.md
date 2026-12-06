@@ -1,10 +1,10 @@
 ---
 trdd-id: N0U5G9BD
 title: whatbreaks misses some importers and reports a wrong line for re-exports
-column: backburner
+column: todo
 status: tasked
 created: 2026-12-06T19:36:25+0100
-updated: 2026-12-06T19:38:32+0100
+updated: 2026-12-06T19:40:55+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,4 @@ Known misses after TRDD-E5HGBZN4, all with exit 0. Importers not found: dynamic 
 ## Findings
 
 2026-12-06, probed: a re-export on line 3 is reported at line 1 as 'import ./lib'. A src-layout Python import (from pkg.lib, target src/pkg/lib.py, marker above src) gives 0 importers; the docs do not list this yet. Not probed: a .ts file importing a .js target, and a symlinked target spelled relative to a folder below the marker root.
+2026-12-06: the broad-root refusal of e1ef5477 covers file targets only; function and module targets run from home or a temp folder still scan it whole.

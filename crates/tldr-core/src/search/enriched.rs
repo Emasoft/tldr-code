@@ -1686,8 +1686,12 @@ pub fn search_with_inner(
         Some(path) => {
             // Always enrich from cache file (ignores include_callgraph option)
             let lookup = read_callgraph_cache(path)?;
-            for result in &mut sorted {
-                if result.kind == "module" {
+            // search-callgraph-scope-v1 (TRDD-W1K1JKFY): same filter as the live
+            // graph: the cache holds ONE language's graph and is matched by name
+            // only, so a card the graph does not cover must not be enriched.
+            let scope = callgraph_scope(&sorted, root, language);
+            for (result, &in_scope) in sorted.iter_mut().zip(&scope.in_scope) {
+                if !in_scope {
                     continue;
                 }
                 if let Some(callees) = lookup.forward.get(&result.name) {
@@ -1701,13 +1705,21 @@ pub fn search_with_inner(
             }
             fill_single_file_name(&mut sorted, root);
             let total_results = sorted.len();
+            let mut warnings = skips.warnings;
+            let search_mode = apply_callgraph_outcome(
+                &format!("{}+{}", mode_prefix, structure_label),
+                &mut warnings,
+                &CallgraphOutcome::Built,
+                language,
+                scope.other_language_code,
+            );
             Ok(EnrichedSearchReport {
                 query: report_query,
                 results: sorted,
                 total_results,
                 total_files_searched: total_files,
-                search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
-                warnings: skips.warnings,
+                search_mode,
+                warnings,
                 files_skipped: skips.files_skipped,
                 languages_searched: skips.languages,
                 total_matches,
@@ -1716,22 +1728,48 @@ pub fn search_with_inner(
             })
         }
         None if options.include_callgraph => {
-            // Build live call graph (best-effort)
-            let mut sorted_enriched = try_enrich_with_callgraph(sorted, root, language);
-            fill_single_file_name(&mut sorted_enriched, root);
-            let total_results = sorted_enriched.len();
+            // Build live call graph (best-effort).
+            // search-callgraph-scope-v1 (TRDD-W1K1JKFY): build it only when a card
+            // can use it (a document-only match set needs no graph), and say so
+            // when the build fails instead of returning silently.
+            // A single-file root never had a graph (the builder takes a folder):
+            // skip it quietly rather than warn on every named-file search.
+            let single_file = root.is_file();
+            let scope = callgraph_scope(&sorted, root, language);
+            let outcome = if !single_file && scope.any_in_scope() {
+                match try_enrich_with_callgraph(&mut sorted, &scope.in_scope, root, language) {
+                    Ok(()) => CallgraphOutcome::Built,
+                    Err(error) => CallgraphOutcome::Failed(error),
+                }
+            } else {
+                CallgraphOutcome::NoCandidates
+            };
+            fill_single_file_name(&mut sorted, root);
+            let total_results = sorted.len();
+            let mut warnings = skips.warnings;
+            let search_mode = apply_callgraph_outcome(
+                &format!("{}+{}", mode_prefix, structure_label),
+                &mut warnings,
+                &outcome,
+                language,
+                if single_file {
+                    0
+                } else {
+                    scope.other_language_code
+                },
+            );
             Ok(EnrichedSearchReport {
                 query: report_query,
-                results: sorted_enriched,
+                results: sorted,
                 total_results,
                 total_files_searched: total_files,
-                warnings: skips.warnings,
+                warnings,
                 files_skipped: skips.files_skipped,
                 languages_searched: skips.languages,
                 total_matches,
                 truncated,
                 total_matches_is_lower_bound,
-                search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
+                search_mode,
             })
         }
         None => {
@@ -2106,19 +2144,110 @@ fn path_suffix_matches(a: &str, b: &str) -> bool {
     boundary_idx == 0 || matches!(longer.as_bytes()[boundary_idx - 1], b'/' | b'\\')
 }
 
-/// Best-effort enrichment with call graph data.
-/// If building the call graph fails, returns the results unchanged.
+/// search-callgraph-scope-v1 (TRDD-W1K1JKFY): which cards the call graph of one
+/// language can give callers and callees to.
+struct CallgraphScope {
+    /// One flag per card, in card order.
+    in_scope: Vec<bool>,
+    /// Non-`module` cards of a code language (not a document or data format)
+    /// that the graph does not cover because of their language.
+    other_language_code: usize,
+}
+
+impl CallgraphScope {
+    fn any_in_scope(&self) -> bool {
+        self.in_scope.iter().any(|&covered| covered)
+    }
+}
+
+/// A card qualifies for callers/callees only if it is not a `module` card AND
+/// its file is one the call-graph scanner walks for `language` (the scanner's
+/// own extension rule, `callgraph::path_in_scan_scope`, so the TypeScript graph
+/// covers its `.js` siblings too). A single-file search root gives cards an
+/// empty `file`: the root is then the file.
+fn callgraph_scope(cards: &[EnrichedResult], root: &Path, language: Language) -> CallgraphScope {
+    let mut in_scope = Vec::with_capacity(cards.len());
+    let mut other_language_code = 0;
+    for card in cards {
+        if card.kind == "module" {
+            in_scope.push(false);
+            continue;
+        }
+        let file = if card.file.as_os_str().is_empty() {
+            root
+        } else {
+            card.file.as_path()
+        };
+        let covered = crate::callgraph::path_in_scan_scope(file, language.as_str());
+        if !covered
+            && Language::from_path(file).is_some_and(|lang| lang.is_project_language_signal())
+        {
+            other_language_code += 1;
+        }
+        in_scope.push(covered);
+    }
+    CallgraphScope {
+        in_scope,
+        other_language_code,
+    }
+}
+
+/// How the call-graph step of a search ended.
+enum CallgraphOutcome {
+    /// The graph was built (or read from a cache) and the covered cards enriched.
+    Built,
+    /// No card qualified, so no graph was built.
+    NoCandidates,
+    /// A needed build failed; the message is the builder's error.
+    Failed(String),
+}
+
+/// Apply a call-graph outcome to the report: returns the `search_mode`
+/// (`base_mode` plus `+callgraph` only when the graph is in play) and adds the
+/// `warnings` entries. A failed build adds one entry and drops `+callgraph`; a
+/// graph that does not cover `other_language_code` code cards of other languages
+/// says so, so a card with no callers is not read as "nobody calls it".
+fn apply_callgraph_outcome(
+    base_mode: &str,
+    warnings: &mut Vec<String>,
+    outcome: &CallgraphOutcome,
+    language: Language,
+    other_language_code: usize,
+) -> String {
+    if let CallgraphOutcome::Failed(error) = outcome {
+        warnings.push(format!(
+            "call graph unavailable: {error}; callers and callees are not shown"
+        ));
+        return base_mode.to_string();
+    }
+    if other_language_code > 0 && crate::callgraph::is_supported_language(language.as_str()) {
+        warnings.push(format!(
+            "callers and callees cover {} only; {} cards in other languages have none",
+            language.as_str(),
+            other_language_code
+        ));
+    }
+    match outcome {
+        CallgraphOutcome::Built => format!("{base_mode}+callgraph"),
+        _ => base_mode.to_string(),
+    }
+}
+
+/// Best-effort enrichment with call graph data, for the cards `in_scope` marks
+/// (one flag per card). When the graph cannot be built the cards are left
+/// unchanged and the builder's error is returned.
 fn try_enrich_with_callgraph(
-    mut results: Vec<EnrichedResult>,
+    results: &mut [EnrichedResult],
+    in_scope: &[bool],
     root: &Path,
     language: Language,
-) -> Vec<EnrichedResult> {
+) -> Result<(), String> {
     use crate::callgraph::{build_forward_graph, build_reverse_graph};
 
     // Build the call graph (may fail for unsupported languages or large projects)
     let call_graph = match crate::build_project_call_graph(root, language, None, true) {
         Ok(graph) => graph,
-        Err(_) => return results, // Graceful degradation
+        Err(error) => return Err(error.to_string()),
     };
 
     let forward = build_forward_graph(&call_graph);
@@ -2152,9 +2281,14 @@ fn try_enrich_with_callgraph(
 
     // Enrich each result with callers/callees.
     // Match by name + file when possible, fall back to name-only.
-    for result in &mut results {
-        if result.kind == "module" {
-            continue; // Skip module-level entries — they have no call graph presence
+    for (result, &in_scope) in results.iter_mut().zip(in_scope) {
+        // search-callgraph-scope-v1 (TRDD-W1K1JKFY): a card the call graph does not
+        // cover (a `module` card, or a file the graph builder does not walk for
+        // `language`) is never enriched, not even by the name-only fallback below:
+        // that fallback handed a TypeScript card the callers of a same-named
+        // Python function.
+        if !in_scope {
+            continue;
         }
 
         let result_file = result.file.to_string_lossy();
@@ -2221,7 +2355,7 @@ fn try_enrich_with_callgraph(
         }
     }
 
-    results
+    Ok(())
 }
 
 // =============================================================================
@@ -3303,5 +3437,161 @@ def thing():
         assert_eq!(name_boost_multiplier("dumps", "Flask"), 1.0);
         assert_eq!(name_boost_multiplier("", "Flask"), 1.0);
         assert_eq!(name_boost_multiplier("Flask", ""), 1.0);
+    }
+
+    // =========================================================================
+    // search-callgraph-scope-v1 (TRDD-W1K1JKFY): which cards the call graph covers
+    // =========================================================================
+
+    fn scope_card(name: &str, kind: &str, file: &str) -> EnrichedResult {
+        EnrichedResult {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            file: PathBuf::from(file),
+            line_range: (1, 2),
+            signature: String::new(),
+            callers: Vec::new(),
+            callees: Vec::new(),
+            score: 1.0,
+            matched_terms: Vec::new(),
+            preview: String::new(),
+            match_type: String::new(),
+            match_count: 0,
+            matches: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn callgraph_scope_covers_only_files_the_graph_builder_walks() {
+        let cards = vec![
+            scope_card("f", "function", "a.py"),
+            scope_card("f", "function", "b.ts"),
+            scope_card("", "module", "a.py"),
+            scope_card("h", "function", "c.js"),
+            scope_card("k", "section", "notes.md"),
+            scope_card("j", "key", "data.json"),
+        ];
+        let py = callgraph_scope(&cards, Path::new("/proj"), Language::Python);
+        assert_eq!(py.in_scope, [true, false, false, false, false, false]);
+        // b.ts and c.js are code in another language; the module card, the
+        // Markdown section and the JSON key are not counted.
+        assert_eq!(py.other_language_code, 2);
+
+        // The TypeScript graph walks the whole JS/TS family, so `.js` qualifies.
+        let ts = callgraph_scope(&cards, Path::new("/proj"), Language::TypeScript);
+        assert_eq!(ts.in_scope, [false, true, false, true, false, false]);
+        assert_eq!(ts.other_language_code, 1);
+    }
+
+    #[test]
+    fn callgraph_scope_uses_the_root_file_for_a_single_file_root() {
+        let cards = vec![scope_card("f", "function", "")];
+        let hit = callgraph_scope(&cards, Path::new("/proj/a.py"), Language::Python);
+        assert!(hit.any_in_scope());
+        let miss = callgraph_scope(&cards, Path::new("/proj/a.py"), Language::TypeScript);
+        assert!(!miss.any_in_scope());
+        assert_eq!(miss.other_language_code, 1);
+    }
+
+    #[test]
+    fn callgraph_scope_is_empty_for_text_only_cards_and_unsupported_languages() {
+        let cards = vec![
+            scope_card("k", "section", "notes.md"),
+            scope_card("j", "key", "data.json"),
+        ];
+        let scope = callgraph_scope(&cards, Path::new("/proj"), Language::Python);
+        assert!(!scope.any_in_scope());
+        assert_eq!(scope.other_language_code, 0);
+        // A language the builder does not support walks no file at all.
+        let py = vec![scope_card("f", "function", "a.py")];
+        let none = callgraph_scope(&py, Path::new("/proj"), Language::Markdown);
+        assert!(!none.any_in_scope());
+    }
+
+    #[test]
+    fn built_graph_keeps_callgraph_in_search_mode() {
+        let mut warnings = Vec::new();
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::Built,
+            Language::Python,
+            0,
+        );
+        assert_eq!(mode, "regex+structure+callgraph");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn no_candidates_drops_callgraph_from_search_mode() {
+        let mut warnings = Vec::new();
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::NoCandidates,
+            Language::Python,
+            0,
+        );
+        assert_eq!(mode, "regex+structure");
+        assert!(warnings.is_empty());
+    }
+
+    #[test]
+    fn failed_build_adds_one_warning_and_drops_callgraph() {
+        let mut warnings = vec!["Skipped x: y".to_string()];
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::Failed("root not found".to_string()),
+            Language::Python,
+            3,
+        );
+        assert_eq!(mode, "regex+structure");
+        assert_eq!(
+            warnings,
+            [
+                "Skipped x: y",
+                "call graph unavailable: root not found; callers and callees are not shown"
+            ]
+        );
+    }
+
+    #[test]
+    fn other_language_code_cards_add_a_coverage_warning() {
+        let mut warnings = Vec::new();
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::Built,
+            Language::Python,
+            2,
+        );
+        assert_eq!(mode, "regex+structure+callgraph");
+        assert_eq!(
+            warnings,
+            ["callers and callees cover python only; 2 cards in other languages have none"]
+        );
+        // With no covered card the graph is not built, yet the note still explains
+        // why no card shows callers.
+        let mut warnings = Vec::new();
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::NoCandidates,
+            Language::Python,
+            1,
+        );
+        assert_eq!(mode, "regex+structure");
+        assert_eq!(warnings.len(), 1);
+        // A language the builder does not support has no coverage to describe.
+        let mut warnings = Vec::new();
+        apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::NoCandidates,
+            Language::Markdown,
+            1,
+        );
+        assert!(warnings.is_empty());
     }
 }
