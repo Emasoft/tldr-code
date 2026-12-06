@@ -1,10 +1,10 @@
 ---
 trdd-id: IVDU1YAM
 title: Search truncates at top-k with no notice
-column: backburner
+column: dev
 status: tasked
 created: 2026-12-06T03:48:40+0100
-updated: 2026-12-06T13:16:43+0100
+updated: 2026-12-06T17:52:41+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
