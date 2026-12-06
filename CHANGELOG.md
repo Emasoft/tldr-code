@@ -756,6 +756,17 @@
 
 ### Fixed
 
+- **`tldr search --regex` now searches a file named as the root even when its extension is unmapped
+  or not in the language's list, and no longer walks the whole parent directory to pick a language**
+  (search-named-file-v1, `crates/tldr-core/src/search/text.rs`, `enriched.rs`,
+  `crates/tldr-cli/src/commands/search.rs`, issues #25, #27, #33). `tldr search --regex PAT <file>`
+  reported 0 files searched (exit 0) for `.out`, `.diff`, extensionless files and `.jsonl`
+  (language Json lists only `.json`), because the language's extension filter was also applied to
+  the depth-0 root file. A named file now bypasses that filter in both the regex walk and the
+  `total_files_searched` count; a named binary file (NUL / control-byte / invalid-UTF-8 sniff) is
+  still not searched. For an unmapped single file the CLI uses `Language::Text` instead of
+  `Language::from_directory(parent)`, which for `~/.zshrc` walked all of `$HOME` (the #33 stall).
+  Directory roots keep the extension filter. A report of files skipped by the filter is a separate card.
 - **`tldr search` no longer prunes `bin` directories, so `src/bin/*.rs` sources are found from a
   parent root; `total_files_searched` counts only searched files**
   (search-bin-dir-v1, `crates/tldr-core/src/search/text.rs`, `bm25.rs`, `enriched.rs`, issue #35).

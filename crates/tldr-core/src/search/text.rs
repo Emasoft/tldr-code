@@ -110,8 +110,18 @@ pub fn search(
             continue;
         }
 
-        // Check extension filter
-        if let Some(exts) = extensions {
+        // why (issues 25, 27, 33): a file the user NAMED as the search root
+        // (WalkDir depth 0, not a directory) is searched regardless of the
+        // extension filter. The filter is derived from the CLI language, which
+        // for an unmapped extension (.out, .diff, none) or a mapped one whose
+        // list omits it (.jsonl -> Json = .json only) would skip the very file
+        // asked for: 0 files searched, exit 0. A named binary is still not
+        // searched.
+        if is_named_root_file(&entry) {
+            if named_file_is_binary(path) {
+                continue;
+            }
+        } else if let Some(exts) = extensions {
             let has_match = path
                 .extension()
                 .and_then(|e| e.to_str())
@@ -151,6 +161,44 @@ pub fn search(
 /// extension filter and the non-UTF-8 skip in `search_file`.
 pub(crate) fn is_search_skip_dir(name: &str) -> bool {
     name != "bin" && DEFAULT_SKIP_DIRS.contains(&name)
+}
+
+/// True for the search root itself when the user named a FILE (WalkDir depth 0,
+/// not a directory).
+///
+/// why (issues 25, 27, 33): an explicitly named file bypasses the language
+/// extension filter in both the regex walk and the enriched file count, so
+/// `tldr search --regex PAT notes.out` searches `notes.out`.
+pub(crate) fn is_named_root_file(entry: &walkdir::DirEntry) -> bool {
+    entry.depth() == 0 && !entry.file_type().is_dir()
+}
+
+/// Content-sniff a named file: true when its first `BINARY_SAMPLE_MAX` bytes
+/// look binary (the repo-wide rule in `fs::sniff`). An unreadable file is
+/// reported as not binary so `search_file` keeps its own error handling.
+pub(crate) fn named_file_is_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    if file
+        .take(crate::fs::sniff::BINARY_SAMPLE_MAX as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return false;
+    }
+    // why: the sample is a truncated prefix, so a multibyte char straddling the
+    // cut would trip the sniff's invalid-UTF-8 rule and wrongly skip a large
+    // text file. Drop an INCOMPLETE trailing sequence (error_len() == None);
+    // a genuinely invalid byte (error_len() == Some) is kept and stays binary.
+    if let Err(e) = std::str::from_utf8(&buf) {
+        if e.error_len().is_none() {
+            buf.truncate(e.valid_up_to());
+        }
+    }
+    crate::fs::sniff::is_probably_binary(&buf)
 }
 
 /// Check if a directory entry should be included in search

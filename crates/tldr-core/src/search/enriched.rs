@@ -473,6 +473,11 @@ fn do_regex_search(
         .filter_map(|e| e.ok())
         .filter(|e| !e.file_type().is_dir())
         .filter(|e| {
+            // why (issues 25, 27, 33): a file named as the search root bypasses
+            // the extension filter (as in `text::search`), unless it is binary.
+            if text::is_named_root_file(e) {
+                return !text::named_file_is_binary(e.path());
+            }
             e.path()
                 .extension()
                 .and_then(|ext| ext.to_str())

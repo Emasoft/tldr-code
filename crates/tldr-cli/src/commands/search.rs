@@ -94,19 +94,17 @@ impl SmartSearchArgs {
         // formats languages via `is_project_language_signal`, so a lone
         // `data.json` would otherwise fall through to Python and the BM25
         // index (which filters by `language.extensions()`) would silently
-        // skip the file. For an unrecognized single file, fall back to the
-        // parent directory's dominant language, then to the historical
-        // Python default — mirroring `structure`'s single-file resolution.
+        // skip the file. For an unrecognized single file, use Language::Text
+        // (never the parent directory: issues 25, 27, 33); a directory root
+        // uses its dominant language, then the historical Python default.
         let language = self.lang.unwrap_or_else(|| {
             if self.path.is_file() {
-                Language::from_path(&self.path)
-                    .or_else(|| {
-                        self.path
-                            .parent()
-                            .filter(|p| !p.as_os_str().is_empty())
-                            .and_then(Language::from_directory)
-                    })
-                    .unwrap_or(Language::Python)
+                // why (issues 25, 27, 33): an unmapped FILE must not fall back to
+                // `from_directory(parent)`: that walks the whole parent dir (for
+                // `~/.zshrc` that is `$HOME`, the issue-33 stall). A file named as
+                // the search root bypasses the extension filter in tldr-core, so
+                // Text is enough here.
+                Language::from_path(&self.path).unwrap_or(Language::Text)
             } else {
                 Language::from_directory(&self.path).unwrap_or(Language::Python)
             }
