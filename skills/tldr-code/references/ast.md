@@ -41,11 +41,11 @@ tldr tree src/ -e .py
 tldr tree src/ -H
 ```
 
-**Output (text format):** directories are marked `[D]`, files `[F]`. This is the current rendering, prefix characters included (a nested directory renders with a misaligned prefix: known rendering quirk, not a format to parse):
+**Output (text format):** directories are marked `[D]`, files `[F]`:
 ```
 [D] src
-|   |-- [F] auth.py
-    `-- [F] main.ts
+|-- [F] auth.py
+`-- [F] main.ts
 ```
 
 ---

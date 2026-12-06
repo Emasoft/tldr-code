@@ -250,32 +250,43 @@ impl OutputWriter {
 /// Format a file tree for text output
 pub fn format_file_tree_text(tree: &tldr_core::FileTree, indent: usize) -> String {
     let mut output = String::new();
-    format_tree_node(tree, &mut output, indent, "");
+    let indent_str = "  ".repeat(indent);
+    format_tree_node(tree, &mut output, &indent_str, &indent_str);
     output
 }
 
-fn format_tree_node(tree: &tldr_core::FileTree, output: &mut String, indent: usize, prefix: &str) {
-    let indent_str = "  ".repeat(indent);
+/// Write `tree` as one line starting with `line_prefix`, then its children.
+///
+/// why: the old version put the continuation prefix of the PARENT's own
+/// siblings in front of every branch (`prefix + cont + branch`), so the first
+/// level was indented by one extra step and nested folders repeated branch
+/// glyphs. `line_prefix` is what precedes THIS node's line (the parent's
+/// continuation plus this node's own branch); `child_prefix` is what precedes
+/// its children's branches (the parent's continuation plus `|   ` or
+/// four spaces, depending on whether this node has later siblings).
+fn format_tree_node(
+    tree: &tldr_core::FileTree,
+    output: &mut String,
+    line_prefix: &str,
+    child_prefix: &str,
+) {
     // Use plain text icons for non-emoji terminals
     let icon_plain = match tree.node_type {
         tldr_core::NodeType::Dir => "[D]".yellow().to_string(),
         tldr_core::NodeType::File => "[F]".blue().to_string(),
     };
 
-    output.push_str(&format!(
-        "{}{}{} {}\n",
-        prefix, indent_str, icon_plain, tree.name
-    ));
+    output.push_str(&format!("{}{} {}\n", line_prefix, icon_plain, tree.name));
 
     for (i, child) in tree.children.iter().enumerate() {
         let is_last = i == tree.children.len() - 1;
-        let new_prefix = if is_last { "`-- " } else { "|-- " };
-        let cont_prefix = if is_last { "    " } else { "|   " };
+        let branch = if is_last { "`-- " } else { "|-- " };
+        let cont = if is_last { "    " } else { "|   " };
         format_tree_node(
             child,
             output,
-            0,
-            &format!("{}{}{}", prefix, cont_prefix, new_prefix),
+            &format!("{}{}", child_prefix, branch),
+            &format!("{}{}", child_prefix, cont),
         );
     }
 }

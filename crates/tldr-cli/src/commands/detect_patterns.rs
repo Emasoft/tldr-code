@@ -64,7 +64,13 @@ impl PatternsArgs {
         // Build config
         let config = PatternConfig {
             min_confidence: self.min_confidence,
-            max_files: self.max_files,
+            // why: `--max-files 0` is documented as "unlimited", but the core miner
+            // applies the value as `.take(max_files)`, so 0 analysed 0 files.
+            max_files: if self.max_files == 0 {
+                usize::MAX
+            } else {
+                self.max_files
+            },
             evidence_limit: 3,
             categories: self.category.map(|c| vec![c]).unwrap_or_default(),
             generate_constraints: !self.no_constraints,

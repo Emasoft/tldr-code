@@ -251,6 +251,10 @@ pub struct CohesionReport {
     pub classes: Vec<ClassCohesion>,
     /// Summary statistics
     pub summary: CohesionSummary,
+    /// One entry per file that failed to analyse (TRDD-Q7VXK3M2), preceded by
+    /// an "all N files failed" entry when none succeeded. Omitted when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 // =============================================================================

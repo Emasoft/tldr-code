@@ -3,7 +3,7 @@ trdd-id: Q7VXK3M2
 title: Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)
 column: dev
 created: 2026-09-10T14:20:12+0200
-updated: 2026-12-06T20:12:19+0100
+updated: 2026-12-06T20:27:30+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -132,3 +132,4 @@ reason recorded. Do not decide it by picking the smaller diff.
 ## Findings
 
 2026-12-06: a run captured on a folder of UTF-16 .py files (reports_dev/swallowed-errors) showed no complexity or cohesion warning before the fix. dead_code_analysis_refcount cannot return Err: its only exit is the final Ok. Still open: tldr cohesion drops the warnings when it converts the core report.
+2026-12-06: tldr cohesion now shows the warnings. On a folder that mixes failing and unsupported files, the header that says all files failed can be missing.

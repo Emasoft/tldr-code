@@ -844,7 +844,10 @@
   clean one. Both reports gain an additive `warnings` list (`skipped <path>: <error>`, sorted, at
   most 20 plus `and N more files skipped`, and `<analysis>: all N files failed; the empty result is
   not a clean result`); `todo` lifts them into its own `warnings` with the analysis name in front.
-  The run still exits 0. `tldr cohesion` does not show them yet.
+  The run still exits 0. `tldr cohesion` shows them too, in JSON and in text.
+
+- **`tldr patterns --max-files 0` means unlimited, and `tldr tree` draws correct branches** in text
+  mode (small-command-fixes-v1, TRDD-338GEMAL). `0` analysed no file at all.
 
 - **`tldr diff` on folders no longer says `identical: true` when other files differ**
   (diff-directories-v1, TRDD-ETIAOVBO, `crates/tldr-cli/src/commands/remaining/diff.rs`). `-g class`,

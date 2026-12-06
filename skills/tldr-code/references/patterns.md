@@ -16,7 +16,7 @@ Pattern commands detect design patterns, contracts, and behavioral specification
 3. Drops matches below `--min-confidence` (default 0.5)
 4. Unless `--no-constraints` is given, adds `constraints[]` (`category`, `rule`, `confidence`, `priority`) for use as rules in an LLM prompt
 
-**Flags:** `-l/--lang <LANG>`, `-c/--category <CATEGORY>`, `--min-confidence <0.0-1.0>` (default 0.5), `--max-files <N>` (default 1000; `--help` says `0` = unlimited, but `--max-files 0` analyzes 0 files: `files_analyzed` 0), `--no-constraints`.
+**Flags:** `-l/--lang <LANG>`, `-c/--category <CATEGORY>`, `--min-confidence <0.0-1.0>` (default 0.5), `--max-files <N>` (default 1000, `0` = unlimited), `--no-constraints`.
 
 **Categories for `-c`** (case-insensitive, `-` and `_` are the same): `soft_delete`, `error_handling` (`errors`), `naming`, `resource_management` (`resources`), `validation`, `test_idioms` (`tests`), `import_patterns` (`imports`), `type_coverage` (`types`), `api_conventions` (`api`), `async_patterns` (`async`). Any other value exits 2, for example `-c behavioral`, `structural`, `creational` or `type_hints`: `error: invalid value 'behavioral' for '--category <CATEGORY>': Unknown pattern category: behavioral`.
 
