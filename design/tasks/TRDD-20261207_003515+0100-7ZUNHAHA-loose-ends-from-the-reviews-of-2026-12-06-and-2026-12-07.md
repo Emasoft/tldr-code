@@ -1,0 +1,36 @@
+---
+trdd-id: 7ZUNHAHA
+title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
+column: todo
+status: tasked
+created: 2026-12-07T00:35:15+0100
+updated: 2026-12-07T00:35:17+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-07T00:35:15+0100
+---
+
+# Loose ends from the reviews of 2026-12-06 and 2026-12-07
+
+Small items that reviews found and nobody has done. Each box is one item.
+
+## Approval log
+
+- 2026-12-07T00:35:15+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Acceptance
+
+- [ ] The first Unreleased block of CHANGELOG.md, which already shipped, has its version heading
+- [ ] The daemon and MCP suites run on the tree that holds commit 18e9911f
+- [ ] The middle_man and inappropriate_intimacy passes of smells --deep have a test for -l
+- [ ] The CHANGELOG claim that -f compact prints one line in every analysis command is narrowed to the commands that were run
+- [ ] The tldr_secrets sentence in docs/MCP.md and its copy matches the skip fields, and SKILL.md shows --lang for vuln and secure
+- [ ] The tie-breaks of 4673d923 have a test
+- [ ] The six suites of a47cb0e7, make lint and cargo fmt --all --check pass on a tree without other uncommitted edits

@@ -318,6 +318,10 @@ fn agg14_5_luau_debt_emits_language_field() {
         .and_then(|v| v.as_array())
         .expect("issues array");
     assert!(
+        !issues.is_empty(),
+        "the TODO in the .luau file must be reported: {report}"
+    );
+    assert!(
         issues.iter().all(|i| i
             .get("file")
             .and_then(|f| f.as_str())
