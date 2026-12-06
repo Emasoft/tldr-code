@@ -15,7 +15,7 @@
 //! tldr diff old.py new.py --format text
 //! ```
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
@@ -582,21 +582,26 @@ fn finalize_file_report(
         }
     }
 
+    // The line comparison runs at most once per file pair: the size test below, the
+    // fallbacks and the final "word-only edit" check all reuse this result.
+    let line_cache: std::cell::OnceCell<Vec<ASTChange>> = std::cell::OnceCell::new();
     let line_changes = || {
-        line_level_changes(
-            &String::from_utf8_lossy(&bytes_a),
-            &String::from_utf8_lossy(&bytes_b),
-            file_a,
-            file_b,
-        )
+        line_cache.get_or_init(|| {
+            line_level_changes(
+                &String::from_utf8_lossy(&bytes_a),
+                &String::from_utf8_lossy(&bytes_b),
+                file_a,
+                file_b,
+            )
+        })
     };
     let line_found = || {
         let changes = line_changes();
         if changes.is_empty() {
             None
         } else {
-            let summary = summarize_changes(&changes);
-            Some((changes, summary, "line"))
+            let summary = summarize_changes(changes);
+            Some((changes.clone(), summary, "line"))
         }
     };
     let use_line = lang.is_some_and(is_data_markup_or_text_format)
@@ -756,7 +761,7 @@ impl DiffArgs {
                         "Architecture-level (L8) diff requires directories, not individual files"
                     );
                 }
-                run_arch_level_diff(&self.file_a, &self.file_b)
+                run_arch_level_diff(&self.file_a, &self.file_b, self.semantic_only)
             }
             DiffGranularity::Class => {
                 // L5: class-level diff (supports both files and directories)
@@ -1786,7 +1791,7 @@ fn format_diff_text(report: &DiffReport) -> String {
     // requested one found none but the file bytes differ.
     if let Some(ref used) = report.fallback_granularity {
         out.push_str(&format!(
-            "Granularity used: {} (the requested granularity found no change, but the file bytes differ)\n",
+            "Granularity used: {} (the requested granularity found no change, but the contents differ)\n",
             used
         ));
     }
@@ -3080,6 +3085,16 @@ fn run_class_diff_directory(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> 
         }
     }
 
+    // TRDD-ETIAOVBO: no source file changed, so compare the non-source files
+    // (Markdown, JSON, unknown extensions, ...); each differing file is one change.
+    if all_changes.is_empty() {
+        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
+        if !extra.is_empty() {
+            all_changes = tree_changes_to_ast(&extra);
+            fallbacks.push(TREE_FILES_FALLBACK.to_string());
+        }
+    }
+
     let summary = summarize_changes(&all_changes);
 
     Ok(DiffReport {
@@ -3128,7 +3143,8 @@ fn file_presence_change(change_type: ChangeType, relative_path: &str, path: &Pat
 }
 
 /// A file present on both sides whose class diff failed (unreadable or unparsable)
-/// and whose bytes differ, or cannot be compared (issue #32).
+/// and whose bytes differ, or cannot be compared (issue #32); also a non-source file
+/// whose bytes differ (TRDD-ETIAOVBO).
 fn unreadable_pair_change(relative_path: &str, path_a: &Path, path_b: &Path) -> ASTChange {
     ASTChange {
         change_type: ChangeType::Update,
@@ -4049,6 +4065,16 @@ fn collect_source_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     Ok(files)
 }
 
+/// Version-control data and caches that a tool writes into a tree: they differ
+/// between any two copies of the same files, so a directory diff ignores them.
+/// Deliberately short: a skipped name can hide a real difference.
+fn is_tool_data(name: &std::ffi::OsStr) -> bool {
+    matches!(
+        name.to_str(),
+        Some(".git" | ".hg" | ".svn" | ".jj" | ".tldr" | "__pycache__" | ".DS_Store")
+    )
+}
+
 fn collect_source_files_recursive(
     root: &Path,
     current: &Path,
@@ -4056,6 +4082,9 @@ fn collect_source_files_recursive(
 ) -> Result<()> {
     for entry in fs::read_dir(current)? {
         let entry = entry?;
+        if is_tool_data(&entry.file_name()) {
+            continue;
+        }
         let path = entry.path();
         if path.is_dir() {
             collect_source_files_recursive(root, &path, files)?;
@@ -4073,6 +4102,190 @@ fn collect_source_files_recursive(
         }
     }
     Ok(())
+}
+
+/// `fallback_granularity` value of a directory diff whose only differences are in
+/// files the level does not read (TRDD-ETIAOVBO): they were compared by size and
+/// bytes, and each added, removed or changed file is listed as one entry.
+const TREE_FILES_FALLBACK: &str = "files";
+
+/// Which files of the two trees the byte comparison of a directory diff covers.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TreeScope {
+    /// Every file `collect_source_files` does not collect (class, file, module level).
+    NonSource,
+    /// Every file (architecture level, which reads no file content at all).
+    All,
+}
+
+/// A file that differs between two directory trees (TRDD-ETIAOVBO).
+enum TreeFileChange {
+    Added(String, PathBuf),
+    Removed(String, PathBuf),
+    Changed(String, PathBuf, PathBuf),
+}
+
+/// Whether `collect_source_files` collects this path (its extension is listed).
+fn is_source_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|ext| SOURCE_EXTENSIONS.contains(&ext))
+}
+
+/// Walk a tree and collect the files in `scope` with their relative paths. Same
+/// walk as `collect_source_files`, except that a symlinked folder is not followed; a
+/// symlinked file is compared as the file it points to, and a dangling link is skipped.
+fn collect_tree_files(root: &Path, scope: TreeScope) -> Result<BTreeMap<String, PathBuf>> {
+    let mut files = BTreeMap::new();
+    collect_tree_files_recursive(root, root, scope, &mut files)?;
+    Ok(files)
+}
+
+fn collect_tree_files_recursive(
+    root: &Path,
+    current: &Path,
+    scope: TreeScope,
+    files: &mut BTreeMap<String, PathBuf>,
+) -> Result<()> {
+    for entry in fs::read_dir(current)? {
+        let entry = entry?;
+        if is_tool_data(&entry.file_name()) {
+            continue;
+        }
+        let path = entry.path();
+        let file_type = entry.file_type()?;
+        if file_type.is_dir() {
+            collect_tree_files_recursive(root, &path, scope, files)?;
+            continue;
+        }
+        let is_file = if file_type.is_symlink() {
+            fs::metadata(&path).is_ok_and(|m| m.is_file())
+        } else {
+            file_type.is_file()
+        };
+        if !is_file || (scope == TreeScope::NonSource && is_source_path(&path)) {
+            continue;
+        }
+        let rel = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        files.insert(rel, path);
+    }
+    Ok(())
+}
+
+/// Whether two files hold the same bytes. Sizes are compared first, then the bytes
+/// in chunks with an early exit, so neither file is loaded whole.
+fn file_bytes_equal(path_a: &Path, path_b: &Path) -> std::io::Result<bool> {
+    use std::io::Read;
+    if fs::metadata(path_a)?.len() != fs::metadata(path_b)?.len() {
+        return Ok(false);
+    }
+    let mut file_a = fs::File::open(path_a)?;
+    let mut file_b = fs::File::open(path_b)?;
+    let mut buf_a = vec![0u8; 64 * 1024];
+    let mut buf_b = vec![0u8; 64 * 1024];
+    loop {
+        let n = file_a.read(&mut buf_a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        // Two reads can return different short counts: fill b to exactly n bytes.
+        file_b.read_exact(&mut buf_b[..n])?;
+        if buf_a[..n] != buf_b[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+/// Compare the files of `scope` in two trees by relative path, size and bytes
+/// (TRDD-ETIAOVBO). A pair that cannot be read counts as changed: it is not proven
+/// equal. With `semantic_only`, a source-file pair that differs only in comments or
+/// whitespace is not a change (as at file level); other files always count.
+fn tree_file_changes(
+    dir_a: &Path,
+    dir_b: &Path,
+    scope: TreeScope,
+    semantic_only: bool,
+) -> Result<Vec<TreeFileChange>> {
+    let files_a = collect_tree_files(dir_a, scope)?;
+    let files_b = collect_tree_files(dir_b, scope)?;
+    let all_paths: BTreeSet<&String> = files_a.keys().chain(files_b.keys()).collect();
+    let mut changes = Vec::new();
+    for rel in all_paths {
+        match (files_a.get(rel), files_b.get(rel)) {
+            (Some(path_a), Some(path_b)) => {
+                if file_bytes_equal(path_a, path_b).unwrap_or(false) {
+                    continue;
+                }
+                if semantic_only && is_source_path(path_a) && formatting_only_pair(path_a, path_b) {
+                    continue;
+                }
+                changes.push(TreeFileChange::Changed(
+                    rel.clone(),
+                    path_a.clone(),
+                    path_b.clone(),
+                ));
+            }
+            (None, Some(path_b)) => {
+                changes.push(TreeFileChange::Added(rel.clone(), path_b.clone()));
+            }
+            (Some(path_a), None) => {
+                changes.push(TreeFileChange::Removed(rel.clone(), path_a.clone()));
+            }
+            (None, None) => {}
+        }
+    }
+    Ok(changes)
+}
+
+/// Whether two source files differ only in comments or whitespace.
+fn formatting_only_pair(path_a: &Path, path_b: &Path) -> bool {
+    let (Ok(bytes_a), Ok(bytes_b)) = (fs::read(path_a), fs::read(path_b)) else {
+        return false;
+    };
+    Language::from_path(path_a).is_some_and(|lang| {
+        differs_only_in_comments_or_whitespace(
+            &String::from_utf8_lossy(&bytes_a),
+            &String::from_utf8_lossy(&bytes_b),
+            lang,
+        )
+    })
+}
+
+/// The tree-file changes in the `ASTChange` shape of the class-level directory diff.
+fn tree_changes_to_ast(changes: &[TreeFileChange]) -> Vec<ASTChange> {
+    changes
+        .iter()
+        .map(|change| match change {
+            TreeFileChange::Added(rel, path) => file_presence_change(ChangeType::Insert, rel, path),
+            TreeFileChange::Removed(rel, path) => {
+                file_presence_change(ChangeType::Delete, rel, path)
+            }
+            TreeFileChange::Changed(rel, path_a, path_b) => {
+                unreadable_pair_change(rel, path_a, path_b)
+            }
+        })
+        .collect()
+}
+
+/// A tree-file change as a file-level entry. No fingerprint is computed: the file is
+/// not parsed, only compared by bytes.
+fn tree_change_to_file_change(change: &TreeFileChange) -> FileLevelChange {
+    let (relative_path, change_type) = match change {
+        TreeFileChange::Added(rel, _) => (rel, ChangeType::Insert),
+        TreeFileChange::Removed(rel, _) => (rel, ChangeType::Delete),
+        TreeFileChange::Changed(rel, _, _) => (rel, ChangeType::Update),
+    };
+    FileLevelChange {
+        relative_path: relative_path.clone(),
+        change_type,
+        old_fingerprint: None,
+        new_fingerprint: None,
+        signature_changes: None,
+    }
 }
 
 /// Compute a structural fingerprint for a source file.
@@ -4193,6 +4406,18 @@ fn run_file_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Resul
         }
     }
 
+    // TRDD-ETIAOVBO: no source file changed, so compare the non-source files
+    // (Markdown, JSON, unknown extensions, ...); each differing file is one entry.
+    let mut fallback_granularity = None;
+    if !has_any_change {
+        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
+        if !extra.is_empty() {
+            file_changes.extend(extra.iter().map(tree_change_to_file_change));
+            fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
+            has_any_change = true;
+        }
+    }
+
     Ok(DiffReport {
         file_a: dir_a.display().to_string(),
         file_b: dir_b.display().to_string(),
@@ -4200,7 +4425,7 @@ fn run_file_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Resul
         changes: Vec::new(),
         summary: None,
         granularity: DiffGranularity::File,
-        fallback_granularity: None,
+        fallback_granularity,
         file_changes: Some(file_changes),
         module_changes: None,
         import_graph_summary: None,
@@ -4464,7 +4689,30 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Res
         modules_with_import_changes,
     };
 
-    let identical = module_changes.is_empty() && added_keys.is_empty() && removed_keys.is_empty();
+    let mut identical =
+        module_changes.is_empty() && added_keys.is_empty() && removed_keys.is_empty();
+
+    // TRDD-ETIAOVBO: the import graph and the source files show no change, so
+    // compare the non-source files (Markdown, JSON, unknown extensions, ...). Each
+    // differing file is a module change carrying a fingerprint-less file change.
+    let mut fallback_granularity = None;
+    if identical {
+        let extra = tree_file_changes(dir_a, dir_b, TreeScope::NonSource, semantic_only)?;
+        if !extra.is_empty() {
+            module_changes.extend(extra.iter().map(|c| {
+                let file_change = tree_change_to_file_change(c);
+                ModuleLevelChange {
+                    module_path: file_change.relative_path.clone(),
+                    change_type: file_change.change_type,
+                    imports_added: Vec::new(),
+                    imports_removed: Vec::new(),
+                    file_change: Some(file_change),
+                }
+            }));
+            fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
+            identical = false;
+        }
+    }
 
     Ok(DiffReport {
         file_a: dir_a.display().to_string(),
@@ -4473,7 +4721,7 @@ fn run_module_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Res
         changes: Vec::new(),
         summary: None,
         granularity: DiffGranularity::Module,
-        fallback_granularity: None,
+        fallback_granularity,
         file_changes: None,
         module_changes: Some(module_changes),
         import_graph_summary: Some(summary),
@@ -4623,7 +4871,7 @@ fn collect_arch_directories(root: &Path) -> Result<HashMap<String, String>> {
 }
 
 /// Run L8 architecture-level diff between two directories.
-fn run_arch_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
+fn run_arch_level_diff(dir_a: &Path, dir_b: &Path, semantic_only: bool) -> Result<DiffReport> {
     let dirs_a = collect_arch_directories(dir_a)?;
     let dirs_b = collect_arch_directories(dir_b)?;
 
@@ -4703,16 +4951,32 @@ fn run_arch_level_diff(dir_a: &Path, dir_b: &Path) -> Result<DiffReport> {
         stability_score,
     };
 
-    let identical = arch_changes.is_empty();
+    let mut identical = arch_changes.is_empty();
+
+    // TRDD-ETIAOVBO: the layers above say nothing about file contents, so when they
+    // show no change, compare every file of both trees (TreeScope::All). The
+    // differing files are listed in `changes`, as at class level.
+    let mut changes: Vec<ASTChange> = Vec::new();
+    let mut report_summary = None;
+    let mut fallback_granularity = None;
+    if identical {
+        let extra = tree_file_changes(dir_a, dir_b, TreeScope::All, semantic_only)?;
+        if !extra.is_empty() {
+            changes = tree_changes_to_ast(&extra);
+            report_summary = Some(summarize_changes(&changes));
+            fallback_granularity = Some(TREE_FILES_FALLBACK.to_string());
+            identical = false;
+        }
+    }
 
     Ok(DiffReport {
         file_a: dir_a.display().to_string(),
         file_b: dir_b.display().to_string(),
         identical,
-        changes: Vec::new(),
-        summary: None,
+        changes,
+        summary: report_summary,
         granularity: DiffGranularity::Architecture,
-        fallback_granularity: None,
+        fallback_granularity,
         file_changes: None,
         module_changes: None,
         import_graph_summary: None,

@@ -1197,9 +1197,11 @@ pub struct DiffReport {
     /// hunk; used for data/markup/text formats, files over 64 KB and files with more
     /// than 100 changed lines), `"token"` (the token-level diff, smaller code files
     /// with fewer changes) or `"bytes"` (bytes differ, no token or line change:
-    /// whitespace or line endings only). Absent when no fallback ran. A class-level
-    /// directory diff joins the distinct values of its files with a comma (for
-    /// example `"line,token"`). `granularity` keeps the value the user asked for.
+    /// whitespace or line endings only). A directory diff can report `"files"`: the only
+    /// differences are in files the level does not read, compared by path, size and
+    /// bytes. Absent when no fallback ran. A class-level directory diff joins the
+    /// distinct values of its files with a comma (for example `"line,token"`).
+    /// `granularity` keeps the value the user asked for.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fallback_granularity: Option<String>,
     /// L6: File-level structural changes (directory diff)

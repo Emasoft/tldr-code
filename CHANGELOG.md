@@ -838,6 +838,15 @@
   text mode prints `showing N of M references (raise -n)` when `--limit` (default 20) cut the
   list (its JSON already had `total_references`, `shown_references` and `truncated`).
 
+- **`tldr diff` on folders no longer says `identical: true` when other files differ**
+  (diff-directories-v1, TRDD-ETIAOVBO, `crates/tldr-cli/src/commands/remaining/diff.rs`). `-g class`,
+  `file` and `module` looked only at source files, and `-g architecture` only at layers. When the
+  level finds no change, the remaining files are now compared by path, size and bytes; each added,
+  removed or changed file is listed, with `fallback_granularity: "files"`. This reads every remaining
+  pair of equal size, build output included. Version-control data and tool caches (`.git`, `.hg`,
+  `.svn`, `.jj`, `.tldr`, `__pycache__`, `.DS_Store`) are ignored at every level. Not compared: broken
+  symlinks, and non-source files inside symlinked folders.
+
 - **`tldr diff` no longer reports differing files as `identical: true` (BEHAVIOUR CHANGE)**
   (diff-identical-v1, issue #32, `crates/tldr-cli/src/commands/remaining/diff.rs`,
   `crates/tldr-cli/src/commands/remaining/types.rs`). The function, statement and class
