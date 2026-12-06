@@ -882,6 +882,27 @@ pub fn format_todo_text(report: &TodoReport, truncated: bool, total_items: usize
 mod tests {
     use super::*;
 
+    /// TRDD-MYB7R6UC: a todo run whose only warning is a failed sub-analysis
+    /// skipped no file, so the text header says "Warnings: N", not "Files
+    /// skipped". No filesystem input reaches this line through the CLI today
+    /// (the sub-analyses never return `Err`, see
+    /// `analysis_failure_warning_tests`), so the formatter is pinned directly.
+    #[test]
+    fn text_says_warnings_not_files_skipped_when_no_file_was_skipped() {
+        let mut report = TodoReport::new("p");
+        report.warnings = vec!["complexity analysis failed: analysis error: boom".to_string()];
+        let text = format_todo_text(&report, false, 0);
+        assert!(text.contains("Warnings: 1"), "{text}");
+        assert!(text.contains("complexity analysis failed"), "{text}");
+        assert!(!text.contains("Files skipped"), "{text}");
+
+        // Control: with a file count the header is the file count.
+        report.files_skipped = 2;
+        let text = format_todo_text(&report, false, 0);
+        assert!(text.contains("Files skipped: 2 "), "{text}");
+        assert!(!text.contains("Warnings: 1"), "{text}");
+    }
+
     #[test]
     fn test_sub_analysis_from_str() {
         assert_eq!("dead".parse::<SubAnalysis>().unwrap(), SubAnalysis::Dead);

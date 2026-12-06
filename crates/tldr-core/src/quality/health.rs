@@ -588,6 +588,24 @@ impl HealthReport {
         };
         output.push_str(&dead_line);
 
+        // TRDD-MYB7R6UC: say so when an analysis skipped files (the JSON
+        // `details.<analysis>.files_skipped` / `warnings` name them). Absent
+        // when nothing was skipped.
+        let skipped: Vec<String> = self
+            .sub_results
+            .values()
+            .filter_map(|r| {
+                let n = r.details.as_ref()?.get("files_skipped")?.as_u64()?;
+                (n > 0).then(|| format!("{} {}", r.name, n))
+            })
+            .collect();
+        if !skipped.is_empty() {
+            output.push_str(&format!(
+                "Skipped:     files skipped by {} (see details)\n",
+                skipped.join(", ")
+            ));
+        }
+
         // Similarity (full mode only)
         if !self.quick_mode {
             if self.summary.similar_pairs > 0 {
@@ -749,7 +767,7 @@ pub fn run_health(
     };
 
     // Collect module infos for dead code analysis (needed alongside call graph)
-    let module_infos = collect_module_infos(path, detected_language);
+    let (module_infos, module_failures) = collect_module_infos(path, detected_language);
 
     // Step 4: Run sub-analyzers with timing and graceful error handling (T8)
 
@@ -770,7 +788,7 @@ pub fn run_health(
     report.add_sub_result(cohesion_result);
 
     // ----- DEAD CODE (always, uses refcount-based analysis) -----
-    let dead_result = if !module_infos.is_empty() {
+    let mut dead_result = if !module_infos.is_empty() {
         run_with_timing("dead", || {
             analyze_dead_code_with_refcount(
                 path,
@@ -782,6 +800,7 @@ pub fn run_health(
     } else {
         SubAnalysisResult::failure("dead", 0.0, "No module infos collected")
     };
+    annotate_dead_skipped(&mut dead_result, module_infos.len(), module_failures);
     report.add_sub_result(dead_result);
 
     // ----- MARTIN METRICS (always) -----
@@ -987,14 +1006,21 @@ fn count_source_files(path: &Path, language: Language) -> usize {
     count
 }
 
-/// Collect module infos for dead code analysis.
-fn collect_module_infos(path: &Path, language: Language) -> Vec<(PathBuf, ModuleInfo)> {
+/// Collect module infos for dead code analysis, plus the files whose extraction
+/// failed (TRDD-MYB7R6UC: they used to be dropped without a trace, so the dead
+/// code result silently covered fewer files).
+fn collect_module_infos(
+    path: &Path,
+    language: Language,
+) -> (Vec<(PathBuf, ModuleInfo)>, Vec<(PathBuf, String)>) {
     let mut module_infos: Vec<(PathBuf, ModuleInfo)> = Vec::new();
+    let mut failures: Vec<(PathBuf, String)> = Vec::new();
     let extensions = language.extensions();
 
     if path.is_file() {
-        if let Ok(info) = extract_file(path, path.parent()) {
-            module_infos.push((path.to_path_buf(), info));
+        match extract_file(path, path.parent()) {
+            Ok(info) => module_infos.push((path.to_path_buf(), info)),
+            Err(e) => failures.push((path.to_path_buf(), e.to_string())),
         }
     } else {
         // cross-cutting-and-clear-fix-bugs-v1 (P18.X4): JS/TS hint so
@@ -1005,8 +1031,9 @@ fn collect_module_infos(path: &Path, language: Language) -> Vec<(PathBuf, Module
                 if let Some(ext) = file_path.extension().and_then(|e| e.to_str()) {
                     let ext_with_dot = format!(".{}", ext);
                     if extensions.contains(&ext_with_dot.as_str()) {
-                        if let Ok(info) = extract_file(file_path, Some(path)) {
-                            module_infos.push((file_path.to_path_buf(), info));
+                        match extract_file(file_path, Some(path)) {
+                            Ok(info) => module_infos.push((file_path.to_path_buf(), info)),
+                            Err(e) => failures.push((file_path.to_path_buf(), e.to_string())),
                         }
                     }
                 }
@@ -1014,7 +1041,32 @@ fn collect_module_infos(path: &Path, language: Language) -> Vec<(PathBuf, Module
         }
     }
 
-    module_infos
+    (module_infos, failures)
+}
+
+/// Put the dead-code analysis's skipped files into its result: additive
+/// `files_skipped` and `warnings` in `details`, absent when nothing was
+/// skipped; when nothing could be analysed the failure text says so.
+fn annotate_dead_skipped(
+    result: &mut SubAnalysisResult,
+    analyzed: usize,
+    failures: Vec<(PathBuf, String)>,
+) {
+    if failures.is_empty() {
+        return;
+    }
+    let attempted = analyzed + failures.len();
+    let n = failures.len();
+    if analyzed == 0 {
+        result.error = Some(format!(
+            "No module infos collected (nothing was analyzed: {n} of {attempted} files failed)"
+        ));
+    }
+    let warnings = super::skipped_files::skipped_file_warnings("dead", attempted, failures);
+    if let Some(serde_json::Value::Object(map)) = result.details.as_mut() {
+        map.insert("files_skipped".to_string(), serde_json::json!(n));
+        map.insert("warnings".to_string(), serde_json::json!(warnings));
+    }
 }
 
 /// Aggregate summary metrics from sub-analysis results.

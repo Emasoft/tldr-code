@@ -252,8 +252,16 @@ pub async fn dead(
 
     let mut result = dead_code_analysis(&graph, &all_functions, entry_points.as_deref())
         .map_err(|e| HandlerError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    // TRDD-MYB7R6UC: same all-files-failed entry as `tldr dead`. `ir.files` holds
+    // only the files the builder could read, so "nothing analysed" is exact.
+    let analyzed_files = ir.files.len();
     result.files_skipped = ir.warnings.len();
     result.warnings = ir.warnings;
+    if let Some(header) =
+        tldr_core::analysis::dead::nothing_analyzed_warning(analyzed_files, &result.warnings)
+    {
+        result.warnings.insert(0, header);
+    }
 
     Ok(Json(DaemonResponse::ok(result)))
 }

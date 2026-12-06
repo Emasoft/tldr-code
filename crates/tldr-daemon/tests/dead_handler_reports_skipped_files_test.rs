@@ -177,3 +177,31 @@ async fn clean_project_reports_zero_skipped() {
         "no skipped files means no warnings"
     );
 }
+
+#[tokio::test]
+async fn every_file_unreadable_says_nothing_was_analyzed() {
+    // TRDD-MYB7R6UC: when the builder could read no file, the report must not
+    // look like a clean empty one. `ir.files` is empty and one warning exists.
+    let project = TempDir::new().expect("project tempdir");
+    write_unreadable_source(project.path());
+
+    let body = run_dead(project.path()).await;
+    let report = &body["result"];
+
+    assert_eq!(report["files_skipped"], 1, "{body}");
+    let warnings = report["warnings"].as_array().expect("warnings array");
+    let first = warnings
+        .first()
+        .and_then(|w| w.as_str())
+        .expect("first warning is a string");
+    assert!(
+        first.contains("dead: nothing was analyzed: 1 of 1 files failed"),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("unreadable.py"))),
+        "the skipped file must still be named: {warnings:?}"
+    );
+}

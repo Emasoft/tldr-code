@@ -2699,7 +2699,7 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     }
 
     if should_analyze_smell(smell_type, SmellType::LowCohesion) {
-        collect_low_cohesion_smells(path, suggest, &mut all_smells);
+        collect_low_cohesion_smells(path, suggest, &mut all_smells, &mut warnings);
     }
 
     let needs_coupling = should_analyze_smell(smell_type, SmellType::TightCoupling);
@@ -2736,7 +2736,7 @@ pub fn analyze_smells_aggregated_with_walker_opts(
     }
 
     if should_analyze_smell(smell_type, SmellType::HighCognitiveComplexity) {
-        collect_high_cognitive_smells(path, suggest, &mut all_smells);
+        collect_high_cognitive_smells(path, suggest, &mut all_smells, &mut warnings);
     }
 
     let inheritance_report = build_inheritance_report(path, needs_tier2);
@@ -2894,8 +2894,29 @@ fn build_shared_call_graph_ir(
     build_project_call_graph_v2(root_dir, config).ok()
 }
 
-fn collect_low_cohesion_smells(path: &Path, suggest: bool, all_smells: &mut Vec<SmellFinding>) {
+/// Name the analysis a lifted warning came from (TRDD-MYB7R6UC). The all-files-failed
+/// entry already starts with it and is kept as is; per-file entries get the prefix.
+/// Without this the smells report hid files that the cohesion or complexity
+/// pass skipped while its own scan read them.
+fn lift_analysis_warnings(analysis: &str, source: &[String], out: &mut Vec<String>) {
+    let prefix = format!("{analysis}: ");
+    out.extend(source.iter().map(|w| {
+        if w.starts_with(&prefix) {
+            w.clone()
+        } else {
+            format!("{prefix}{w}")
+        }
+    }));
+}
+
+fn collect_low_cohesion_smells(
+    path: &Path,
+    suggest: bool,
+    all_smells: &mut Vec<SmellFinding>,
+    warnings: &mut Vec<String>,
+) {
     if let Ok(cohesion_report) = crate::quality::cohesion::analyze_cohesion(path, None, 2) {
+        lift_analysis_warnings("cohesion", &cohesion_report.warnings, warnings);
         for class in &cohesion_report.classes {
             if class.lcom4 < 2 {
                 continue;
@@ -3034,7 +3055,12 @@ fn collect_code_clone_smells(path: &Path, suggest: bool, all_smells: &mut Vec<Sm
     }
 }
 
-fn collect_high_cognitive_smells(path: &Path, suggest: bool, all_smells: &mut Vec<SmellFinding>) {
+fn collect_high_cognitive_smells(
+    path: &Path,
+    suggest: bool,
+    all_smells: &mut Vec<SmellFinding>,
+    warnings: &mut Vec<String>,
+) {
     let complexity_options = crate::quality::complexity::ComplexityOptions {
         hotspot_threshold: 10,
         max_hotspots: 100,
@@ -3043,6 +3069,7 @@ fn collect_high_cognitive_smells(path: &Path, suggest: bool, all_smells: &mut Ve
     if let Ok(complexity_report) =
         crate::quality::complexity::analyze_complexity(path, None, Some(complexity_options))
     {
+        lift_analysis_warnings("complexity", &complexity_report.warnings, warnings);
         for func in &complexity_report.functions {
             if func.cognitive < 15 {
                 continue;

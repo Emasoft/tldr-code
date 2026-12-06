@@ -951,11 +951,21 @@
   likely cause of a hang seen in the test suite. For those folders it now skips that step, counts
   from the two files alone and says so in `call_graph_skipped`. `--timeout` is also checked right
   before that step.
+- **`health`, `smells --deep`, `cohesion` and the daemon `dead` route report skipped files**
+  (skipped-gaps-v1, TRDD-MYB7R6UC).
+  - `tldr health` counts and names the files its dead-code analysis could not read
+    (`details.dead.details.files_skipped` and `warnings`), says `nothing was analyzed` when all
+    failed, and prints a `Skipped:` line in text.
+  - `tldr smells --deep` lists files that its cohesion and complexity passes skipped. Those passes
+    cover every language in the folder, whatever `-l` says, and so do their warnings.
+  - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
+    next to the files that failed. The daemon `dead` route now says it too.
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for
   the one name. `tldr calls` output is byte-identical on three Rust trees and one Python tree;
-  `crates/tldr-core/src/callgraph` took 13 s instead of 37 s (debug build). Call graphs of large projects are still slow.
+  `crates/tldr-core/src/callgraph` took 13 s instead of 37 s (debug build).
+  Call graphs of large projects are still slow.
 - **`tldr whatbreaks` finds the importers of a Rust file** (whatbreaks-rust-v1, TRDD-PVG9CZPB,
   `crates/tldr-core/src/analysis/importers/rust_use.rs`). `mod x;` and `use` or inline paths through
   `crate::`, `self::`, `super::` or the library name now count; before, the answer was 0 importers.

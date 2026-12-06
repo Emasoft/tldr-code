@@ -155,3 +155,113 @@ fn todo_clean_run_has_no_skip_keys() {
     assert!(!obj.contains_key("files_skipped"), "{v}");
     assert!(!obj.contains_key("warnings"), "{v}");
 }
+
+/// Invalid UTF-8: complexity and smells read it lossily, cohesion cannot.
+const BAD_UTF8: &[u8] = b"class A:\n    def m(self):\n        return \"\x80\x81\"\n";
+
+#[test]
+fn cohesion_cli_failing_sources_next_to_pure_c_header_say_nothing_was_analyzed() {
+    // TRDD-MYB7R6UC: a header with no class stays C, no extractor: skipped on
+    // purpose, so it must not count as an attempt that succeeded.
+    let dir = fixture(&[("a.py", WIDE), ("b.py", WIDE), ("x.h", b"int f(void);\n")]);
+    let v = json_of(&["cohesion"], dir.path());
+    assert_eq!(v["files_skipped"], 2, "{v}");
+    let w = warnings_of(&v);
+    assert!(
+        has(&w, "cohesion: nothing was analyzed: 2 of 2 files failed"),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn health_json_and_text_name_files_the_dead_analysis_skipped() {
+    let dir = fixture(&[("good.py", GOOD), ("a.py", WIDE)]);
+    let v = json_of(&["health", "-l", "python"], dir.path());
+    let dead = &v["details"]["dead"]["details"];
+    assert_eq!(dead["files_skipped"], 1, "{v}");
+    let w = warnings_of(dead);
+    assert!(has(&w, "skipped ") && has(&w, "a.py"), "{w:?}");
+    let out = run(&["health", "-l", "python"], dir.path(), "text");
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        text.contains("Skipped:") && text.contains("dead 1"),
+        "{text}"
+    );
+}
+
+#[test]
+fn health_all_files_failed_says_nothing_was_analyzed_for_dead() {
+    let dir = fixture(&[("a.py", WIDE), ("b.py", WIDE)]);
+    let v = json_of(&["health", "-l", "python"], dir.path());
+    let error = v["details"]["dead"]["error"].as_str().unwrap_or_default();
+    assert!(
+        error.contains("nothing was analyzed: 2 of 2 files failed"),
+        "{v}"
+    );
+}
+
+#[test]
+fn health_clean_run_has_no_skipped_line_or_keys() {
+    let dir = fixture(&[("good.py", GOOD)]);
+    let v = json_of(&["health", "-l", "python"], dir.path());
+    assert!(
+        v["details"]["dead"]["details"]
+            .get("files_skipped")
+            .is_none(),
+        "{v}"
+    );
+    let out = run(&["health", "-l", "python"], dir.path(), "text");
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("Skipped:"));
+}
+
+#[test]
+fn smells_names_files_the_cohesion_pass_skipped() {
+    // Cohesion cannot read BAD_UTF8, the smells scan itself can: before the
+    // fix the report carried no warning at all.
+    let dir = fixture(&[("good.py", GOOD), ("a.py", BAD_UTF8)]);
+    // `--deep` is what runs the low-cohesion and cognitive-complexity passes.
+    let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
+    let w = warnings_of(&v);
+    assert!(
+        w.iter()
+            .any(|x| x.starts_with("cohesion: skipped ") && x.contains("a.py")),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn smells_clean_run_has_no_cohesion_warning() {
+    let dir = fixture(&[("good.py", GOOD)]);
+    let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
+    let w = warnings_of(&v);
+    assert!(
+        !w.iter()
+            .any(|x| x.starts_with("cohesion: ") || x.starts_with("complexity: ")),
+        "{w:?}"
+    );
+}
+
+#[test]
+fn smells_deep_lists_an_unreadable_file_once_per_pass_with_its_own_reason() {
+    // The base scan, the cohesion pass and the complexity pass each skip a
+    // UTF-16 file for their own reason; the report keeps one entry per pass
+    // (as `todo` does) instead of merging reasons.
+    let dir = fixture(&[("good.py", GOOD), ("m.py", WIDE)]);
+    let v = json_of(&["smells", "--deep", "-l", "python"], dir.path());
+    let w = warnings_of(&v);
+    assert!(
+        w.iter()
+            .any(|x| x.starts_with("Skipped ") && x.contains("m.py")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|x| x.starts_with("cohesion: skipped ") && x.contains("m.py")),
+        "{w:?}"
+    );
+    assert!(
+        w.iter()
+            .any(|x| x.starts_with("complexity: skipped ") && x.contains("m.py")),
+        "{w:?}"
+    );
+}

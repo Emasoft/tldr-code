@@ -409,14 +409,8 @@ fn analyze_file_cohesion(
     // extractor runs and the count agrees with the
     // `structure --lang cpp` / `interface` surfaces.
     if matches!(language, Language::C)
-        && file_path
-            .extension()
-            .and_then(|e| e.to_str())
-            .map(|e| e.eq_ignore_ascii_case("h") || e.eq_ignore_ascii_case("hpp"))
-            .unwrap_or(false)
-        && (source.contains("\nclass ")
-            || source.contains(" class ")
-            || source.contains("namespace "))
+        && is_header_extension(file_path)
+        && header_declares_classes(&source)
     {
         language = Language::Cpp;
     }
@@ -476,17 +470,35 @@ pub fn has_class_extractor(language: Language) -> bool {
 }
 
 /// Whether cohesion analysis applies to this file at all: its language has a
-/// class extractor. `.h`/`.hpp` count even though they map to C, because they
-/// are promoted to C++ when they declare classes.
+/// class extractor. A `.h`/`.hpp` maps to C but is promoted to C++ when it
+/// declares classes, so it counts only then (an unreadable header counts too:
+/// the analysis reports that as a failure, it is not a deliberate skip).
+///
+/// Cost: a header is read once here and once by the analysis; only the CLI
+/// folder loop calls this, and the read is not capped on purpose, because the
+/// promotion rule (`header_declares_classes`) looks at the whole file and a cap
+/// would classify differently from the analysis. A file changed between the two
+/// reads can at worst be mis-counted as attempted or skipped once.
 pub fn supports_cohesion_file(path: &Path) -> bool {
     match Language::from_path(path) {
-        Some(Language::C) => path
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| e.eq_ignore_ascii_case("h") || e.eq_ignore_ascii_case("hpp")),
+        Some(Language::C) => {
+            is_header_extension(path)
+                && std::fs::read_to_string(path).map_or(true, |s| header_declares_classes(&s))
+        }
         Some(language) => has_class_extractor(language),
         None => false,
     }
+}
+
+fn is_header_extension(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("h") || e.eq_ignore_ascii_case("hpp"))
+}
+
+/// A C header that declares classes or namespaces is C++ (BUG-P19-08).
+fn header_declares_classes(source: &str) -> bool {
+    source.contains("\nclass ") || source.contains(" class ") || source.contains("namespace ")
 }
 
 /// Extract classes from the AST based on language
