@@ -1,9 +1,9 @@
 ---
 trdd-id: EX9JW9O4
 title: Statement-granular PDG residue by node kind
-column: dev
+column: complete
 created: 2026-09-10T19:08:05+0200
-updated: 2026-12-06T23:14:53+0100
+updated: 2026-12-06T23:45:50+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -12,7 +12,7 @@ labels: [pdg, slicing, precision]
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T23:14:53+0100
-status: tasked
+status: archived
 ---
 
 TRDD-3TCJKGWM moved the PDG node unit from "one CFG block" to "one recorded statement span",
@@ -57,7 +57,7 @@ residue forward so each kind gets a deliberate decision instead of staying an un
 
 ## Acceptance
 
-- [ ] Each residue kind listed above either gets a recorded span (finer PDG node) or the card
+- [x] Each residue kind listed above either gets a recorded span (finer PDG node) or the card
   documents explicitly why it must stay per-line/whole-block, with a test pinning the chosen
   behavior for that kind (a red-then-green pair if a span is added, an explicit assertion of the
   current per-line/whole-span shape if left as documented residue).
@@ -67,3 +67,4 @@ residue forward so each kind gets a deliberate decision instead of staying an un
 ## Approval log
 
 - 2026-12-06T23:14:53+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-06T23:45:50+0100 — COMPLETE by main-agent@tldr-code. fixed in 856e686e.
