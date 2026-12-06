@@ -1,10 +1,10 @@
 ---
 trdd-id: 91K2JZVV
 title: A folder diff walks cross-linked folders once per route
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T21:33:03+0100
-updated: 2026-12-06T21:33:03+0100
+updated: 2026-12-06T21:51:55+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

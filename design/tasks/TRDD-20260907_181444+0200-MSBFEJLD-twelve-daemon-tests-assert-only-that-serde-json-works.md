@@ -1,13 +1,14 @@
 ---
 trdd-id: MSBFEJLD
 title: Twelve daemon tests assert only that serde_json parses a literal they just wrote
-column: backburner
+column: todo
 created: 2026-09-07T18:14:44+0200
-updated: 2026-09-07T18:14:44+0200
+updated: 2026-12-06T21:52:04+0100
 current-owner: unassigned
 task-type: bugfix
 min-approval-requirement: user
 labels: [tests, fake-tests, daemon]
+status: tasked
 ---
 
 # Twelve daemon tests assert only that serde_json parses a literal they just wrote
@@ -132,3 +133,7 @@ it over 1.
 Filed while settling the daemon coverage question on TRDD-O66FM8TN. Not fixed in that card's
 commits: it is a different defect, in a different file, and a twelve-test rewrite is not a side
 effect of a documentation correction.
+
+## Progress 2026-12-06
+
+- Commit c28357a7: eleven tests call the real router, one duplicate removed. daemon_tests 14 passed before (from an earlier run), 13 after, 2 ignored throughout. Open: the rename check of box 2, and whether any other daemon test asserts only its own literal (box 1).

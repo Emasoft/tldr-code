@@ -1,10 +1,10 @@
 ---
 trdd-id: QLCVHO8W
 title: Shebang detection of a named script is untested in MCP and the structure cache
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:23:47+0100
-updated: 2026-12-06T21:23:47+0100
+updated: 2026-12-06T21:51:55+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ TRDD-90PAM0Z3 was closed saying it is tested there. Those tests use a Python scr
 ## Approval log
 
 - 2026-12-06T21:23:47+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:51:55+0100 — COMPLETE by main-agent@tldr-code. Committed in c28357a7.
+
+## Acceptance checklist
+
+- [x] Commit c28357a7: the structure cache has a discriminating Bash test; for the MCP search tools a test shows that the language does not change the output
