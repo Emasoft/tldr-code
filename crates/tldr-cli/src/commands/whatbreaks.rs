@@ -57,8 +57,11 @@ pub struct WhatbreaksArgs {
     /// Target to analyze (function name, file path, or module name)
     pub target: String,
     /// Project root directory (default: the current directory). When PATH is
-    /// given, a file TARGET must lie inside it, else exit 2. PATH only checks
-    /// containment: a project marker (package.json, pyproject.toml, .git, ...)
+    /// given, a file TARGET must lie inside it, else exit 2. A relative file
+    /// TARGET names the file under the current directory if it exists, else
+    /// the one under PATH; when both exist and differ, the current directory
+    /// wins and one stderr note says so. PATH only checks containment: a
+    /// project marker (package.json, pyproject.toml, .git, ...)
     /// above PATH still sets the scanned root. When PATH is omitted and the
     /// file TARGET lies outside the current directory, the target's own
     /// project root (else its folder) is analyzed. A final root (the current
@@ -106,7 +109,7 @@ impl WhatbreaksArgs {
         // whatbreaks-root-v1 (issue #22): decide the root BEFORE any output,
         // so an unanswerable request (file target outside an explicit PATH)
         // exits 2 with nothing on stdout.
-        let resolved = self.resolve_root(&base)?;
+        let resolved = self.resolve_root(&base, quiet)?;
         if let Some(root) = &resolved.note_root {
             note_outside_cwd(&self.target, root, quiet);
         }
@@ -149,18 +152,30 @@ impl WhatbreaksArgs {
     }
 
     /// The existing FILE the target names, if any: absolute as written, or a
-    /// relative target resolved against PATH first, then the current
-    /// directory. `None` for function/module names and missing files.
-    fn existing_file_target(&self, base: &Path) -> Option<PathBuf> {
+    /// relative target taken from the current directory first, then from PATH
+    /// (whatbreaks-spelling-v1, TRDD-6Y60EWI2: `fx/b.ts fx` names the file
+    /// under the current directory, `b.ts fx` the one under PATH). When both
+    /// exist and are different files the current directory wins and one
+    /// stderr note says so. `None` for function/module names and missing
+    /// files.
+    fn existing_file_target(&self, base: &Path, quiet: bool) -> Option<PathBuf> {
         let target = Path::new(&self.target);
         if target.is_absolute() {
             return target.is_file().then(|| target.to_path_buf());
         }
+        let under_cwd = target.is_file().then(|| target.to_path_buf());
         let under_base = base.join(target);
-        if under_base.is_file() {
-            return Some(under_base);
+        let under_base = under_base.is_file().then_some(under_base);
+        match (under_cwd, under_base) {
+            (Some(cwd_file), Some(base_file)) => {
+                if !same_file(&cwd_file, &base_file) {
+                    note_two_files(&self.target, base, &cwd_file, quiet);
+                }
+                Some(cwd_file)
+            }
+            (Some(file), None) | (None, Some(file)) => Some(file),
+            (None, None) => None,
         }
-        target.is_file().then(|| target.to_path_buf())
     }
 
     /// whatbreaks-root-v1 (issue #22): pick the analysis root.
@@ -188,7 +203,7 @@ impl WhatbreaksArgs {
     /// PATH) is refused with exit 2 when it is the filesystem root, the home
     /// folder or a system temp folder, unless an explicit PATH names that
     /// folder itself; see [`Self::refuse_broad_root`].
-    fn resolve_root(&self, base: &Path) -> Result<Resolved> {
+    fn resolve_root(&self, base: &Path, quiet: bool) -> Result<Resolved> {
         let unchanged = |root: PathBuf| Resolved {
             root,
             target: self.target.clone(),
@@ -206,7 +221,7 @@ impl WhatbreaksArgs {
             self.refuse_broad_root(base, false)?;
             return Ok(unchanged(base.to_path_buf()));
         }
-        let Some(file) = self.existing_file_target(base) else {
+        let Some(file) = self.existing_file_target(base, quiet) else {
             self.refuse_broad_root(base, false)?;
             return Ok(unchanged(base.to_path_buf()));
         };
@@ -224,18 +239,24 @@ impl WhatbreaksArgs {
             .as_ref()
             .is_some_and(|spelled| spelled.starts_with(&canon_base));
         if canon_file.starts_with(&canon_base) || spelled_inside {
-            let (root, from_marker) = self.analysis_root(base);
+            let (root, from_marker) = self.analysis_root(base, &file);
             self.refuse_broad_root(&root, from_marker)?;
             // whatbreaks-importers-v1: a marker root above the cwd (or PATH)
             // makes a relative spelling relative to the wrong folder; pass the
             // file by its absolute path then (canonical folder, own name: a
             // symlink keeps its name), so the analysis finds the file and not
             // a same-named one under the root.
-            let same_file = root
+            // whatbreaks-spelling-v1 (TRDD-6Y60EWI2): the same goes for a
+            // relative root other than `.` (PATH `fx`): the core joins the
+            // target onto the root again when it reports change-impact
+            // (`fx/fx/b.ts`), so every spelling reaches it in the one
+            // absolute form.
+            let typed_form_works = root
                 .join(&self.target)
                 .canonicalize()
-                .is_ok_and(|joined| joined == canon_file);
-            if same_file || Path::new(&self.target).is_absolute() {
+                .is_ok_and(|joined| joined == canon_file)
+                && (root.is_absolute() || root == Path::new("."));
+            if typed_form_works || Path::new(&self.target).is_absolute() {
                 return Ok(unchanged(root));
             }
             return Ok(Resolved {
@@ -307,21 +328,17 @@ impl WhatbreaksArgs {
     /// doc-target-whatbreaks-v1: the directory the analysis walks for a file
     /// target inside `base`, and whether a project marker chose it.
     ///
-    /// When `target` resolves to an EXISTING FILE (absolute, or relative to
-    /// `base`), the walk is scoped to that file's marker-based project root
+    /// `file` is the existing file the target names, already resolved by
+    /// [`Self::existing_file_target`] (whatbreaks-spelling-v1: from the
+    /// current directory or from PATH, never joined onto `base` again). The
+    /// walk is scoped to that file's marker-based project root
     /// (`explain_project_root_marker`, the same detection `explain`/`impact`
-    /// use). When no project marker exists in any ancestor — or the target is
-    /// not an existing file (function/module names) — `base` is kept, so
-    /// pre-fix behavior is byte-identical for those cases. PATH only checks
+    /// use). When no project marker exists in any ancestor `base` is kept, so
+    /// pre-fix behavior is byte-identical for that case. PATH only checks
     /// containment: a marker above PATH still sets the root.
-    fn analysis_root(&self, base: &Path) -> (PathBuf, bool) {
-        let target_path = if Path::new(&self.target).is_absolute() {
-            PathBuf::from(&self.target)
-        } else {
-            base.join(&self.target)
-        };
-        if target_path.is_file() {
-            if let Some(root) = explain_project_root_marker(&target_path) {
+    fn analysis_root(&self, base: &Path, file: &Path) -> (PathBuf, bool) {
+        if file.is_file() {
+            if let Some(root) = explain_project_root_marker(file) {
                 return (root, true);
             }
         }
@@ -389,6 +406,31 @@ fn note_outside_cwd(target: &str, root: &Path, quiet: bool) {
         "note: '{}' is outside the current directory; analyzing {} (pass PATH to choose another root)",
         target,
         root.display()
+    );
+}
+
+/// Two spellings name the same file (canonical forms, so symlinks and
+/// `/tmp` versus `/private/tmp` agree). An unresolvable one is never equal.
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (a.canonicalize(), b.canonicalize()) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    }
+}
+
+/// whatbreaks-spelling-v1 (TRDD-6Y60EWI2): one stderr line when a relative
+/// target names a file under the current directory AND a different one under
+/// PATH; the current directory wins. Silent under `--quiet` and
+/// `TLDR_QUIET`, like `note_outside_cwd`.
+fn note_two_files(target: &str, base: &Path, chosen: &Path, quiet: bool) {
+    if quiet || std::env::var_os("TLDR_QUIET").is_some() {
+        return;
+    }
+    eprintln!(
+        "note: '{}' names a file under the current directory ({}) and a different one under PATH ({}); using the one under the current directory",
+        target,
+        chosen.display(),
+        base.join(target).display()
     );
 }
 

@@ -228,7 +228,13 @@ tldr hubs src/ --threshold 0.6
    - File → importers + change-impact (reported as skipped for a document
      file, which has no call graph). For TypeScript, JavaScript and Python files,
      each relative import is resolved to the file it names, dynamic `import("./x")`
-     included. Not found: tsconfig path aliases and package `exports` maps
+     included. Other TypeScript and JavaScript imports are resolved through
+     `tsconfig.json`/`jsconfig.json` (`baseUrl`, `paths`, relative `extends`) and through the
+     names of packages inside the analyzed folder (`exports`, else `module`/`main`). Not found:
+     package-style `extends`, `exports` arrays and conditions other than
+     `import`/`require`/`default`/`types`, package.json `imports`, and importers outside the
+     analyzed folder: the root is the file's nearest marker, so other packages of a monorepo
+     are not searched
    - Module → importers
 
 **Which folder is analyzed (PATH):**
@@ -243,6 +249,8 @@ tldr hubs src/ --threshold 0.6
 - PATH given: the file target must lie inside it. A file outside PATH is a
   usage error: exit code 2, message on stderr, nothing on stdout. Pass a PATH
   that contains the file, or omit PATH. An explicit `.` counts as given.
+  A relative file target is the one under the current directory if it exists, else the
+  one under PATH; if both exist and differ, a `note:` line on stderr says which was used.
   PATH only checks containment: a project marker above PATH still sets the
   scanned root (PATH is not necessarily the folder that is walked), so importers
   outside PATH are still found.

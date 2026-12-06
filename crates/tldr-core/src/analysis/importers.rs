@@ -19,6 +19,8 @@ use crate::types::{IgnoreSpec, ImportInfo, ImporterInfo, ImportersReport, Langua
 use crate::TldrResult;
 use rayon::prelude::*;
 
+mod ts_alias;
+
 /// PERF-2: below this many files the parallel fan-out costs more than it
 /// saves; keep the sequential scan (same convention as deps.rs /
 /// arch_rules.rs / references.rs).
@@ -183,13 +185,20 @@ fn find_importers_impl(
 /// counted only when it lands on `target_file`; matching its spelling against
 /// the root-relative dotted `module` name (what [`find_importers`] does) can
 /// neither find `./lib` for `src.lib` nor tell two same-named files apart.
-/// Non-relative imports still go through `module_matches` with `module`, and
-/// every other language is exactly [`find_importers`].
 ///
-/// Resolution is lexical (the file system is probed only to confirm a folder
-/// index match): the root and the target are canonicalized once, so `/tmp` versus `/private/tmp` or a
-/// symlinked folder cannot make the two spellings disagree. tsconfig path
-/// aliases and package `exports` maps are not resolved.
+/// Non-relative TypeScript / JavaScript imports that a tsconfig `baseUrl` /
+/// `paths` alias or a workspace package name (package.json `name` inside the
+/// root; `exports`, else `module` / `main`) resolves to an existing file are
+/// decided the same way: counted only when that file is the target, never by
+/// name (whatbreaks-aliases-v1, TRDD-EC868AMY; see `ts_alias` for the rules and
+/// what stays unsupported). Any other non-relative import still goes through
+/// `module_matches` with `module`, and every other language is exactly
+/// [`find_importers`].
+///
+/// Resolution is lexical (the file system is probed only to confirm a file or
+/// folder index): the root and the target are canonicalized once, so `/tmp`
+/// versus `/private/tmp` or a symlinked folder cannot make the two spellings
+/// disagree.
 pub fn find_importers_of_file(
     root: &Path,
     target_file: &Path,
@@ -218,6 +227,10 @@ struct FileTarget {
     targets: Vec<PathBuf>,
     /// Python src layout: the module name without its leading `src.`.
     alt_module: Option<String>,
+    /// tsconfig path aliases and workspace packages (TypeScript / JavaScript
+    /// non-relative imports); shared by the rayon workers, reads each config
+    /// once.
+    ts: ts_alias::TsResolver,
 }
 
 /// Absolute form of `p` without touching the file system beyond the cwd.
@@ -303,11 +316,15 @@ impl FileTarget {
                     && !root_canon.join("src").join("__init__.py").is_file()
             })
             .map(str::to_string);
+        // whatbreaks-aliases-v1 (TRDD-EC868AMY): lazy, nothing is read until a
+        // non-relative TypeScript / JavaScript import is looked up.
+        let ts = ts_alias::TsResolver::new(root_canon.clone());
         Self {
             root_raw: root.to_path_buf(),
             root_canon,
             targets,
             alt_module,
+            ts,
         }
     }
 
@@ -322,6 +339,34 @@ impl FileTarget {
 
     fn is_target(&self, candidate: &Path) -> bool {
         self.targets.iter().any(|t| t == candidate)
+    }
+
+    /// whatbreaks-aliases-v1 (TRDD-EC868AMY): `Some(true/false)` when a
+    /// NON-relative TypeScript / JavaScript `import` resolves, through a
+    /// tsconfig alias or a workspace package, to an existing file: whether
+    /// one of the files it resolves to is the target (an import that lands on
+    /// another file is `Some(false)`, so the name match never counts it).
+    /// `None` when nothing resolves, which keeps the module-name match.
+    fn alias_import_hit(
+        &self,
+        file_path: &Path,
+        import: &ImportInfo,
+        language: Language,
+    ) -> Option<bool> {
+        if !matches!(language, Language::TypeScript | Language::JavaScript) {
+            return None;
+        }
+        let spec = import.module.replace('\\', "/");
+        let found = self.ts.resolve(&self.importer_dir(file_path), &spec);
+        if found.is_empty() {
+            return None;
+        }
+        Some(found.iter().any(|file| {
+            self.is_target(file)
+                || file
+                    .canonicalize()
+                    .is_ok_and(|canon| self.is_target(&canon))
+        }))
     }
 
     /// `Some(true/false)` when `import` is RELATIVE for `language`: whether
@@ -482,6 +527,27 @@ fn find_import_in_file(
                 let query = relative_import_line_query(import, language);
                 let (line_number, import_statement) =
                     find_import_line(&lines, &query, import.is_from, language);
+                return Ok(Some(ImporterInfo {
+                    file: file_path.to_path_buf(),
+                    line: line_number,
+                    import_statement,
+                }));
+            }
+        }
+        // whatbreaks-aliases-v1 (TRDD-EC868AMY): a NON-relative TypeScript /
+        // JavaScript import that a tsconfig alias or a workspace package
+        // resolves to an existing file is decided by that file, not by name:
+        // landing on another file is not an import of the target. Anything
+        // that does not resolve falls through to the module match below.
+        if let Some(ft) = file_target {
+            if let Some(hit) = ft.alias_import_hit(file_path, import, language) {
+                if !hit {
+                    continue;
+                }
+                let content = std::fs::read_to_string(file_path)?;
+                let lines: Vec<&str> = content.lines().collect();
+                let (line_number, import_statement) =
+                    find_import_line(&lines, &import.module, import.is_from, language);
                 return Ok(Some(ImporterInfo {
                     file: file_path.to_path_buf(),
                     line: line_number,

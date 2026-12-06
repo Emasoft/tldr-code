@@ -933,6 +933,16 @@
   now search it, as `--regex` does. A named file that is binary or unreadable is reported in
   `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
   it gets function cards. Directory searches are unchanged.
+- **`tldr whatbreaks <file>`: path aliases, and one answer for every spelling of the file**
+  (whatbreaks-aliases-v1, TRDD-EC868AMY; whatbreaks-spelling-v1, TRDD-6Y60EWI2,
+  `crates/tldr-core/src/analysis/importers.rs`, `crates/tldr-core/src/analysis/importers/ts_alias.rs`,
+  `crates/tldr-cli/src/commands/whatbreaks.rs`).
+  - TypeScript and JavaScript importers that use a `tsconfig.json`/`jsconfig.json` alias, or their own
+    package's name, are found. An alias that resolves to another file no longer counts by name.
+  - `fx/b.ts fx`, `b.ts fx` and the absolute path give the same root and importers. **Changed:** a
+    relative target that exists both in the current directory and under PATH is now the first one
+    (exit 2 if that lies outside PATH), and with a relative PATH other than `.` the reported
+    `target` is absolute.
 - **`tldr coupling FILE_A FILE_B` no longer scans the home folder, a temp folder or `/`**
   (coupling-broad-root-v1, TRDD-0M2P188T, `crates/tldr-cli/src/commands/patterns/coupling.rs`).
   Pair mode built a call graph over the folder shared by the two files, however broad, which is the
