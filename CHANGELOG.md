@@ -963,6 +963,8 @@
     folder's project; the root now comes from the file's real location.
   - Imported JS/TS `const`, `let` and `var` bindings resolve, and a name in an import spread over
     several lines gets the import-only answer (JS/TS and Python).
+  - A Python name bound by one import no longer resolves through another import that renames the
+    same name (TRDD-P72XSG3J).
   - Python imports spread over several lines, continued with a backslash or renamed with `as` are
     followed to the local module (TRDD-8XWHD7JZ).
   - `--workspace=false` without `--project` follows no imports, as its help says.

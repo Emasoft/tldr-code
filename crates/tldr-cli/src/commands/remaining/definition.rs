@@ -4289,13 +4289,10 @@ fn resolve_cross_file_python(
     depth: usize,
 ) -> RemainingResult<Option<DefinitionResult>> {
     let source = fs::read_to_string(current_file).map_err(RemainingError::Io)?;
-    let imports = extract_imports(&source);
+    // The statement that binds the name first, whole-module entries last.
+    let imports = python_import_candidates(extract_imports(&source), symbol);
 
-    for (module_path, imported_names) in imports {
-        // `from m import far as f` brings `f` in: look `far` up in `m`.
-        let Some(target) = python_followed_name(&imported_names, symbol) else {
-            continue;
-        };
+    for (module_path, target) in imports {
         if let Some(resolved_path) = resolve_module_path(&module_path, current_file, project_root) {
             if resolved_path.exists() {
                 let module_source =
@@ -4345,14 +4342,12 @@ fn resolve_python_relative_imports(
     let Some(dir) = current_file.parent() else {
         return Ok(None);
     };
-    for (module_path, imported_names) in extract_imports(&source) {
+    // The statement that binds the name first, whole-module entries last.
+    let imports = python_import_candidates(extract_imports(&source), symbol);
+    for (module_path, target) in imports {
         if !module_path.starts_with('.') {
             continue;
         }
-        // `from .m import far as f` brings `f` in: look `far` up in `.m`.
-        let Some(target) = python_followed_name(&imported_names, symbol) else {
-            continue;
-        };
         // The root argument is unused for relative modules.
         let Some(resolved) = resolve_module_path(&module_path, current_file, dir) else {
             continue;
@@ -5011,21 +5006,35 @@ fn extract_imports(source: &str) -> Vec<(String, Vec<(String, String)>)> {
     imports
 }
 
-/// The name to look up in an imported module for `symbol`, given the names
-/// one import statement binds: the original name of the entry that binds
-/// `symbol` (so `from .m import far as f` looks up `far` for `f`), else the
-/// entry spelled `symbol`. An entry with no names stands for the whole module
-/// and looks up `symbol` itself. `None` when the statement does not bring
-/// `symbol` in.
-fn python_followed_name(names: &[(String, String)], symbol: &str) -> Option<String> {
-    if names.is_empty() {
-        return Some(symbol.to_string());
+/// The `(module, name to look up)` pairs through which `symbol` may come in,
+/// in the order to try them (TRDD-8XWHD7JZ): first every statement that
+/// binds `symbol` explicitly, with the ORIGINAL name of that binding (so
+/// `from .m import far as f` looks up `far` for `f`); then the entries that
+/// stand for a whole module (`import x`, `from m import *`), which look up
+/// `symbol` itself; last, as a last resort, a statement that only spells
+/// `symbol` as the original name of an alias (`far` in `from .a import far
+/// as f`), so go-to-definition on that token in the import line still
+/// answers. An explicit binding therefore beats an earlier star import or an
+/// earlier alias of the same original name.
+fn python_import_candidates(
+    imports: Vec<(String, Vec<(String, String)>)>,
+    symbol: &str,
+) -> Vec<(String, String)> {
+    let mut explicit = Vec::new();
+    let mut whole_module = Vec::new();
+    let mut original_only = Vec::new();
+    for (module, names) in imports {
+        if names.is_empty() {
+            whole_module.push((module, symbol.to_string()));
+        } else if let Some((original, _)) = names.iter().find(|(_, bound)| bound == symbol) {
+            explicit.push((module, original.clone()));
+        } else if names.iter().any(|(original, _)| original == symbol) {
+            original_only.push((module, symbol.to_string()));
+        }
     }
-    names
-        .iter()
-        .find(|(_, bound)| bound == symbol)
-        .or_else(|| names.iter().find(|(original, _)| original == symbol))
-        .map(|(original, _)| original.clone())
+    explicit.extend(whole_module);
+    explicit.extend(original_only);
+    explicit
 }
 
 /// Resolve a module path to a file path
@@ -5327,11 +5336,25 @@ from . import types
             ]
         );
         assert_eq!(imports[2], ("os.path".to_string(), Vec::new()));
+        let pairs = |symbol: &str| python_import_candidates(imports.clone(), symbol);
+        let whole = |symbol: &str| ("os.path".to_string(), symbol.to_string());
+        // The alias binds `x` for `b`, ahead of the whole-module entry; the
+        // original name `b` is not bound by that statement.
         assert_eq!(
-            python_followed_name(&imports[0].1, "x"),
-            Some("b".to_string())
+            pairs("x"),
+            vec![(".m".to_string(), "b".to_string()), whole("x")]
         );
-        assert_eq!(python_followed_name(&imports[0].1, "zzz"), None);
+        // `b` is only the original name of the alias: a last resort, after the
+        // whole-module entry.
+        assert_eq!(
+            pairs("b"),
+            vec![whole("b"), (".m".to_string(), "b".to_string())]
+        );
+        assert_eq!(
+            pairs("c"),
+            vec![(".m".to_string(), "c".to_string()), whole("c")]
+        );
+        assert_eq!(pairs("zzz"), vec![whole("zzz")]);
     }
 
     #[test]

@@ -1231,3 +1231,87 @@ fn python_multi_line_absolute_import_resolves_with_a_marker() {
     assert!(def_file(&v).ends_with("pkg/m.py"), "{v}");
     assert_eq!(def_line(&v), 4, "{v}");
 }
+
+// TRDD-8XWHD7JZ follow-up: the statement that binds the name wins; an alias
+// of the same original name, or a star import, in an earlier statement must
+// not decide the answer.
+fn check_explicit_binding_wins(first: &str) {
+    for with_marker in [false, true] {
+        let tmp = TempDir::new().expect("tempdir");
+        if with_marker {
+            fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+        }
+        write(tmp.path(), "pkg/a.py", "def far():\n    return 1\n");
+        write(tmp.path(), "pkg/b.py", "# b\ndef far():\n    return 2\n");
+        let app_body = format!("{first}from .b import far\n\nfar()\n");
+        write(tmp.path(), "pkg/app.py", &app_body);
+        let call_line = app_body.lines().count() as u32;
+        let app = tmp.path().join("pkg/app.py");
+        let app_s = app.display().to_string();
+        let ctx = format!("{first:?} marker={with_marker}");
+        let v = json_ok(&["definition", "--symbol", "far", "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/b.py"), "{ctx}: {v}");
+        assert_eq!(def_line(&v), 2, "{ctx}: {v}");
+        let v = position(&app, call_line, 0);
+        assert!(def_file(&v).ends_with("pkg/b.py"), "{ctx}: {v}");
+        assert_eq!(def_line(&v), 2, "{ctx}: {v}");
+    }
+}
+
+#[test]
+fn python_explicit_binding_beats_an_earlier_one_line_alias() {
+    check_explicit_binding_wins("from .a import far as f\n");
+}
+
+#[test]
+fn python_explicit_binding_beats_an_earlier_multi_line_alias() {
+    check_explicit_binding_wins("from .a import (\n    far as f,\n)\n");
+}
+
+#[test]
+fn python_explicit_binding_beats_an_earlier_star_import() {
+    check_explicit_binding_wins("from .a import *\n");
+}
+
+// With no statement binding the name, a star import still brings it in.
+#[test]
+fn python_star_import_still_resolves_when_nothing_binds_the_name() {
+    for with_marker in [false, true] {
+        let tmp = TempDir::new().expect("tempdir");
+        if with_marker {
+            fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+        }
+        write(tmp.path(), "pkg/a.py", "def far():\n    return 1\n");
+        write(tmp.path(), "pkg/app.py", "from .a import *\n\nfar()\n");
+        let app = tmp.path().join("pkg/app.py");
+        let app_s = app.display().to_string();
+        let v = json_ok(&["definition", "--symbol", "far", "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/a.py"), "{with_marker}: {v}");
+        let v = position(&app, 3, 0);
+        assert!(def_file(&v).ends_with("pkg/a.py"), "{with_marker}: {v}");
+    }
+}
+
+// The original name of an alias is not bound by that statement.
+#[test]
+fn python_alias_original_name_is_a_last_resort() {
+    for with_marker in [false, true] {
+        let tmp = TempDir::new().expect("tempdir");
+        if with_marker {
+            fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+        }
+        write(tmp.path(), "pkg/a.py", "def far():\n    return 1\n");
+        write(tmp.path(), "pkg/app.py", "from .a import far as f\n\nf()\n");
+        let app = tmp.path().join("pkg/app.py");
+        let app_s = app.display().to_string();
+        let ctx = format!("marker={with_marker}");
+        let v = json_ok(&["definition", "--symbol", "f", "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/a.py"), "{ctx}: {v}");
+        // Go-to-definition on the original name inside the import line.
+        let v = position(&app, 1, 15);
+        assert!(def_file(&v).ends_with("pkg/a.py"), "{ctx}: {v}");
+        assert_eq!(def_line(&v), 1, "{ctx}: {v}");
+        let v = json_ok(&["definition", "--symbol", "far", "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/a.py"), "{ctx}: {v}");
+    }
+}
