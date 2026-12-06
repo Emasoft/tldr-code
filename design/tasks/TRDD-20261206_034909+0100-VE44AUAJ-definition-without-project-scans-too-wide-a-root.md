@@ -1,10 +1,10 @@
 ---
 trdd-id: VE44AUAJ
 title: Definition without project scans too wide a root
-column: backburner
+column: dev
 status: tasked
 created: 2026-12-06T03:49:09+0100
-updated: 2026-12-06T03:49:09+0100
+updated: 2026-12-06T19:51:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

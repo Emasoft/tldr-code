@@ -1,10 +1,10 @@
 ---
 trdd-id: W1K1JKFY
 title: All-languages regex search may show callers from another language and builds a needless call graph
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T18:05:27+0100
-updated: 2026-12-06T19:39:05+0100
+updated: 2026-12-06T19:52:53+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T18:05:27+0100
+implementation-commits: [04cf4eb8]
 ---
 
 # All-languages regex search may show callers from another language and builds a needless call graph
@@ -23,13 +24,14 @@ Follow-up to issue #18 (36a07368, TRDD-Z7CK9I4C). Both points are inferred from 
 
 ## Acceptance checklist
 
-- [ ] Mixed-language test with the call graph on: no card shows callers from another language
-- [ ] A run whose cards are all module cards does not build the call graph
-- [ ] --hybrid scope and lint checked
+- [x] Mixed-language test with the call graph on: no card shows callers from another language
+- [x] A run whose cards are all module cards does not build the call graph
+- [x] --hybrid scope and lint checked
 
 ## Approval log
 
 - 2026-12-06T18:05:27+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T19:52:53+0100 — COMPLETE by main-agent@tldr-code. Fixed in 04cf4eb8; search and hybrid suites pass.
 
 ## Decisions
 

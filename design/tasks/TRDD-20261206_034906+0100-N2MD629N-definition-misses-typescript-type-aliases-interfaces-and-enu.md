@@ -1,10 +1,10 @@
 ---
 trdd-id: N2MD629N
 title: Definition misses TypeScript type aliases interfaces and enums
-column: backburner
+column: dev
 status: tasked
 created: 2026-12-06T03:49:06+0100
-updated: 2026-12-06T03:49:06+0100
+updated: 2026-12-06T19:51:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

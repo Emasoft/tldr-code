@@ -1,10 +1,10 @@
 ---
 trdd-id: N0U5G9BD
 title: whatbreaks misses some importers and reports a wrong line for re-exports
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T19:36:25+0100
-updated: 2026-12-06T19:40:55+0100
+updated: 2026-12-06T19:51:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

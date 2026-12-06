@@ -1,10 +1,10 @@
 ---
 trdd-id: ETIAOVBO
 title: diff on directories can report identical when Markdown, JSON or YAML files differ
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T18:57:45+0100
-updated: 2026-12-06T19:05:13+0100
+updated: 2026-12-06T19:51:48+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

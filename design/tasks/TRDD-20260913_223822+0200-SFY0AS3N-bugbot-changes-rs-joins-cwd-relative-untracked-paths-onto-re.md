@@ -1,9 +1,9 @@
 ---
 trdd-id: SFY0AS3N
 title: bugbot changes.rs joins cwd-relative untracked paths onto repo_root
-column: todo
+column: dev
 created: 2026-09-13T22:38:22+0200
-updated: 2026-09-13T22:38:22+0200
+updated: 2026-12-06T19:51:48+0100
 current-owner: emanuelesabetta
 created-by: emanuelesabetta
 task-type: bugfix
@@ -14,6 +14,7 @@ mandated-by: none
 approved: true
 approval-judge: emanuelesabetta
 approval-datetime: 2026-09-13T22:38:22+0200
+status: tasked
 ---
 
 # bugbot changes.rs joins cwd-relative untracked paths onto repo_root

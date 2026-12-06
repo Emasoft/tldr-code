@@ -1,9 +1,9 @@
 ---
 trdd-id: M2MUQ7QH
 title: bugbot check --staged doubles the project path when run from a crate dir
-column: todo
+column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-09-13T21:23:38+0200
+updated: 2026-12-06T19:51:48+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -12,6 +12,7 @@ labels: [cli, paths, bugbot]
 implementation-commits: [7d6a2bb, a17e57b, b76490e]
 
 
+status: tasked
 ---
 
 # bugbot check --staged doubles the project path when run from a crate dir
