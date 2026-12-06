@@ -1,0 +1,26 @@
+---
+trdd-id: S9RDV4P2
+title: The secrets scan never opens dotenv files
+column: todo
+status: tasked
+created: 2026-12-07T00:11:22+0100
+updated: 2026-12-07T00:11:22+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-07T00:11:22+0100
+---
+
+# The secrets scan never opens dotenv files
+
+scan_secrets (crates/tldr-core/src/security/secrets.rs) filters by Path::extension, which is None for .env and is 'local' for .env.local, so neither is ever scanned in a folder. Reproduced 2026-12-07 through tldr_secrets: the same synthetic key is found in x.env, not in .env, .env.local or Dockerfile.
+
+## Approval log
+
+- 2026-12-07T00:11:22+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
