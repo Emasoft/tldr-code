@@ -4,7 +4,7 @@ title: Clippy on test targets fails on older lints
 column: backburner
 status: tasked
 created: 2026-12-06T11:04:01+0100
-updated: 2026-12-06T11:04:01+0100
+updated: 2026-12-06T13:20:25+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ cargo clippy -p tldr-cli --tests -- -D warnings exits 101 on lints that predate 
 ## Approval log
 
 - 2026-12-06T11:04:01+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Open
+
+2026-12-06: `cargo clippy -p tldr-core --tests -- -D warnings` is red too (exit 101), all pre-existing per git blame: tests/large_file_accuracy_v1.rs:27 manual is_multiple_of; tests/yaml_vendored_grammar_v1.rs:78-82 useless format!; tests/element_extraction_v1.rs:44 doc_lazy_continuation; src/search/enriched.rs:2111 int_plus_one (23dddba1); src/ast/csvscan.rs:1030,1034 needless_lifetimes; src/ast/extractor.rs:5735 write_with_newline. `RUSTDOCFLAGS=-D warnings cargo doc -p tldr-core` also fails crate-wide (broken intra-doc links, unclosed HTML tags, e.g. enriched.rs:179,181 from d64deada).
