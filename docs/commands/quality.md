@@ -373,3 +373,7 @@ tldr coupling src/module_a.py src/module_b.py
 # Cycles only
 tldr coupling src/ --cycles-only
 ```
+
+Pair mode also builds a call graph over the folder that holds both files. When that folder is
+`/`, the home folder or a system temp folder, the call graph is skipped and the counts come from
+the two files alone; `call_graph_skipped` (JSON) or a `Note:` line (text) says so.

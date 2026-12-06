@@ -1577,6 +1577,33 @@ fn augment_with_project_call_graph(
     }
 }
 
+/// Why the project call-graph augmentation must not run, if it must not:
+/// the deepest common ancestor of the two files is a broad root (filesystem
+/// root, home folder, system temp folder). Same predicate as `whatbreaks`.
+fn broad_common_root_reason(user_path_a: &Path, user_path_b: &Path) -> Option<String> {
+    let canon_a = std::fs::canonicalize(user_path_a).unwrap_or_else(|_| user_path_a.to_path_buf());
+    let canon_b = std::fs::canonicalize(user_path_b).unwrap_or_else(|_| user_path_b.to_path_buf());
+    let root = common_ancestor(&canon_a, &canon_b)?;
+    let kind = crate::commands::whatbreaks::broad_root_kind(&root)?;
+    Some(format!(
+        "the two files share only {} ({}); counts come from the two files alone, \
+         cross-file edges such as inherited or indirect calls are not included",
+        kind,
+        root.display()
+    ))
+}
+
+/// Pair-mode JSON: the report plus an additive `call_graph_skipped` field,
+/// present only when the call-graph phase was skipped, so output for an
+/// ordinary pair is byte-identical to the bare report.
+#[derive(serde::Serialize)]
+struct PairOutput<'a> {
+    #[serde(flatten)]
+    report: &'a CouplingReport,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    call_graph_skipped: Option<&'a str>,
+}
+
 /// Find the deepest directory ancestor common to both paths. Returns
 /// `None` if no common ancestor exists.
 fn common_ancestor(a: &Path, b: &Path) -> Option<PathBuf> {
@@ -1898,7 +1925,7 @@ fn run_pair_mode(args: &CouplingArgs, format: OutputFormat) -> Result<()> {
             verdict: CouplingVerdict::VeryHigh,
         };
 
-        output_pair_report(&report, format)?;
+        output_pair_report(&report, None, format)?;
         return Ok(());
     }
 
@@ -1931,13 +1958,29 @@ fn run_pair_mode(args: &CouplingArgs, format: OutputFormat) -> Result<()> {
     // graph for edges between the two specific files. This restores
     // parity with `tldr calls` for inheritance-driven coupling
     // (Flask → sansio.App, OwnerController → Owner, etc.).
-    augment_with_project_call_graph(
-        &args.path_a,
-        path_b_ref,
-        &mut a_to_b,
-        &mut b_to_a,
-        args.lang,
-    );
+    // coupling-broad-root-v1: a common ancestor that is the filesystem root,
+    // the home folder or a system temp folder holds unrelated projects (two
+    // fixtures in two temp folders share the temp folder itself), so a call
+    // graph over it reads everything in it and can run for minutes. Skip the
+    // augmentation there and say so in the report, never silently.
+    let call_graph_skipped = broad_common_root_reason(&args.path_a, path_b_ref);
+    if call_graph_skipped.is_none() {
+        // `--timeout` is only checked between phases, not inside the call
+        // graph build; check it once right before that phase starts.
+        if start.elapsed() > timeout {
+            return Err(PatternsError::Timeout {
+                timeout_secs: args.timeout,
+            }
+            .into());
+        }
+        augment_with_project_call_graph(
+            &args.path_a,
+            path_b_ref,
+            &mut a_to_b,
+            &mut b_to_a,
+            args.lang,
+        );
+    }
 
     // Compute coupling score
     let total_calls = a_to_b.count.saturating_add(b_to_a.count);
@@ -1960,7 +2003,7 @@ fn run_pair_mode(args: &CouplingArgs, format: OutputFormat) -> Result<()> {
         verdict,
     };
 
-    output_pair_report(&report, format)?;
+    output_pair_report(&report, call_graph_skipped.as_deref(), format)?;
 
     Ok(())
 }
@@ -2061,17 +2104,31 @@ fn output_project_report_with_martin(
 }
 
 /// Output the pair-mode report in the specified format.
-fn output_pair_report(report: &CouplingReport, format: OutputFormat) -> Result<()> {
+fn output_pair_report(
+    report: &CouplingReport,
+    call_graph_skipped: Option<&str>,
+    format: OutputFormat,
+) -> Result<()> {
     match format {
         OutputFormat::Text => {
             println!("{}", format_coupling_text(report));
+            // coupling-broad-root-v1: never silent about a skipped phase.
+            if let Some(reason) = call_graph_skipped {
+                println!("\nNote: cross-file call graph skipped: {}", reason);
+            }
         }
         OutputFormat::Compact => {
-            let json = serde_json::to_string(report)?;
+            let json = serde_json::to_string(&PairOutput {
+                report,
+                call_graph_skipped,
+            })?;
             println!("{}", json);
         }
         _ => {
-            let json = serde_json::to_string_pretty(report)?;
+            let json = serde_json::to_string_pretty(&PairOutput {
+                report,
+                call_graph_skipped,
+            })?;
             println!("{}", json);
         }
     }

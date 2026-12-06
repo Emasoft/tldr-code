@@ -933,6 +933,12 @@
   now search it, as `--regex` does. A named file that is binary or unreadable is reported in
   `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
   it gets function cards. Directory searches are unchanged.
+- **`tldr coupling FILE_A FILE_B` no longer scans the home folder, a temp folder or `/`**
+  (coupling-broad-root-v1, TRDD-0M2P188T, `crates/tldr-cli/src/commands/patterns/coupling.rs`).
+  Pair mode built a call graph over the folder shared by the two files, however broad, which is the
+  likely cause of a hang seen in the test suite. For those folders it now skips that step, counts
+  from the two files alone and says so in `call_graph_skipped`. `--timeout` is also checked right
+  before that step.
 - **`tldr diff`: plain text, CSV, TSV and log files, and symlinks** (diff-gaps-v1, TRDD-DTRI819U,
   `crates/tldr-cli/src/commands/remaining/diff.rs`).
   - Two `.txt`, `.csv`, `.tsv` or `.log` files failed with "Unsupported language" at `-g function`,

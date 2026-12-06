@@ -56,6 +56,7 @@ fn run_json(args: &[&str]) -> Value {
         .args(args)
         .args(["--format", "json", "-q"])
         .output()
+        // ubs:ignore - test helper: a failed spawn must fail the test
         .unwrap_or_else(|e| panic!("spawn {:?}: {}", args, e));
     assert!(
         out.status.success(),
@@ -64,6 +65,7 @@ fn run_json(args: &[&str]) -> Value {
         String::from_utf8_lossy(&out.stderr)
     );
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
+        // ubs:ignore - test helper: unreadable JSON must fail the test
         panic!(
             "tldr {:?} JSON parse failed: {}\nstdout={}",
             args,
@@ -320,7 +322,20 @@ fn coupling_path_preserves_user_supplied() {
     let file_b = build_tmp_path_fixture_b("coupling_b");
     let a_str = file_a.to_str().unwrap().to_string();
     let b_str = file_b.to_str().unwrap().to_string();
-    let v = run_json(&["coupling", &a_str, &b_str]);
+    // TRDD-0M2P188T: the two fixtures live in two folders under /tmp, so
+    // their common folder is the system temp folder. Bound the child by wall
+    // clock so a recurrence of the call-graph hang fails instead of stalling.
+    let out = tldr_cmd()
+        .args(["coupling", &a_str, &b_str, "--format", "json", "-q"])
+        .timeout(std::time::Duration::from_secs(120))
+        .output()
+        .expect("tldr coupling must finish within 120 s");
+    assert!(
+        out.status.success(),
+        "tldr coupling failed: stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let v: Value = serde_json::from_slice(&out.stdout).expect("coupling JSON");
     let pa = v
         .get("path_a")
         .and_then(|x| x.as_str())
