@@ -1,9 +1,9 @@
 ---
 trdd-id: RUN1K583
 title: Decide which tldrignore governs when bugbot project is a repo subdirectory
-column: todo
+column: dev
 created: 2026-09-13T18:32:28+0200
-updated: 2026-09-13T18:34:59+0200
+updated: 2026-12-06T23:14:54+0100
 current-owner: emanuelesabetta
 created-by: emanuelesabetta
 task-type: spike
@@ -14,6 +14,7 @@ mandated-by: none
 approved: true
 approval-judge: emanuelesabetta
 approval-datetime: 2026-09-13T18:32:28+0200
+status: tasked
 ---
 
 # Decide which tldrignore governs when bugbot project is a repo subdirectory
@@ -74,3 +75,4 @@ SCOPE QUALIFIER on the line above, and it is load-bearing: this is a PUBLISHED C
 
 - 2026-09-13T18:32:28+0200 — MANDATE issued by emanuelesabetta (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-09-13T18:34:59+0200 — column → todo. Not deferred -- the semantic is ALREADY SHIPPING in three unpushed commits, so backburner asserted something false about live behaviour
+- 2026-12-06T23:14:54+0100 — column → dev by main-agent@tldr-code. assigned to a worker
