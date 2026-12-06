@@ -16,6 +16,68 @@ use crate::TldrResult;
 use super::language_profile::{entrypoint_candidates, is_noise_dir};
 use super::types::ResolvedPackage;
 
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// Private empty working directory for a python3 child; removed on drop.
+struct IsolatedDir(PathBuf);
+
+impl Drop for IsolatedDir {
+    fn drop(&mut self) {
+        // Best effort: the dir is empty unless python wrote into it.
+        let _ = std::fs::remove_dir(&self.0);
+    }
+}
+
+static ISOLATED_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Build a `python3` command that cannot import modules planted in the
+/// caller's current directory.
+///
+/// WHY: `python3 -c` puts the current directory first on `sys.path`, so
+/// running tldr inside an untrusted checkout containing e.g. `json.py` would
+/// execute that file on `import json`. Running from a fresh, empty, private
+/// directory plus `PYTHONSAFEPATH=1` (honoured on Python 3.11+) closes that.
+/// Trade-off (accepted): an uninstalled package that only lives in the
+/// caller's cwd is no longer found.
+///
+/// The returned guard must outlive the child process; its Drop removes the
+/// directory on every path, errors included.
+fn isolated_python3() -> TldrResult<(Command, IsolatedDir)> {
+    let base = std::env::temp_dir();
+    let pid = std::process::id();
+    for _ in 0..8 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let n = ISOLATED_DIR_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let dir = base.join(format!("tldr-py-{}-{}-{}", pid, nanos, n));
+        // create_dir (never create_dir_all): fails if the name already exists,
+        // so we never adopt a directory someone else pre-created.
+        match std::fs::create_dir(&dir) {
+            Ok(()) => {
+                let guard = IsolatedDir(dir);
+                let mut cmd = Command::new("python3");
+                cmd.current_dir(&guard.0).env("PYTHONSAFEPATH", "1");
+                return Ok((cmd, guard));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => {
+                return Err(TldrError::parse_error(
+                    PathBuf::new(),
+                    None,
+                    format!("Failed to create isolated python3 directory: {}", e),
+                ));
+            }
+        }
+    }
+    Err(TldrError::parse_error(
+        PathBuf::new(),
+        None,
+        "Failed to create isolated python3 directory: name collisions".to_string(),
+    ))
+}
+
 /// Resolve a Python package name to its source directory.
 ///
 /// Uses `python3 -c "import <pkg>; print(<pkg>.__file__)"` to find the
@@ -37,12 +99,12 @@ pub fn resolve_python_package(package_name: &str) -> TldrResult<ResolvedPackage>
         ));
     }
 
-    let output = Command::new("python3")
+    // Name is passed as argv[1] so it never becomes Python source.
+    let (mut cmd, _py_guard) = isolated_python3()?;
+    let output = cmd
         .arg("-c")
-        .arg(format!(
-            "import {pkg}; print({pkg}.__file__)",
-            pkg = package_name
-        ))
+        .arg("import importlib, sys; m = importlib.import_module(sys.argv[1]); print(m.__file__)")
+        .arg(package_name)
         .output()
         .map_err(|e| {
             TldrError::parse_error(
@@ -73,9 +135,12 @@ pub fn resolve_python_package(package_name: &str) -> TldrResult<ResolvedPackage>
         }
 
         // Check if the module can be imported at all (maybe __file__ failed but import works)
-        let import_check = Command::new("python3")
+        // Name is passed as argv[1] so it never becomes Python source.
+        let (mut check_cmd, _check_guard) = isolated_python3()?;
+        let import_check = check_cmd
             .arg("-c")
-            .arg(format!("import {}", package_name))
+            .arg("import importlib, sys; importlib.import_module(sys.argv[1])")
+            .arg(package_name)
             .output();
 
         if let Ok(check_output) = import_check {
@@ -1070,11 +1135,7 @@ fn has_python_source(root_dir: &Path, _package_name: &str, init_file: &Path) -> 
     }
 
     // If it's a single .py file
-    if init_file.extension().and_then(|e| e.to_str()) == Some("py") {
-        return true;
-    }
-
-    false
+    init_file.extension().and_then(|e| e.to_str()) == Some("py")
 }
 
 /// Extract `__all__` names from a Python `__init__.py` file.
@@ -1229,14 +1290,14 @@ pub fn introspect_builtin_module(module_name: &str) -> TldrResult<Vec<String>> {
         ));
     }
 
-    let script = format!(
-        "import {mod}\nfor name in dir({mod}):\n    if not name.startswith('_'):\n        print(name)",
-        mod = module_name
-    );
+    // The module name is passed as argv[1] so it never becomes Python source.
+    let script = "import importlib, sys\nm = importlib.import_module(sys.argv[1])\nfor name in dir(m):\n    if not name.startswith('_'):\n        print(name)";
 
-    let output = Command::new("python3")
+    let (mut cmd, _py_guard) = isolated_python3()?;
+    let output = cmd
         .arg("-c")
-        .arg(&script)
+        .arg(script)
+        .arg(module_name)
         .output()
         .map_err(|e| {
             TldrError::parse_error(
@@ -2411,5 +2472,97 @@ def foo(): pass
             result.is_err(),
             "introspect_builtin_module should fail for non-existent modules"
         );
+    }
+
+    fn python3_available() -> bool {
+        Command::new("python3")
+            .arg("--version")
+            .output()
+            .map(|o| o.status.success())
+            .unwrap_or(false)
+    }
+
+    #[test]
+    fn test_isolated_python3_dir_is_empty_and_removed_on_drop() {
+        let (cmd, guard) = isolated_python3().expect("helper should succeed");
+        let dir = guard.0.clone();
+        assert!(dir.is_dir(), "isolated dir should exist");
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "isolated dir should be empty"
+        );
+        assert_eq!(cmd.get_current_dir(), Some(dir.as_path()));
+        drop(guard);
+        assert!(!dir.exists(), "isolated dir should be removed on drop");
+    }
+
+    #[test]
+    fn test_isolated_python3_dirs_are_unique() {
+        let (_c1, g1) = isolated_python3().unwrap();
+        let (_c2, g2) = isolated_python3().unwrap();
+        assert_ne!(g1.0, g2.0);
+    }
+
+    #[test]
+    fn test_isolated_python3_sys_path_excludes_caller_cwd() {
+        if !python3_available() {
+            return;
+        }
+        let process_cwd = std::env::current_dir().unwrap();
+        let (mut cmd, guard) = isolated_python3().unwrap();
+        let out = cmd
+            .arg("-c")
+            .arg(
+                "import sys; print(sys.path[0]); \
+                 print(sys.version_info >= (3, 11))",
+            )
+            .output()
+            .expect("python3 should run");
+        assert!(out.status.success());
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        let mut lines = stdout.lines();
+        let first = lines.next().unwrap_or("");
+        let is_311 = lines.next().unwrap_or("") == "True";
+        assert_ne!(
+            Path::new(first),
+            process_cwd.as_path(),
+            "sys.path[0] must not be the caller's cwd"
+        );
+        if is_311 {
+            assert_ne!(
+                Path::new(first),
+                guard.0.as_path(),
+                "with PYTHONSAFEPATH sys.path[0] must not be the cwd"
+            );
+            assert_ne!(first, "", "with PYTHONSAFEPATH sys.path[0] must not be ''");
+        }
+    }
+
+    #[test]
+    fn test_isolated_python3_ignores_planted_module_in_cwd() {
+        if !python3_available() {
+            return;
+        }
+        let (mut cmd, guard) = isolated_python3().unwrap();
+        let planted = guard.0.join("json.py");
+        std::fs::write(&planted, "print('SHADOWED')\n").unwrap();
+        let out = cmd
+            .arg("-c")
+            .arg("import sys, json; print(json.__file__); print(sys.version_info >= (3, 11))")
+            .output()
+            .expect("python3 should run");
+        // Remove the plant so the guard's remove_dir can succeed.
+        let _ = std::fs::remove_file(&planted);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        if stdout.lines().last() == Some("True") {
+            assert!(out.status.success());
+            assert!(
+                !stdout.contains("SHADOWED"),
+                "planted json.py must not run: {}",
+                stdout
+            );
+            assert!(!stdout.contains(&*guard.0.to_string_lossy()));
+        }
     }
 }
