@@ -940,6 +940,8 @@
     folder's project; the root now comes from the file's real location.
   - Imported JS/TS `const`, `let` and `var` bindings resolve, and a name in an import spread over
     several lines gets the import-only answer (JS/TS and Python).
+  - Python imports spread over several lines, continued with a backslash or renamed with `as` are
+    followed to the local module (TRDD-8XWHD7JZ).
   - `--workspace=false` without `--project` follows no imports, as its help says.
   - A not-found error says when an auto-detected root (home, temp, `/`) was not searched.
 - **MCP and the daemon report a named file that could not be searched**
@@ -952,7 +954,7 @@
 - **`tldr definition` parses fewer files when it walks the project** (definition-fixes-v1,
   `crates/tldr-cli/src/commands/remaining/definition.rs`). A file whose text does not contain the
   name is not parsed.
-- **`tldr vuln FILE` on a language it does not cover** (`crates/tldr-cli/src/commands/vuln.rs`).
+- **`tldr vuln FILE` on a language it does not cover** (`crates/tldr-cli/src/commands/remaining/vuln.rs`).
   The error suggested `--lang json` for a JSON file, which finds nothing; it now asks for a source
   file or a source language.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**

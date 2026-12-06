@@ -1140,3 +1140,94 @@ fn walk_prefers_the_real_definition_over_a_value_binding() {
     let v = position(&tmp.path().join("m.ts"), 1, 0);
     assert!(def_file(&v).ends_with("z.ts"), "{v}");
 }
+
+// TRDD-8XWHD7JZ: Python imports spread over several lines, with aliases,
+// comments, a trailing comma and a backslash continuation, next to one-line
+// imports, followed to the local module.
+const PY_M: &str = "def far():\n    return 1\n\ndef near():\n    return 2\n\ndef third():\n    return 3\n\ndef fourth():\n    return 4\n\ndef fifth():\n    return 5\n";
+
+const PY_APP: &str = "from .m import (\n    far,  # comment\n    near as n,\n)\nfrom .m import third\nfrom .m import \\\n    fourth, \\\n    fifth as f5\n\nfar()\nn()\nthird()\nfourth()\nf5()\n";
+
+// (bound name in app.py, line of its call in app.py, definition line in m.py)
+const PY_CASES: [(&str, u32, u64); 5] = [
+    ("far", 10, 1),
+    ("n", 11, 4),
+    ("third", 12, 7),
+    ("fourth", 13, 10),
+    ("f5", 14, 13),
+];
+
+fn py_fixture(with_marker: bool) -> TempDir {
+    let tmp = TempDir::new().expect("tempdir");
+    if with_marker {
+        fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    }
+    write(tmp.path(), "pkg/m.py", PY_M);
+    write(tmp.path(), "pkg/app.py", PY_APP);
+    tmp
+}
+
+fn check_py_cases(tmp: &TempDir) {
+    let app = tmp.path().join("pkg/app.py");
+    let app_s = app.display().to_string();
+    for (name, call_line, def_line_no) in PY_CASES {
+        let v = json_ok(&["definition", "--symbol", name, "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/m.py"), "{name}: {v}");
+        assert_eq!(def_line(&v), def_line_no, "{name}: {v}");
+        assert!(v.get("import_only").is_none(), "{name}: {v}");
+        let v = position(&app, call_line, 0);
+        assert!(def_file(&v).ends_with("pkg/m.py"), "{name}: {v}");
+        assert_eq!(def_line(&v), def_line_no, "{name}: {v}");
+        assert!(v.get("import_only").is_none(), "{name}: {v}");
+    }
+}
+
+#[test]
+fn python_multi_line_relative_imports_resolve_without_a_marker() {
+    check_py_cases(&py_fixture(false));
+}
+
+#[test]
+fn python_multi_line_relative_imports_resolve_with_a_marker() {
+    check_py_cases(&py_fixture(true));
+}
+
+#[test]
+fn python_multi_line_import_chain_and_parent_package_resolve() {
+    for with_marker in [false, true] {
+        let tmp = TempDir::new().expect("tempdir");
+        if with_marker {
+            fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+        }
+        write(tmp.path(), "pkg/m.py", PY_M);
+        write(tmp.path(), "pkg/m2.py", "from .m import (\n    far\n)\n");
+        write(
+            tmp.path(),
+            "pkg/sub/app.py",
+            "from ..m2 import (\n    far,\n)\n\nfar()\n",
+        );
+        let app = tmp.path().join("pkg/sub/app.py");
+        let app_s = app.display().to_string();
+        let v = json_ok(&["definition", "--symbol", "far", "--file", &app_s]);
+        assert!(def_file(&v).ends_with("pkg/m.py"), "{with_marker}: {v}");
+        let v = position(&app, 5, 0);
+        assert!(def_file(&v).ends_with("pkg/m.py"), "{with_marker}: {v}");
+        assert_eq!(def_line(&v), 1, "{with_marker}: {v}");
+    }
+}
+
+#[test]
+fn python_multi_line_absolute_import_resolves_with_a_marker() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(tmp.path(), "pkg/m.py", PY_M);
+    write(
+        tmp.path(),
+        "app.py",
+        "from pkg.m import (\n    near as n,\n    far,\n)\n\nn()\n",
+    );
+    let app = tmp.path().join("app.py");
+    let v = position(&app, 6, 0);
+    assert!(def_file(&v).ends_with("pkg/m.py"), "{v}");
+    assert_eq!(def_line(&v), 4, "{v}");
+}

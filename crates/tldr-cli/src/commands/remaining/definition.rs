@@ -4292,35 +4292,30 @@ fn resolve_cross_file_python(
     let imports = extract_imports(&source);
 
     for (module_path, imported_names) in imports {
-        let is_imported = imported_names.is_empty() || imported_names.contains(&symbol.to_string());
+        // `from m import far as f` brings `f` in: look `far` up in `m`.
+        let Some(target) = python_followed_name(&imported_names, symbol) else {
+            continue;
+        };
+        if let Some(resolved_path) = resolve_module_path(&module_path, current_file, project_root) {
+            if resolved_path.exists() {
+                let module_source =
+                    fs::read_to_string(&resolved_path).map_err(RemainingError::Io)?;
 
-        if is_imported {
-            if let Some(resolved_path) =
-                resolve_module_path(&module_path, current_file, project_root)
-            {
-                if resolved_path.exists() {
-                    let module_source =
-                        fs::read_to_string(&resolved_path).map_err(RemainingError::Io)?;
+                if let Some(result) =
+                    find_symbol_in_file(&target, &resolved_path, &module_source, Language::Python)?
+                {
+                    return Ok(Some(result));
+                }
 
-                    if let Some(result) = find_symbol_in_file(
-                        symbol,
-                        &resolved_path,
-                        &module_source,
-                        Language::Python,
-                    )? {
-                        return Ok(Some(result));
-                    }
-
-                    if let Some(result) = resolve_cross_file(
-                        symbol,
-                        &resolved_path,
-                        project_root,
-                        Language::Python,
-                        detector,
-                        depth + 1,
-                    )? {
-                        return Ok(Some(result));
-                    }
+                if let Some(result) = resolve_cross_file(
+                    &target,
+                    &resolved_path,
+                    project_root,
+                    Language::Python,
+                    detector,
+                    depth + 1,
+                )? {
+                    return Ok(Some(result));
                 }
             }
         }
@@ -4354,9 +4349,10 @@ fn resolve_python_relative_imports(
         if !module_path.starts_with('.') {
             continue;
         }
-        if !(imported_names.is_empty() || imported_names.iter().any(|n| n == symbol)) {
+        // `from .m import far as f` brings `f` in: look `far` up in `.m`.
+        let Some(target) = python_followed_name(&imported_names, symbol) else {
             continue;
-        }
+        };
         // The root argument is unused for relative modules.
         let Some(resolved) = resolve_module_path(&module_path, current_file, dir) else {
             continue;
@@ -4365,12 +4361,12 @@ fn resolve_python_relative_imports(
             continue;
         };
         if let Some(found) =
-            find_symbol_in_file(symbol, &resolved, &module_source, Language::Python)?
+            find_symbol_in_file(&target, &resolved, &module_source, Language::Python)?
         {
             return Ok(Some(found));
         }
         if let Some(found) =
-            resolve_python_relative_imports(symbol, &resolved, detector, depth + 1)?
+            resolve_python_relative_imports(&target, &resolved, detector, depth + 1)?
         {
             return Ok(Some(found));
         }
@@ -4954,37 +4950,82 @@ fn resolve_jslike_chain(
     Ok(None)
 }
 
-/// Extract import statements from source code
-fn extract_imports(source: &str) -> Vec<(String, Vec<String>)> {
-    let mut imports = Vec::new();
+/// The `(original, bound)` names of one Python import name node: a plain
+/// `dotted_name` binds itself, `X as Y` binds `Y` for `X`.
+fn py_import_name(node: Node, src: &[u8]) -> Option<(String, String)> {
+    if node.kind() == "aliased_import" {
+        let name = node.child_by_field_name("name")?.utf8_text(src).ok()?;
+        let alias = node.child_by_field_name("alias")?.utf8_text(src).ok()?;
+        return Some((name.to_string(), alias.to_string()));
+    }
+    let text = node.utf8_text(src).ok()?.to_string();
+    Some((text.clone(), text))
+}
 
-    for line in source.lines() {
-        let line = line.trim();
-        if line.starts_with("from ") {
-            if let Some(import_idx) = line.find(" import ") {
-                let module = &line[5..import_idx];
-                let names_str = &line[import_idx + 8..];
-                let names: Vec<String> = names_str
-                    .split(',')
-                    .map(|s| {
-                        s.trim()
-                            .split(" as ")
-                            .next()
-                            .unwrap_or("")
-                            .trim()
-                            .to_string()
-                    })
-                    .filter(|s| !s.is_empty() && s != "*")
+/// Extract the import statements of a Python source from its parse tree, in
+/// document order, as `(module, [(original name, bound name)])`. Read from
+/// the tree, so parenthesised lists over several lines, comments, a trailing
+/// comma, a backslash continuation and `X as Y` need no line scanning
+/// (TRDD-8XWHD7JZ). `import a.b as c` gives module `a.b` and no names, like
+/// `from m import *`: an entry with no names stands for the whole module.
+/// A relative module keeps its leading dots (`.m`, `..pkg.mod`, `.`).
+fn extract_imports(source: &str) -> Vec<(String, Vec<(String, String)>)> {
+    let Ok(tree) = PARSER_POOL.parse(source, Language::Python) else {
+        return Vec::new();
+    };
+    let src = source.as_bytes();
+    let mut imports = Vec::new();
+    let mut stack = vec![tree.root_node()];
+    while let Some(node) = stack.pop() {
+        match node.kind() {
+            "import_from_statement" => {
+                let module: String = node
+                    .child_by_field_name("module_name")
+                    .and_then(|m| m.utf8_text(src).ok())
+                    .unwrap_or("")
+                    .chars()
+                    .filter(|c| !c.is_whitespace())
                     .collect();
-                imports.push((module.trim().to_string(), names));
+                let mut cursor = node.walk();
+                let names: Vec<(String, String)> = node
+                    .children_by_field_name("name", &mut cursor)
+                    .filter_map(|n| py_import_name(n, src))
+                    .collect();
+                imports.push((module, names));
             }
-        } else if let Some(module) = line.strip_prefix("import ") {
-            let module = module.split(" as ").next().unwrap_or(module).trim();
-            imports.push((module.to_string(), Vec::new()));
+            "import_statement" => {
+                let mut cursor = node.walk();
+                for n in node.children_by_field_name("name", &mut cursor) {
+                    if let Some((module, _)) = py_import_name(n, src) {
+                        imports.push((module, Vec::new()));
+                    }
+                }
+            }
+            _ => {
+                let mut cursor = node.walk();
+                let children: Vec<Node> = node.children(&mut cursor).collect();
+                stack.extend(children.into_iter().rev());
+            }
         }
     }
-
     imports
+}
+
+/// The name to look up in an imported module for `symbol`, given the names
+/// one import statement binds: the original name of the entry that binds
+/// `symbol` (so `from .m import far as f` looks up `far` for `f`), else the
+/// entry spelled `symbol`. An entry with no names stands for the whole module
+/// and looks up `symbol` itself. `None` when the statement does not bring
+/// `symbol` in.
+fn python_followed_name(names: &[(String, String)], symbol: &str) -> Option<String> {
+    if names.is_empty() {
+        return Some(symbol.to_string());
+    }
+    names
+        .iter()
+        .find(|(_, bound)| bound == symbol)
+        .or_else(|| names.iter().find(|(original, _)| original == symbol))
+        .map(|(original, _)| original.clone())
 }
 
 /// Resolve a module path to a file path
@@ -5229,13 +5270,14 @@ import json
 import re as regex
 "#;
         let imports = extract_imports(source);
+        let has = |i: usize, name: &str| imports[i].1.iter().any(|(n, _)| n == name);
 
         assert_eq!(imports.len(), 4);
         assert_eq!(imports[0].0, "os");
-        assert!(imports[0].1.contains(&"path".to_string()));
-        assert!(imports[0].1.contains(&"getcwd".to_string()));
+        assert!(has(0, "path"));
+        assert!(has(0, "getcwd"));
         assert_eq!(imports[1].0, "sys");
-        assert!(imports[1].1.contains(&"argv".to_string()));
+        assert!(has(1, "argv"));
         assert_eq!(imports[2].0, "json");
         assert_eq!(imports[3].0, "re");
     }
@@ -5249,18 +5291,47 @@ from ._utils import FLAG_NEEDS_VALUE
 from . import types
 "#;
         let imports = extract_imports(source);
+        let has = |i: usize, name: &str| imports[i].1.iter().any(|(n, _)| n == name);
 
         assert_eq!(imports.len(), 4);
         // Relative imports should preserve the dot prefix
         assert_eq!(imports[0].0, ".utils");
-        assert!(imports[0].1.contains(&"echo".to_string()));
-        assert!(imports[0].1.contains(&"make_str".to_string()));
+        assert!(has(0, "echo"));
+        assert!(has(0, "make_str"));
         assert_eq!(imports[1].0, ".exceptions");
-        assert!(imports[1].1.contains(&"Abort".to_string()));
+        assert!(has(1, "Abort"));
         assert_eq!(imports[2].0, "._utils");
-        assert!(imports[2].1.contains(&"FLAG_NEEDS_VALUE".to_string()));
+        assert!(has(2, "FLAG_NEEDS_VALUE"));
         assert_eq!(imports[3].0, ".");
-        assert!(imports[3].1.contains(&"types".to_string()));
+        assert!(has(3, "types"));
+    }
+
+    #[test]
+    fn test_extract_imports_multi_line_alias_and_continuation() {
+        let source = "from .m import (\n    a,  # c\n    b as x,\n)\nfrom .m import \\\n    c, \\\n    d as y\nimport os.path as p\n";
+        let imports = extract_imports(source);
+        assert_eq!(imports.len(), 3);
+        assert_eq!(imports[0].0, ".m");
+        assert_eq!(
+            imports[0].1,
+            vec![
+                ("a".to_string(), "a".to_string()),
+                ("b".to_string(), "x".to_string())
+            ]
+        );
+        assert_eq!(
+            imports[1].1,
+            vec![
+                ("c".to_string(), "c".to_string()),
+                ("d".to_string(), "y".to_string())
+            ]
+        );
+        assert_eq!(imports[2], ("os.path".to_string(), Vec::new()));
+        assert_eq!(
+            python_followed_name(&imports[0].1, "x"),
+            Some("b".to_string())
+        );
+        assert_eq!(python_followed_name(&imports[0].1, "zzz"), None);
     }
 
     #[test]

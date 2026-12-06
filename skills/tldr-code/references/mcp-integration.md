@@ -104,9 +104,9 @@ prints the same count). Required arguments are listed first; `?` marks optional 
 | `tldr_bm25` | BM25 keyword search ranked by relevance | `query`, `path`, `language?`, `top_k?` |
 | `tldr_semantic` | Hybrid search combining BM25 and semantic embeddings via RRF* | `query`, `path`, `language?`, `top_k?` |
 
-These three search a file named in `path` whatever its extension. An entry that could not be
-searched (a binary or unreadable file) is listed in `warnings`, with its count in `files_skipped`;
-both fields are absent when nothing was skipped.
+These three search a file named in `path` whatever its extension. If that file is binary
+or unreadable, the result is empty and `warnings` gives the reason, with `files_skipped` set to 1.
+Inside a folder, binary files are skipped with no warning.
 
 \* `tldr_semantic` is registered in every build. Embeddings live behind tldr-core's
 `semantic` feature (`dep:fastembed`), which is not enabled by default; without it —
