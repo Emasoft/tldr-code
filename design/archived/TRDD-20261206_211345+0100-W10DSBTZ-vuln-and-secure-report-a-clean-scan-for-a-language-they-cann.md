@@ -1,10 +1,10 @@
 ---
 trdd-id: W10DSBTZ
 title: vuln and secure report a clean scan for a language they cannot analyze
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:13:45+0100
-updated: 2026-12-06T21:13:57+0100
+updated: 2026-12-06T21:37:08+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Run 2026-12-06: 'tldr vuln x.toml --lang json' and 'tldr secure x.toml --lang js
 ## Approval log
 
 - 2026-12-06T21:13:45+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:37:08+0100 — COMPLETE by main-agent@tldr-code. CLI committed in 6533e88f; taint_language_scope_v1 8 passed, lint passes. MCP and daemon were not in this card.
+
+## Acceptance checklist
+
+- [x] CLI committed in 6533e88f; taint_language_scope_v1 8 passed, lint passes. MCP and daemon were not in this card

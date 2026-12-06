@@ -1,10 +1,10 @@
 ---
 trdd-id: P72XSG3J
 title: definition takes a renamed Python import for another module's name
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:29:12+0100
-updated: 2026-12-06T21:29:12+0100
+updated: 2026-12-06T21:37:08+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Found in review of 11e80c87, read in the code, not run; the code before it had t
 ## Approval log
 
 - 2026-12-06T21:29:12+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:37:08+0100 — COMPLETE by main-agent@tldr-code. Committed in 5817d33d; definition_fixes_v1 59 passed, lint passes.
+
+## Acceptance checklist
+
+- [x] Committed in 5817d33d; definition_fixes_v1 59 passed, lint passes

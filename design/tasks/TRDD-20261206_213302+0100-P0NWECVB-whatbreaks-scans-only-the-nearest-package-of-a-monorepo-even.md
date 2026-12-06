@@ -1,10 +1,10 @@
 ---
 trdd-id: P0NWECVB
 title: whatbreaks scans only the nearest package of a monorepo, even with a wider PATH
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T21:33:02+0100
-updated: 2026-12-06T21:33:02+0100
+updated: 2026-12-06T21:37:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

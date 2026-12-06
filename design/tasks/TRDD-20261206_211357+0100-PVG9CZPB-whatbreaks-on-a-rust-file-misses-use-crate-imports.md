@@ -1,10 +1,10 @@
 ---
 trdd-id: PVG9CZPB
 title: whatbreaks on a Rust file misses use crate imports
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T21:13:57+0100
-updated: 2026-12-06T21:13:57+0100
+updated: 2026-12-06T21:37:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
