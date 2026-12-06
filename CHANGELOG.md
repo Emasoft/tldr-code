@@ -876,6 +876,21 @@
   Markdown, JSON or YAML. Scripts that treated `identical: true` as "no function changed" must
   read `changes` or use `--semantic-only`.
 
+- **`tldr logs` splits a `gh run view <id> --log` file into one entry per line**
+  (logs-gh-run-v1, issue #15, `crates/tldr-core/src/ast/logs.rs`). Each line of such a log is
+  `<job>\t<step>\t<ISO timestamp> <text>`, so no line started with a timestamp and the whole
+  file became ONE entry (no timestamp, so `unfilterable` under `--from`/`--to`):
+  `tldr logs FILE --grep X` returned every line. A line with exactly two TAB-separated fields
+  followed by an ISO-8601 timestamp with a `T` separator (optionally after a U+FEFF byte-order
+  mark, which the first line of a step carries) now starts an entry. Job and step may be empty
+  or contain spaces (`UNKNOWN STEP`). `timestamp` is the ISO text alone; the level is looked
+  up only in the text after it, so a job or step named "error check" sets none, and
+  `##[error]` / `##[warning]` give error / warn. Unchanged: a tab-separated line without an
+  ISO `T` timestamp in third place (space-separated datetime, timestamp in a fourth field) is
+  still a continuation, plain logs and stack traces group as before, and byte and line spans
+  stay exact with CRLF and non-UTF-8 bytes. `tldr structure` on such a `.log` reports the same
+  per-line entries.
+
 - **A regex search that hits its match cap no longer claims files it never reached** (all
   `tldr search --regex` / `--hybrid` runs, with or without `--lang`; `text::search_collect`,
   `do_regex_search`; found while finishing issue #18). The collector stops at

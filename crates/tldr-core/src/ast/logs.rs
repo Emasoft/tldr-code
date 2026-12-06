@@ -43,10 +43,22 @@
 //! | syslog                   | `Sep 14 08:34:49`              | 3-letter English month abbreviation (case-insensitive); day may be space-padded; NO year → interval-unfilterable |
 //! | bracketed common-log     | `[14/Sep/2026:08:34:49 +0200]` | Apache/CLF; timestamp text captured WITHOUT the brackets; includes the year |
 //! | epoch                    | `1726298089` / `1726298089123` | exactly 10 (seconds) or 13 (millis) digits followed by whitespace or end-of-line |
+//! | GitHub Actions run log   | `build\tUnit tests\t2026-11-27T01:42:36.6962342Z RUN vitest` | `<job>\t<step>\t<ISO timestamp>` (`gh run view <id> --log`); see the paragraph below the table |
 //! | level token              | `ERROR:` / `WARN - msg` / `[error]` | a level word at line start followed by `:` or ` -`, or `[level]`; a bare level word followed by only a space is deliberately NOT an entry start ("Error handling request…" prose must not split) |
 //!
 //! Timestamp detection is tried FIRST, so a timestamp-led line always wins
 //! even when the rest of the line also contains level words.
+//!
+//! A `gh run view --log` line (`<job>\t<step>\t<ISO timestamp> text`) starts
+//! an entry too: exactly two TAB-separated fields (any text without TABs,
+//! possibly empty or containing spaces, e.g. `UNKNOWN STEP`), then an ISO
+//! timestamp with a `T`/`t` separator, optionally preceded by a U+FEFF BOM
+//! (real logs carry one on the first line of a step). The entry's
+//! `timestamp` is the ISO text alone, and its level is looked up only in the
+//! text AFTER the timestamp, so a job or step called "error check" sets none
+//! (`##[error]` / `##[warning]` give error / warn). A plain timestamp-led
+//! line is checked first. A tab-separated line without an ISO `T` timestamp
+//! in third place stays a continuation line, as before.
 //!
 //! **Levels** (word-boundary, case-insensitive) normalize to:
 //!
@@ -262,15 +274,37 @@ where
             continue;
         }
 
-        match classify_line_start(trimmed) {
+        // A plain timestamp-led line always wins. Otherwise a `gh run view
+        // --log` line (`<job>\t<step>\t<ISO timestamp> text`) also starts an
+        // entry (issue #15); it is classified on the UNTRIMMED line so an
+        // empty job field is not lost. `gh_text_from` is the byte offset in
+        // `view` where the text after its timestamp begins.
+        let plain = classify_line_start(trimmed);
+        let mut gh_text_from: Option<usize> = None;
+        let start = if matches!(plain, Some(EntryStart::Timestamp(_))) {
+            plain
+        } else if let Some((ts, text_from)) = match_gh_run_prefix(&view) {
+            gh_text_from = Some(text_from);
+            Some(EntryStart::Timestamp(ts))
+        } else {
+            plain
+        };
+
+        match start {
             Some(EntryStart::Timestamp(ts)) => {
                 if let Some(done) = current.take() {
                     let (entry, text) = done.finish();
                     emit(entry, &text);
                     total += 1;
                 }
-                // Level lookup in the remainder of the start line.
-                let level = find_level_word(trimmed).map(|(l, _, _)| l);
+                // Level lookup in the remainder of the start line. For a
+                // gh-run line only the text AFTER the timestamp counts, so a
+                // job or step named "error check" cannot set the level.
+                let level = match gh_text_from {
+                    Some(from) => find_level_word(&view[from..]),
+                    None => find_level_word(trimmed),
+                }
+                .map(|(l, _, _)| l);
                 current = Some(CurrentEntry::new(
                     line_no,
                     line_byte_start,
@@ -352,6 +386,37 @@ fn classify_line_start(line: &str) -> Option<EntryStart> {
         return Some(EntryStart::Level(level));
     }
     None
+}
+
+/// Try the `gh run view --log` shape at the start of the UNTRIMMED `line`:
+/// `<job>\t<step>\t<ISO-8601 timestamp>...` — exactly two TAB-separated
+/// fields (any text without TABs, possibly empty or containing spaces,
+/// e.g. `UNKNOWN STEP`), then an ISO timestamp with a `T`/`t` separator,
+/// optionally preceded by a U+FEFF byte-order mark (the first line of a step
+/// carries one). Returns the ISO text alone and the byte offset in `line`
+/// just past it, where the log text begins (issue #15).
+///
+/// A line whose third field is not an ISO `T` timestamp (including a
+/// space-separated datetime, or a timestamp only in a fourth field) is NOT
+/// matched, so it stays a continuation line exactly as before.
+fn match_gh_run_prefix(line: &str) -> Option<(String, usize)> {
+    let mut fields = line.splitn(3, '\t');
+    let _job = fields.next()?;
+    let _step = fields.next()?;
+    let rest = fields.next()?;
+    // why: real gh logs put the byte-order mark right before the TIMESTAMP of
+    // a step's first line (the step's own file began with it), not before the
+    // job name. A mark at the start of the line lands in the job field.
+    let stamped = rest.strip_prefix('\u{feff}').unwrap_or(rest);
+    // `YYYY-MM-DD` + `T`/`t`: the plain shape check lives in
+    // `match_timestamp_prefix`; this only pins the ISO `T` separator so the
+    // space-separated datetime and the syslog/epoch shapes never qualify.
+    if !matches!(stamped.as_bytes().get(10), Some(b'T' | b't')) {
+        return None;
+    }
+    let ts = match_timestamp_prefix(stamped)?;
+    let text_from = line.len() - stamped.len() + ts.len();
+    Some((ts, text_from))
 }
 
 /// Try the four timestamp shapes at the start of `line`; returns the raw
