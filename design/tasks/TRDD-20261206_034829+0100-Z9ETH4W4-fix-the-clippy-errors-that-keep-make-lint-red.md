@@ -1,0 +1,26 @@
+---
+trdd-id: Z9ETH4W4
+title: Fix the clippy errors that keep make lint red
+column: backburner
+status: tasked
+created: 2026-12-06T03:48:29+0100
+updated: 2026-12-06T03:48:29+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-06T03:48:29+0100
+---
+
+# Fix the clippy errors that keep make lint red
+
+At least 6 errors under rust 1.100 (needless_bool in tldr-core callgraph/cross_file_types.rs, surface/cpp.rs, surface/examples.rs, surface/resolve.rs, security/taint.rs; needless_late_init in fix/rust_lang.rs); clippy stopped at tldr-core so other crates may add more. Acceptance: make lint exits 0.
+
+## Approval log
+
+- 2026-12-06T03:48:29+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.

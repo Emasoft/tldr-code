@@ -1,0 +1,26 @@
+---
+trdd-id: J67Z5SR9
+title: Search skips explicitly named files with unmapped extensions
+column: backburner
+status: tasked
+created: 2026-12-06T03:48:44+0100
+updated: 2026-12-06T03:48:44+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-06T03:48:44+0100
+---
+
+# Search skips explicitly named files with unmapped extensions
+
+GitHub issues 25 and 27 and the skip half of 33. A file named on the command line is searched as text when its extension is unmapped, after the existing binary sniff (binary reported as skipped with reason); files skipped during a walk are listed in a skipped field (see card O66FM8TN). Rule: never exit 0 with an incomplete answer unless the output says so; prefer additive fields. Acceptance: a failing regression test first, fix, make lint and cargo fmt --check green, the issue reproducer re-run on the new binary, parity in daemon handlers, MCP tools, skill docs and CHANGELOG where output changes.
+
+## Approval log
+
+- 2026-12-06T03:48:44+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.

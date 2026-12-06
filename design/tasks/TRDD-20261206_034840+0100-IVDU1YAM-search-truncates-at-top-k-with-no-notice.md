@@ -1,0 +1,27 @@
+---
+trdd-id: IVDU1YAM
+title: Search truncates at top-k with no notice
+column: backburner
+status: tasked
+created: 2026-12-06T03:48:40+0100
+updated: 2026-12-06T03:53:24+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: false
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-06T03:48:40+0100
+---
+
+# Search truncates at top-k with no notice
+
+GitHub issue 19. total_results keeps its meaning; add total_matches and truncated; text prints showing N of M; -k 0 means no limit (breaking change from returning nothing, CHANGELOG) with a stderr note on large counts. Rule: never exit 0 with an incomplete answer unless the output says so; prefer additive fields. Acceptance: a failing regression test first, fix, make lint and cargo fmt --check green, the issue reproducer re-run on the new binary, parity in daemon handlers, MCP tools, skill docs and CHANGELOG where output changes.
+
+## Approval log
+
+- 2026-12-06T03:48:40+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+2026-12-06 HOLD - the owner has not approved this behaviour change; the earlier approved true was stamped automatically by trddgrep new. Do not implement until the owner answers.
