@@ -1,15 +1,16 @@
 ---
 trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
-column: dev
+column: todo
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-06T20:36:36+0100
+updated: 2026-12-06T21:01:08+0100
 current-owner: session-claude
 task-type: infra
 scope: project
 min-approval-requirement: none
 labels: [test-failure, baseline, suite-health]
 status: tasked
+implementation-commits: [141d0373]
 ---
 
 # tldr-cli unfiltered run is red — the 2026-09-08 baseline set
@@ -104,6 +105,7 @@ a green run bought by a machine-local side effect is not a green run.
   tldr-core --lib --tests -D warnings fails at
   crates/tldr-core/tests/perf_abstract_interp_benchmark.rs:394
   (unnecessary_sort_by); fmt is TRDD-U5KJ5A8R.
+2026-12-06: the 16 flask tests are ignored with that reason, because a hand-made clone would hide the precondition. All other listed reds pass. Left: an unfiltered run; flask-gated suites outside the list (named in reports/known-red).
 
 ## Unexplained failure 2026-12-06
 

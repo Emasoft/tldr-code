@@ -1,10 +1,10 @@
 ---
 trdd-id: 6Y60EWI2
 title: whatbreaks resolves a file differently when it is spelled from the current folder with PATH
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T20:53:50+0100
-updated: 2026-12-06T20:53:50+0100
+updated: 2026-12-06T21:01:08+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix

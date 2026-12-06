@@ -1,10 +1,10 @@
 ---
 trdd-id: DTRI819U
 title: diff token level misses Markdown word edits
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T20:53:27+0100
-updated: 2026-12-06T20:53:27+0100
+updated: 2026-12-06T21:01:09+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
