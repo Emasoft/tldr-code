@@ -1,14 +1,15 @@
 ---
 trdd-id: YGYOAYBL
 title: test_definition_invalid_position asserts success but the binary exits 1 on an out-of-range line
-column: todo
+column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-09-10T14:24:17+0200
+updated: 2026-12-06T19:54:36+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
 min-approval-requirement: none
 labels: [test-failure, cli, exit-code]
+status: tasked
 ---
 
 # test_definition_invalid_position asserts success but the binary exits 1 on an out-of-range line

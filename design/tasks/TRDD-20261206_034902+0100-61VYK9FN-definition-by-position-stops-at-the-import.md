@@ -4,7 +4,7 @@ title: Definition by position stops at the import
 column: dev
 status: tasked
 created: 2026-12-06T03:49:02+0100
-updated: 2026-12-06T19:51:47+0100
+updated: 2026-12-06T19:54:37+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ GitHub issue 20. Resolve through the import to the definition. Rule: never exit 
 ## Approval log
 
 - 2026-12-06T03:49:02+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Decisions
+
+2026-12-06: relative imports resolve with or without a project root; an answer that is only the import line is recognisable as one.

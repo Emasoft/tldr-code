@@ -4,7 +4,7 @@ title: diff on directories can report identical when Markdown, JSON or YAML file
 column: dev
 status: tasked
 created: 2026-12-06T18:57:45+0100
-updated: 2026-12-06T19:51:48+0100
+updated: 2026-12-06T20:05:37+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,8 @@ Left by issue 32 (f35c3558). 1) -g class, file and module collect only SOURCE_EX
 ## Acceptance checklist
 
 - [ ] Folders differing only in a file type outside SOURCE_EXTENSIONS are not identical true
+
+## Decisions
+
+2026-12-06: identical true means the same files with equal bytes. When the level finds no change, the remaining files of both trees are compared by path, size and bytes; a difference is listed and sets identical false.
+2026-12-06: folder diffs ignore only version-control data and tool caches, because every skipped name can hide a real difference; build folders are compared. The token diff missing Markdown word edits remains open here; it matters only for an explicit -g token.

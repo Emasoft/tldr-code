@@ -4,7 +4,7 @@ title: Search skips explicitly named files with unmapped extensions
 column: dev
 status: tasked
 created: 2026-12-06T03:48:44+0100
-updated: 2026-12-06T19:51:49+0100
+updated: 2026-12-06T19:54:38+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -29,3 +29,7 @@ GitHub issues 25 and 27 and the skip half of 33. A file named on the command lin
 ## Open
 
 - BM25 and hybrid search on a named unmapped file still return 0 results (3aa0477c fixed --regex only); an unmapped single-file root now resolves to Language::Text, so an extensionless script gets a module card, not function cards.
+
+## Decisions
+
+2026-12-06: BM25 and hybrid search a named unmapped file as text; an extensionless script is classified by its content; folder searches do not change.
