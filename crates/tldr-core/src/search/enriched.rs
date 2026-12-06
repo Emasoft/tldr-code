@@ -134,14 +134,14 @@ pub struct EnrichedResult {
     pub matches: Vec<MatchLine>,
     /// Total number of regex-matching lines inside this card, uncapped by
     /// `matches` (counts only hits the search collected: the regex run stops
-    /// at max(top_k * 10, 200) hits overall). `match_count > matches.len()`
+    /// at max(top_k * 10, 200) hits overall; none with `top_k == 0`). `match_count > matches.len()`
     /// means `matches` was capped. Omitted from JSON when 0; defaults to 0.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub match_count: usize,
 }
 
 /// Report from an enriched search operation.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct EnrichedSearchReport {
     /// Original query string
     pub query: String,
@@ -178,11 +178,34 @@ pub struct EnrichedSearchReport {
     /// empty and absent in payloads from older daemons (defaults to empty).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub languages_searched: Vec<String>,
+    /// search-top-k-notice-v1 (issue #19): how many result cards the search found
+    /// BEFORE the `top_k` cut, so a reader can tell "10 results" from "10 of 47".
+    /// `total_results` keeps its meaning (`results.len()`); when `truncated` is
+    /// false this equals it. Omitted from JSON when zero; absent in payloads from
+    /// older daemons (defaults to 0).
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub total_matches: usize,
+    /// search-top-k-notice-v1 (issue #19): true when the answer is not everything
+    /// that matches: the cards were cut at `top_k`, or a collection cap (regex
+    /// `max(10 x top_k, 200)` hits, BM25 `max(5 x top_k, 50)` windows) stopped the
+    /// search early. `top_k == 0` (`-k 0`) lifts both. Omitted from JSON when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub truncated: bool,
+    /// search-top-k-notice-v1 (issue #19): true when a collection cap stopped the
+    /// search early, so `total_matches` is a lower bound ("at least"), not a count.
+    /// Omitted from JSON when false.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub total_matches_is_lower_bound: bool,
 }
 
 /// serde `skip_serializing_if` helper: omit a zero `files_skipped`.
 fn is_zero_usize(n: &usize) -> bool {
     *n == 0
+}
+
+/// serde `skip_serializing_if` helper: omit a `false` flag.
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A lightweight structure entry found via tree-sitter,
@@ -201,7 +224,9 @@ struct StructureEntry {
 /// Options for enriched search.
 #[derive(Debug, Clone)]
 pub struct EnrichedSearchOptions {
-    /// Maximum number of enriched cards to return
+    /// Maximum number of enriched cards to return. `0` means no limit: it also
+    /// lifts the collection caps (regex `max(10 x top_k, 200)` hits, BM25
+    /// `max(5 x top_k, 50)` windows) that otherwise stop the search early.
     pub top_k: usize,
     /// Whether to include call graph enrichment (callers/callees).
     /// Set to false for ~1000x faster searches (skips 50s call graph build).
@@ -501,11 +526,27 @@ fn regex_matches_to_bm25_results(matches: &[SearchMatch]) -> Vec<Bm25Result> {
 /// true total. BM25-only paths read no files at query time and leave both empty.
 /// `languages` (search-all-langs-v1, issue #18) is the sorted list of languages
 /// of the files a `RegexAllLangs` run searched; empty for every other run.
+/// `truncated` (search-top-k-notice-v1, issue #19) is true when the match cap
+/// (`max(10 x top_k, 200)` hits) stopped the walk before it had read everything.
 #[derive(Debug, Default, Clone)]
 struct SkipReport {
     warnings: Vec<String>,
     files_skipped: usize,
     languages: Vec<String>,
+    truncated: bool,
+}
+
+/// BM25 search that also says whether `raw_limit` cut the window list
+/// (search-top-k-notice-v1, issue #19). Asks `Bm25Index::search` for one window
+/// more than the cap and trims back, so the windows returned are exactly the
+/// ones a plain `search(query, raw_limit)` returns, and the extra one is the
+/// proof that the cap hid something. `Bm25Index::search` itself is unchanged: the
+/// MCP `tldr_bm25` tool calls it directly.
+fn bm25_search_capped(idx: &Bm25Index, query: &str, raw_limit: usize) -> (Vec<Bm25Result>, bool) {
+    let mut found = idx.search(query, raw_limit.saturating_add(1));
+    let capped = found.len() > raw_limit;
+    found.truncate(raw_limit);
+    (found, capped)
 }
 
 /// Every extension any supported language or format uses: the union of
@@ -554,7 +595,9 @@ fn do_regex_search(
             .map(|e| e.to_string())
             .collect()
     };
-    let raw_limit = (top_k * 10).max(200);
+    // search-top-k-notice-v1 (issue #19): `top_k` arrives as `usize::MAX` for `-k 0`
+    // (no limit), so the multiplication saturates instead of overflowing.
+    let raw_limit = top_k.saturating_mul(10).max(200);
     let (matches, skipped) = text::search_collect(
         pattern,
         root,
@@ -629,12 +672,12 @@ fn do_regex_search(
         // files that could not be read, these were never opened.
         warnings.push(if not_searched > 0 {
             format!(
-                "Search stopped at its match limit ({} matches, from --top-k): {} more file(s) were not searched, so the results are partial. Raise --top-k to search further.",
+                "Search stopped at its match limit ({} matches, from --top-k): {} more file(s) were not searched, so the results are partial. Raise --top-k (or use -k 0 for no limit) to search further.",
                 raw_limit, not_searched
             )
         } else {
             format!(
-                "Search reached its match limit ({} matches, from --top-k): the last file searched may hold further matches. Raise --top-k to see them.",
+                "Search reached its match limit ({} matches, from --top-k): the last file searched may hold further matches. Raise --top-k (or use -k 0 for no limit) to see them.",
                 raw_limit
             )
         });
@@ -646,6 +689,7 @@ fn do_regex_search(
             warnings,
             files_skipped,
             languages,
+            truncated,
         },
     ))
 }
@@ -663,11 +707,11 @@ fn do_regex_search(
 ///
 /// # Algorithm
 /// 1. Build BM25 index from all matching files under `root`
-/// 2. Search with a generous limit (top_k * 5) to capture multiple hits per function
+/// 2. Search with a generous limit (top_k * 5, at least 50) to capture multiple hits per function
 /// 3. Parse each result file with tree-sitter to find enclosing function/class
 /// 4. Deduplicate: merge multiple BM25 hits within the same function (take highest score)
 /// 5. Optionally enrich with callers/callees from the call graph
-/// 6. Return top_k results sorted by score
+/// 6. Return top_k results sorted by score (all of them when `top_k` is 0)
 pub fn enriched_search(
     query: &str,
     root: &Path,
@@ -1170,7 +1214,15 @@ pub fn search_with_inner(
     structure_cache: Option<&StructureLookup>,
     callgraph_cache_path: Option<&Path>,
 ) -> TldrResult<EnrichedSearchReport> {
-    let top_k = options.top_k;
+    // search-top-k-notice-v1 (issue #19): `top_k == 0` means no limit (`-k 0`).
+    // Map it once to `usize::MAX` so every cut and cap below needs no special case;
+    // the caps multiply `top_k`, so they use `saturating_mul`, and nothing sizes an
+    // allocation from it.
+    let top_k = if options.top_k == 0 {
+        usize::MAX
+    } else {
+        options.top_k
+    };
     let mode_prefix;
 
     // ux-and-explain-completeness-v1 (P12.AGG12-13): when the BM25
@@ -1186,6 +1238,10 @@ pub fn search_with_inner(
 
     // Stage 1 & 2: BM25/Regex dispatch -- get raw results
     let mut skips = SkipReport::default();
+    // search-top-k-notice-v1 (issue #19): set when a collection cap (the regex
+    // match limit, the BM25 window limit) stopped the search before it had seen
+    // every match, so the card count is a lower bound.
+    let mut cap_hit = false;
     // search-match-lines-v1 (issue #16): raw regex hits (empty for BM25-only runs),
     // attached to the final cards by `attach_match_lines`.
     let mut regex_hits: Vec<SearchMatch> = Vec::new();
@@ -1212,8 +1268,10 @@ pub fn search_with_inner(
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
                     languages_searched: Vec::new(),
+                    ..Default::default()
                 });
             }
+            cap_hit = cap_hit || run_skips.truncated;
             skips = run_skips;
             let results = regex_matches_to_bm25_results(&matches);
             regex_hits = matches;
@@ -1239,10 +1297,13 @@ pub fn search_with_inner(
                             warnings: Vec::new(),
                             files_skipped: 0,
                             languages_searched: Vec::new(),
+                            ..Default::default()
                         });
                     }
-                    let raw_limit = (top_k * 5).max(50);
-                    (idx.search(query, raw_limit), total)
+                    let raw_limit = top_k.saturating_mul(5).max(50);
+                    let (found, capped) = bm25_search_capped(idx, query, raw_limit);
+                    cap_hit = capped;
+                    (found, total)
                 }
                 None => {
                     // Build fresh index
@@ -1262,10 +1323,13 @@ pub fn search_with_inner(
                             warnings: Vec::new(),
                             files_skipped: 0,
                             languages_searched: Vec::new(),
+                            ..Default::default()
                         });
                     }
-                    let raw_limit = (top_k * 5).max(50);
-                    (index.search(query, raw_limit), total)
+                    let raw_limit = top_k.saturating_mul(5).max(50);
+                    let (found, capped) = bm25_search_capped(&index, query, raw_limit);
+                    cap_hit = capped;
+                    (found, total)
                 }
             }
         }
@@ -1290,8 +1354,10 @@ pub fn search_with_inner(
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
                     languages_searched: run_skips.languages,
+                    ..Default::default()
                 });
             }
+            cap_hit = cap_hit || run_skips.truncated;
             skips = run_skips;
             let results = regex_matches_to_bm25_results(&matches);
             regex_hits = matches;
@@ -1304,8 +1370,8 @@ pub fn search_with_inner(
             mode_prefix = "hybrid(bm25+regex)";
 
             // --- BM25 retrieval ---
-            let raw_limit = (top_k * 5).max(50);
-            let (bm25_results, total_files) = match bm25_index {
+            let raw_limit = top_k.saturating_mul(5).max(50);
+            let (bm25_results, total_files, bm25_capped) = match bm25_index {
                 Some(idx) => {
                     let total = idx.document_count();
                     if idx.is_empty() {
@@ -1318,9 +1384,11 @@ pub fn search_with_inner(
                             warnings: Vec::new(),
                             files_skipped: 0,
                             languages_searched: Vec::new(),
+                            ..Default::default()
                         });
                     }
-                    (idx.search(hybrid_query, raw_limit), total)
+                    let (found, capped) = bm25_search_capped(idx, hybrid_query, raw_limit);
+                    (found, total, capped)
                 }
                 None => {
                     let index = Bm25Index::from_project(root, language)?;
@@ -1335,11 +1403,14 @@ pub fn search_with_inner(
                             warnings: Vec::new(),
                             files_skipped: 0,
                             languages_searched: Vec::new(),
+                            ..Default::default()
                         });
                     }
-                    (index.search(hybrid_query, raw_limit), total)
+                    let (found, capped) = bm25_search_capped(&index, hybrid_query, raw_limit);
+                    (found, total, capped)
                 }
             };
+            cap_hit = bm25_capped;
 
             // --- Regex retrieval ---
             let (regex_matches, _regex_total, run_skips) =
@@ -1354,8 +1425,10 @@ pub fn search_with_inner(
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
                     languages_searched: Vec::new(),
+                    ..Default::default()
                 });
             }
+            cap_hit = cap_hit || run_skips.truncated;
             skips = run_skips;
             let regex_results = regex_matches_to_bm25_results(&regex_matches);
             regex_hits = regex_matches;
@@ -1592,6 +1665,13 @@ pub fn search_with_inner(
             .then_with(|| a.file.cmp(&b.file))
             .then_with(|| a.name.cmp(&b.name))
     });
+    // search-top-k-notice-v1 (issue #19): count the cards BEFORE the top-k cut, so
+    // the report can say how many matched. `cap_hit` (the regex/BM25 collection
+    // cap stopped the search early) makes that count a lower bound, and counts as
+    // truncation even when top-k cut nothing: lines past the cap were never read.
+    let total_matches = sorted.len();
+    let truncated = cap_hit || total_matches > top_k;
+    let total_matches_is_lower_bound = cap_hit;
     sorted.truncate(top_k);
     attach_match_lines(&mut sorted, &regex_hits);
 
@@ -1630,6 +1710,9 @@ pub fn search_with_inner(
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
                 languages_searched: skips.languages,
+                total_matches,
+                truncated,
+                total_matches_is_lower_bound,
             })
         }
         None if options.include_callgraph => {
@@ -1645,6 +1728,9 @@ pub fn search_with_inner(
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
                 languages_searched: skips.languages,
+                total_matches,
+                truncated,
+                total_matches_is_lower_bound,
                 search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
             })
         }
@@ -1660,6 +1746,9 @@ pub fn search_with_inner(
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
                 languages_searched: skips.languages,
+                total_matches,
+                truncated,
+                total_matches_is_lower_bound,
                 search_mode: format!("{}+{}", mode_prefix, structure_label),
             })
         }
@@ -2309,6 +2398,7 @@ def parse_json(text):
             warnings: Vec::new(),
             files_skipped: 0,
             languages_searched: Vec::new(),
+            ..Default::default()
         };
 
         assert_eq!(report.query, "authentication");

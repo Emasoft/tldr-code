@@ -58,10 +58,13 @@ pub struct SmartSearchArgs {
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
-    /// Maximum number of result cards to return. In regex/hybrid mode it also sets
-    /// how many matches the search collects, max(10 x this, 200), in path order;
-    /// past that the later files are not searched and a `warnings` line says so
-    /// (raise this to search further).
+    /// Maximum number of result cards to return; `0` means no limit. When the answer
+    /// is cut the report says so: JSON carries `total_matches` and `truncated`, text
+    /// mode prints `showing N of M results`. In regex/hybrid mode this also sets how
+    /// many matches the search collects, max(10 x this, 200), in path order; past
+    /// that the later files are not searched and a `warnings` line says so. BM25
+    /// stops at max(5 x this, 50) match windows the same way, and the total is then
+    /// "at least" (`total_matches_is_lower_bound`). `-k 0` lifts both caps.
     #[arg(long, short = 'k', default_value = "10")]
     pub top_k: usize,
 
@@ -186,26 +189,34 @@ impl SmartSearchArgs {
         } else {
             canonical_root.clone()
         };
-        if let Some(report) = try_daemon_route::<EnrichedSearchReport>(
-            &project_for_daemon,
-            "enriched_search",
-            params_for_enriched_search(
-                &canonical_root,
-                &self.query,
-                Some(language.as_str()),
-                self.top_k,
-                !self.no_callgraph,
-                &options.search_mode,
-            ),
-        ) {
+        // search-top-k-notice-v1 (issue #19): an older daemon reads `top_k: 0` as
+        // "return nothing", so `-k 0` (no limit) skips the daemon and computes
+        // here, where the core maps 0 to no limit.
+        let routed = if self.top_k == 0 {
+            None
+        } else {
+            try_daemon_route::<EnrichedSearchReport>(
+                &project_for_daemon,
+                "enriched_search",
+                params_for_enriched_search(
+                    &canonical_root,
+                    &self.query,
+                    Some(language.as_str()),
+                    self.top_k,
+                    !self.no_callgraph,
+                    &options.search_mode,
+                ),
+            )
+        };
+        if let Some(report) = routed {
             return write_enriched_report(&writer, &report);
         }
-
         // Fallback to direct compute (client-local, as before issue #65).
         let report = enriched_search(&self.query, &self.path, language, options)?;
 
         // Output based on format
         write_enriched_report(&writer, &report)?;
+        note_large_unlimited_result(&report, self.top_k, quiet);
 
         Ok(())
     }
@@ -227,4 +238,25 @@ fn write_enriched_report(
         writer.write(report)?;
     }
     Ok(())
+}
+
+/// Result count above which `-k 0` prints a one-line stderr note.
+const UNLIMITED_RESULTS_NOTE_THRESHOLD: usize = 1000;
+
+/// search-top-k-notice-v1 (issue #19): `-k 0` removes every limit, so a broad
+/// query can print thousands of cards. Past 1000 results, say so once on stderr.
+/// Silent under `--quiet` and `TLDR_QUIET` (which `main` also sets for json,
+/// compact and sarif output), so machine-readable runs and pipes stay clean.
+fn note_large_unlimited_result(report: &EnrichedSearchReport, top_k: usize, quiet: bool) {
+    if top_k != 0
+        || quiet
+        || std::env::var_os("TLDR_QUIET").is_some()
+        || report.results.len() <= UNLIMITED_RESULTS_NOTE_THRESHOLD
+    {
+        return;
+    }
+    eprintln!(
+        "note: -k 0 returned {} results; use -k N to limit the output",
+        report.results.len()
+    );
 }

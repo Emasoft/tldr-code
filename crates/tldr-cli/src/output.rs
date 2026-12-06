@@ -1063,8 +1063,25 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
             report.languages_searched.join(", ")
         ));
     }
+    // search-top-k-notice-v1 (issue #19): say when the answer is not everything
+    // that matched ("10 results" can be "10 of 47"). `truncated` is false in a
+    // payload from an older daemon, so it prints nothing there. A hit collection
+    // cap (not just the top-k cut) makes the total a lower bound: "at least".
+    if report.truncated {
+        let shown = report.results.len();
+        let at_least = if report.total_matches_is_lower_bound {
+            "at least "
+        } else {
+            ""
+        };
+        output.push_str(&format!(
+            "showing {} of {}{} results (raise -k, or -k 0 for all)\n",
+            shown,
+            at_least,
+            report.total_matches.max(shown)
+        ));
+    }
     output.push('\n');
-
     if report.results.is_empty() {
         output.push_str("  No results found.\n");
         push_enriched_skips(&mut output, report);
@@ -1161,12 +1178,34 @@ fn push_enriched_skips(output: &mut String, report: &tldr_core::EnrichedSearchRe
     if report.warnings.is_empty() {
         return;
     }
-    output.push_str(&format!(
-        "\nFiles skipped: {} (results exclude them)\n",
-        report.files_skipped
-    ));
-    for warning in &report.warnings {
-        output.push_str(&format!("  {}\n", warning));
+    // search-top-k-notice-v1 (issue #19): the regex match-limit warning ("Search
+    // stopped at its match limit ...") is not a skipped file. Under the old single
+    // "Files skipped" header it read as "Files skipped: 0 (results exclude them)"
+    // followed by a partial-results line. Skipped-file lines (`Skipped <path>: ..`,
+    // `... and N more skipped files`) keep that header; every other warning is
+    // printed under its own "Warnings:" header, so it shows even when no file was
+    // skipped.
+    let is_skip_line = |w: &&String| w.starts_with("Skipped ") || w.starts_with("... and ");
+    let skip_lines: Vec<&String> = report.warnings.iter().filter(is_skip_line).collect();
+    let notes: Vec<&String> = report
+        .warnings
+        .iter()
+        .filter(|w| !is_skip_line(w))
+        .collect();
+    if !skip_lines.is_empty() || report.files_skipped > 0 {
+        output.push_str(&format!(
+            "\nFiles skipped: {} (results exclude them)\n",
+            report.files_skipped
+        ));
+        for warning in &skip_lines {
+            output.push_str(&format!("  {}\n", warning));
+        }
+    }
+    if !notes.is_empty() {
+        output.push_str("\nWarnings:\n");
+        for warning in &notes {
+            output.push_str(&format!("  {}\n", warning));
+        }
     }
 }
 

@@ -46,8 +46,11 @@ unknown flag (issue #13). Registered flags (`-f`, `-k`, `-l`, `--regex`,
 ```bash
 tldr search "parse config" src/
 
-# Return top 5
+# Return top 5 (the default is 10)
 tldr search "error handling" src/ -k 5
+
+# No limit (-k 0): every card, and no match cap
+tldr search "error handling" src/ -k 0
 
 # Skip call graph (faster)
 tldr search "validate" src/ --no-callgraph
@@ -92,14 +95,16 @@ empty. Regex output (abridged, `-f json`):
   "total_results": 1,
   "total_files_searched": 2,
   "search_mode": "regex+structure",
-  "languages_searched": ["markdown", "python"]
+  "languages_searched": ["markdown", "python"],
+  "total_matches": 1
 }
 ```
 
 - `matches` / `match_count` (regex, hybrid): the matching lines of the card
   (at most 20). `match_count` is the number of matching lines the card received
   before that cap, among the matches the search collected; it is not a total
-  over the tree, because the collector stops at max(`--top-k` x 10, 200) matches.
+  over the tree, because the collector stops at max(`--top-k` x 10, 200) matches
+  (there is no such stop with `-k 0`).
 - `languages_searched` (`--regex` on a directory without `--lang` only; also
   present when nothing matched): the languages and formats of the files actually
   searched and read. Text mode prints it as a `languages searched:` line under
@@ -107,12 +112,30 @@ empty. Regex output (abridged, `-f json`):
 - `warnings` / `files_skipped` (regex, hybrid): one `Skipped <path>: <reason>`
   line per file that could not be read (capped at 50) and the true total. The
   skipped files are not in `total_files_searched`.
+- `total_matches` (present whenever there are results) / `truncated` (omitted when
+  false): `total_matches` is the number of cards found before the `--top-k` cut;
+  `truncated` is true when the answer is not everything that matches, because the
+  cards were cut at `--top-k` or a collection cap (below) stopped the search
+  early. Text mode then prints `showing N of M results (raise -k, or -k 0 for
+  all)` under the header. Nothing is printed when nothing was cut by `--top-k`
+  or a cap, and the exit code stays 0.
+- `total_matches_is_lower_bound` (omitted when false): true only when a
+  collection cap stopped the search early, so `total_matches` is "at least" that
+  many (text mode: `showing N of at least M results`). Without it,
+  `total_matches` is exact.
 - Match cap: the regex collector stops at max(`--top-k` x 10, 200) matches, in
-  path order. When it stops before the last file, `warnings` gets one extra
+  path order; BM25 and `--hybrid` stop at max(`--top-k` x 5, 50) match windows.
+  When the regex collector stops before the last file, `warnings` gets one extra
   line (`Search stopped at its match limit ...: N more file(s) were not
   searched`, not counted in `files_skipped`), and `total_files_searched` and
-  `languages_searched` cover only the files reached. Raise `--top-k` to search
-  further. Applies with and without `--lang`.
+  `languages_searched` cover only the files reached. Text mode prints that line
+  under `Warnings:` (it is not a skipped file). Raise `--top-k` to search
+  further, or use `-k 0`. Applies with and without `--lang`.
+- `-k 0` means no limit, in every mode (BM25, `--regex`, `--hybrid` and the
+  literal fallback), and lifts the match caps above. With more than 1000
+  results it prints one note on stderr (not with `--quiet`, and not when
+  `TLDR_QUIET` is set, which `-f json`, `compact` and `sarif` do). A `-k 0` run is computed by the
+  CLI itself, never by a running daemon.
 
 ---
 

@@ -76,7 +76,8 @@ pub struct ReferencesArgs {
     #[arg(long, short = 's', default_value = "workspace")]
     pub scope: String,
 
-    /// Maximum number of results to return
+    /// Maximum number of references to list (the header and JSON `total_references`
+    /// still count them all; text mode prints `showing N of M` when the list is cut)
     #[arg(long, short = 'n', default_value = "20")]
     pub limit: usize,
 
@@ -373,6 +374,15 @@ fn format_references_text(report: &ReferencesReport) -> String {
         "References ({} found in {}ms):\n",
         report.total_references, report.stats.search_time_ms
     ));
+    // search-top-k-notice-v1 (issue #19): `--limit` (default 20) cut the list; the
+    // header count above is the total, so say how many of them are listed.
+    if report.references.len() < report.total_references {
+        output.push_str(&format!(
+            "  showing {} of {} references (raise -n)\n",
+            report.references.len(),
+            report.total_references
+        ));
+    }
 
     for r in &report.references {
         let ref_display = strip_prefix_display(&r.file, &prefix);

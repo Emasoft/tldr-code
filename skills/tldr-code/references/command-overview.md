@@ -132,7 +132,7 @@ tldr health src/
 | `dead` | Dead code detection |
 | `hubs` | Hub functions (centrality analysis) |
 | `whatbreaks` | What breaks if target changes? |
-| `references` | All references to a symbol |
+| `references` | All references to a symbol (`-n` caps the list, default 20; text mode says `showing N of M references` when it cuts it) |
 | `deps` | Module dependency analysis (import-level) |
 
 ### Data Flow (L3-L4)
@@ -203,7 +203,7 @@ tldr health src/
 ### Search & Context
 | Command | Description |
 |---------|-------------|
-| `search` | BM25 search with structural context |
+| `search` | BM25 search with structural context; `--regex` searches every supported language/format (or one with `--lang`); `-k N` caps the cards (default 10, `-k 0` = no limit) and the report says when it cut the list (`total_matches`, `truncated`; text: `showing N of M results`) |
 | `semantic` | Natural language code search * |
 | `similar` | Find similar code fragments * |
 | `embed` | Generate embeddings for code chunks * |

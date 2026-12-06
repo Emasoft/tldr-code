@@ -782,7 +782,36 @@
     computes locally. The `tldr-daemon` search handler and the MCP `tldr_search`
     tool already searched without an extension filter and are unchanged.
 
+- **`tldr search -k 0` now means no limit (BEHAVIOUR CHANGE)** (search-top-k-notice-v1, issue #19,
+  `crates/tldr-core/src/search/enriched.rs`, `crates/tldr-cli/src/commands/search.rs`). `-k 0`
+  used to return no result card at all (exit 0, an empty answer). It now returns every card, in
+  every mode (BM25, `--regex`, `--hybrid` and the literal fallback), and lifts the collection
+  caps (regex max(`-k` x 10, 200) hits, BM25 max(`-k` x 5, 50) windows), so the run reads every
+  file. The caps use saturating arithmetic, and nothing sizes an allocation from `-k`. Past 1000
+  results one note is printed on stderr (suppressed by `--quiet` and `TLDR_QUIET`, which `-f
+  json` sets). A `-k 0` run skips the daemon (an older daemon reads 0 as "nothing") and is
+  computed by the CLI. Script users who passed `-k 0` to get an empty result must pass a
+  small `-k` instead. `Bm25Index::search`, the MCP `tldr_bm25` / `tldr_semantic` `top_k` and
+  the `tldr references -n` limit are unchanged.
+
 ### Fixed
+
+- **`tldr search` and `tldr references` now say when they cut the list** (search-top-k-notice-v1,
+  issue #19, `crates/tldr-core/src/search/enriched.rs`, `crates/tldr-cli/src/commands/search.rs`,
+  `crates/tldr-cli/src/commands/references.rs`, `crates/tldr-cli/src/output.rs`). `tldr search`
+  cut its cards at `-k` (default 10) with no notice: the header read "10 results from 153 files"
+  while 47 cards matched. The report gets three additive fields (serde `default`, omitted when
+  zero/false, absent in older daemon payloads): `total_matches` (cards found before the top-k
+  cut), `truncated` (true when the cards were cut at `-k`, or a collection cap stopped the search
+  early) and `total_matches_is_lower_bound` (true only when a collection cap stopped it, so
+  `total_matches` is "at least"). `total_results` keeps its meaning (`results.len()`). Text mode
+  prints `showing N of M results (raise -k, or -k 0 for all)` (`of at least M` for a lower
+  bound) under the header; the exit code stays 0 and nothing is printed when nothing was cut.
+  The BM25 and `--hybrid` window caps (max(`-k` x 5, 50)) are detected too. Text mode now
+  prints the regex "Search stopped at its match limit" warning under its own `Warnings:`
+  header: it used to sit under "Files skipped: 0 (results exclude them)". `tldr references`
+  text mode prints `showing N of M references (raise -n)` when `--limit` (default 20) cut the
+  list (its JSON already had `total_references`, `shown_references` and `truncated`).
 
 - **A regex search that hits its match cap no longer claims files it never reached** (all
   `tldr search --regex` / `--hybrid` runs, with or without `--lang`; `text::search_collect`,

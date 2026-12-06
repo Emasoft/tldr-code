@@ -98,6 +98,7 @@ tldr calls src/                           # cross-file call graph
 # FIND code without an exact name — `tldr search` works in every build:
 tldr search 'retry.*backoff' src/         # BM25 + structure + call-graph context cards
 tldr search --regex 'NEEDLE-42' .         # exact text in EVERY language/format under . (no --lang needed)
+tldr search --regex 'NEEDLE-42' . -k 0     # every match: default -k 10 cuts the list and says "showing N of M"
 # (`tldr semantic` — natural-language search — requires the `semantic` build
 #  feature, which the default build does NOT include; see the * footnote in the
 #  command catalog before trying it)
@@ -207,8 +208,9 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   function\|file\|module`, `--depth`, `--quick`)
 - `references` `[refs]` — all references to a symbol (`--include-definition`,
   `-t/--kinds call,read,write,import,type`, `-s/--scope local\|file\|workspace`,
-  `-n/--limit`, `--min-confidence`; `-C/--context-lines` is advertised but not
-  implemented yet)
+  `-n/--limit` (default 20; text mode prints `showing N of M references` when it cuts the list;
+  JSON has `total_references`, `shown_references`, `truncated`), `--min-confidence`;
+  `-C/--context-lines` is advertised but not implemented yet)
 - `deps` `[dep]` — module dependency analysis (import-level) (`--include-external`,
   `--collapse-packages`, `--depth`, `--show-cycles`, `--max-cycle-length`)
 
@@ -306,9 +308,15 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   card) and `match_count` (matching lines the card received before that cap, among the matches
   collected; not a tree-wide total); text mode prints `L<n>: <line>` under the signature;
   files the regex run could not read are listed in `warnings` / `files_skipped`; a run that
-  hit the match cap (max(`--top-k` x 10, 200)) adds a `warnings` line saying how many files
-  it did not reach (raise `--top-k`), and `total_files_searched` / `languages_searched`
-  then cover only the files reached
+  hit the match cap (max(`--top-k` x 10, 200); BM25 and `--hybrid` stop at max(`--top-k` x 5,
+  50) match windows) adds a `warnings` line saying how many files it did not reach, and
+  `total_files_searched` / `languages_searched` then cover only the files reached. When the
+  answer is cut at `--top-k` (default 10) or by such a cap, the JSON `truncated` is true (omitted
+  otherwise) and `total_matches` counts the cards found before the cut (always present when there
+  are results; `total_results` still equals `results.len()`); `total_matches_is_lower_bound: true`
+  says a cap stopped the search, so the total is "at least". Text mode prints `showing N of M
+  results (raise -k, or -k 0 for all)`. `-k 0` means no limit and lifts the caps (over 1000
+  results it prints one stderr note unless `--quiet` or `TLDR_QUIET`)
 - `semantic` `[sem]` * — natural-language code search
 - `similar` `[sim]` * — find similar code fragments
 - `dice` — similarity between two code fragments (targets: `file`, `file::function`,
