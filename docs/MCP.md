@@ -106,7 +106,8 @@ prints the same count). Required arguments are listed first; `?` marks optional 
 
 These three search a file named in `path` whatever its extension. If that file is binary
 or unreadable, the result is empty and `warnings` gives the reason, with `files_skipped` set to 1.
-Inside a folder, binary files are skipped with no warning.
+Inside a folder, binary files are skipped with no warning; `tldr_search` lists there the files it
+failed to read.
 
 \* `tldr_semantic` is registered in every build. Embeddings live behind tldr-core's
 `semantic` feature (`dep:fastembed`), which is not enabled by default; without it —
