@@ -131,7 +131,7 @@ tldr health src/
 | `impact` | Reverse call graph — who calls this? (also non-call reference sites) |
 | `dead` | Dead code detection |
 | `hubs` | Hub functions (centrality analysis) |
-| `whatbreaks` | What breaks if target changes? |
+| `whatbreaks` | What breaks if target changes? `whatbreaks <target> [PATH]`: a file target outside the current directory is analyzed in its own project root; with an explicit PATH it must lie inside it, else exit 2 |
 | `references` | All references to a symbol (`-n` caps the list, default 20; text mode says `showing N of M references` when it cuts it) |
 | `deps` | Module dependency analysis (import-level) |
 

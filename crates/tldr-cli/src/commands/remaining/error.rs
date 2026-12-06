@@ -62,6 +62,15 @@ pub enum RemainingError {
     #[error("analysis timed out after {seconds}s")]
     Timeout { seconds: u64 },
 
+    /// A file target lies outside the explicit project root PATH
+    /// (whatbreaks-root-v1, issue #22). Exit code 2: the command was asked
+    /// something it cannot answer, and it did not run.
+    #[error(
+        "target '{target}' is outside PATH '{}'; pass a PATH that contains it (for example its project root), or omit PATH to analyze the target's own project",
+        root.display()
+    )]
+    TargetOutsideRoot { target: String, root: PathBuf },
+
     /// IO error.
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
@@ -146,6 +155,14 @@ impl RemainingError {
         Self::Timeout { seconds }
     }
 
+    /// Create a TargetOutsideRoot error
+    pub fn target_outside_root(target: impl Into<String>, root: impl Into<PathBuf>) -> Self {
+        Self::TargetOutsideRoot {
+            target: target.into(),
+            root: root.into(),
+        }
+    }
+
     /// Get the appropriate exit code for this error.
     ///
     /// med-low-schema-cleanup-v1 (N9): standardized the
@@ -174,6 +191,9 @@ impl RemainingError {
             // tell the difference between "ran and errored" and
             // "didn't run at all".
             Self::AutodetectUnsupported { .. } => 2,
+            // whatbreaks-root-v1 (issue #22): a file target outside an
+            // explicit PATH is a usage error, not an analysis failure.
+            Self::TargetOutsideRoot { .. } => 2,
             _ => 1, // General error
         }
     }
@@ -213,6 +233,10 @@ mod tests {
         assert_eq!(RemainingError::findings_detected(5).exit_code(), 2);
         assert_eq!(
             RemainingError::autodetect_unsupported("nope").exit_code(),
+            2
+        );
+        assert_eq!(
+            RemainingError::target_outside_root("/a/x.ts", "/b").exit_code(),
             2
         );
     }

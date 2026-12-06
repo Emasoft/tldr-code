@@ -212,23 +212,51 @@ tldr hubs src/ --threshold 0.6
 
 **Implementation:** `crates/tldr-cli/src/commands/whatbreaks.rs`
 
+**Usage:** `tldr whatbreaks <TARGET> [PATH]`
+
 **How it works:**
-1. Accepts target (function, file, or module)
-2. Auto-detects target type
+1. Accepts target (function, file, or module); a document file (for example
+   Markdown) is a valid file target
+2. Auto-detects target type (`-t/--type function|file|module` overrides)
 3. Runs appropriate analysis:
    - Function → impact analysis
-   - File → importers + change-impact
+   - File → importers + change-impact (reported as skipped for a document
+     file, which has no call graph)
    - Module → importers
+
+**Which folder is analyzed (PATH):**
+- PATH omitted, file target inside the current directory: the file's project
+  root (nearest ancestor with a project marker such as `Cargo.toml`,
+  `package.json`, `.git`), else the current directory.
+- PATH omitted, file target outside the current directory: the file's own
+  project root, else its folder. One `note:` line on stderr names the root
+  (silent under `-q` and for json/compact output); the analyzed root is also
+  reported in the JSON `path` field and on the `Project root:` line of the text
+  report, so a script reading JSON can see which root was chosen.
+- PATH given: the file target must lie inside it. A file outside PATH is a
+  usage error: exit code 2, message on stderr, nothing on stdout. Pass a PATH
+  that contains the file, or omit PATH. An explicit `.` counts as given.
+- Function and module targets, and `--type function|module`, always walk PATH
+  (default: the current directory).
+
+**Flags:** `-t/--type`, `-d/--depth` (caller traversal depth, default 3),
+`--quick` (skip the change-impact analysis), `-l/--lang`.
 
 **Example:**
 ```bash
 tldr whatbreaks src/utils.py
 
-# Force function type
+# File outside the current directory: its own project root is analyzed
+tldr whatbreaks /path/to/other/src/utils.py
+
+# Force function type, search under src/
 tldr whatbreaks process_data -t function src/
 
-# Skip the slow diff-impact analysis
+# Skip the change-impact analysis
 tldr whatbreaks src/utils.py --quick
+
+# Exit 2: the file is not inside PATH
+tldr whatbreaks /path/to/other/src/utils.py ./here
 ```
 
 ---

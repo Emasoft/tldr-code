@@ -1479,6 +1479,10 @@ pub fn format_whatbreaks_text(
         report.target.bold().cyan(),
         report.target_type.to_string().yellow()
     ));
+    // whatbreaks-root-v1 (issue #22): name the analyzed root. JSON already
+    // carries it as `path`; the stderr note for a root chosen for the user
+    // is silent under `-f json`, so the report itself must say it.
+    output.push_str(&format!("Project root: {}\n", report.path.display()));
     output.push('\n');
 
     // Summary statistics

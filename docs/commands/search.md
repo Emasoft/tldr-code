@@ -49,8 +49,9 @@ tldr search "parse config" src/
 # Return top 5 (the default is 10)
 tldr search "error handling" src/ -k 5
 
-# No limit (-k 0): every card, and no match cap
-tldr search "error handling" src/ -k 0
+# No limit (-k 0): every card, and no match cap. Add --no-callgraph: over a
+# large tree -k 0 is slow with the call graph on
+tldr search "error handling" src/ -k 0 --no-callgraph
 
 # Skip call graph (faster)
 tldr search "validate" src/ --no-callgraph
@@ -135,7 +136,8 @@ empty. Regex output (abridged, `-f json`):
   literal fallback), and lifts the match caps above. With more than 1000
   results it prints one note on stderr (not with `--quiet`, and not when
   `TLDR_QUIET` is set, which `-f json`, `compact` and `sarif` do). A `-k 0` run is computed by the
-  CLI itself, never by a running daemon.
+  CLI itself, never by a running daemon. Over a large tree `-k 0` is slow with the call
+  graph on (every card is enriched with callers/callees): add `--no-callgraph`.
 
 ---
 

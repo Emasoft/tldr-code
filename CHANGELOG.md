@@ -794,6 +794,31 @@
   small `-k` instead. `Bm25Index::search`, the MCP `tldr_bm25` / `tldr_semantic` `top_k` and
   the `tldr references -n` limit are unchanged.
 
+- **`tldr whatbreaks <file>` run from another folder no longer analyzes the wrong folder; a
+  file outside an explicit PATH now exits 2 (BEHAVIOUR CHANGE)** (whatbreaks-root-v1, issue
+  #22, `crates/tldr-cli/src/commands/whatbreaks.rs`,
+  `crates/tldr-cli/src/commands/remaining/error.rs`). With an absolute file target outside the
+  current directory, whatbreaks walked the current directory instead, printed `Path traversal
+  detected` and `Importing modules: 0 files`, and exited 0: a false "nothing breaks". PATH is
+  now optional in clap, so "not given" differs from an explicit `.`. PATH not given and the
+  file outside the current directory: the analysis root is the file's project-marker root, else
+  its folder, and one `note:` line on stderr names it (suppressed by `--quiet` and
+  `TLDR_QUIET`, which `-f json` sets). PATH given (even `.`) and the file outside it: exit 2,
+  message on stderr naming the target and PATH, nothing on stdout, for every format, even when
+  the file has a marker root. Paths compare canonicalized, so symlinks and `/tmp` versus
+  `/private/tmp` are equal; a relative target is resolved against PATH first, then the current
+  directory. Unchanged: a file inside the current directory or inside PATH, `--type
+  function|module`, and names that are not existing files. Scripts that passed a PATH that did
+  not contain the file now get exit 2: drop PATH or pass the project root. `--quick` help said
+  it skips diff-impact; it skips change-impact, and the help now says so. The daemon handlers and
+  MCP tools have no whatbreaks entry point, so nothing changed there. Text mode gains a
+  `Project root: <dir>` line under the header (JSON already had it as `path`, which is how a
+  script sees the root chosen for a file outside the current directory). A file symlink
+  that sits inside the current directory or PATH but points elsewhere still counts as inside.
+  The marker walk-up is the existing `explain_project_root_marker`; `definition`'s own
+  `find_workspace_root` (different marker list) is untouched. `tldr search ... -k 0`
+  examples in the skill and docs now carry `--no-callgraph`.
+
 ### Fixed
 
 - **`tldr search` and `tldr references` now say when they cut the list** (search-top-k-notice-v1,
