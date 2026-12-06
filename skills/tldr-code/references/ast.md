@@ -286,6 +286,8 @@ tldr logs app.log --grep "connection refused"
 
 The position form (`FILE LINE COLUMN`) on a name imported from outside the project (for example an npm package) answers with only the import line: `"import_only": true` and its source in `symbol.module`. The `--symbol` form on the same name exits 20 (not found), as does any symbol that is not found.
 
+A line outside the file (0 or past the last line) or a column past the end of its line is an error: exit 1, nothing on stdout, and stderr names the position asked for and the file's line count (or the line's length in bytes). A position inside the file that lands on no identifier also exits 1.
+
 **Example:**
 ```bash
 # By position

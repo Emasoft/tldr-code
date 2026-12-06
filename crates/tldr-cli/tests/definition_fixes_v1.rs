@@ -1315,3 +1315,95 @@ fn python_alias_original_name_is_a_last_resort() {
         assert!(def_file(&v).ends_with("pkg/a.py"), "{ctx}: {v}");
     }
 }
+
+// TRDD-YGYOAYBL: an out-of-range line or column is an error: non-zero exit,
+// nothing on stdout, and a message that names the position asked for and the
+// real size (the line count, or the byte length of the line).
+const OOB_SRC: &str = "def a():\n    return 1\n\nx = a()\n";
+
+fn oob_run(args: &[&str]) -> (Option<i32>, String, String) {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "s.py", OOB_SRC);
+    let file = tmp.path().join("s.py").display().to_string();
+    let mut all = vec!["definition", file.as_str()];
+    all.extend_from_slice(args);
+    let out = run(&all);
+    (
+        out.status.code(),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+        stderr_of(&out),
+    )
+}
+
+// The assertion every case uses. `oob_assertion_rejects_a_success` feeds it a
+// success on purpose, so a regression to "exit 0 with an empty result" turns
+// these tests red (red proof without touching the production code).
+fn assert_oob_error(code: Option<i32>, stdout: &str, stderr: &str, needles: &[&str]) {
+    assert_eq!(code, Some(1), "stderr={stderr}");
+    assert!(stdout.is_empty(), "stdout must stay empty: {stdout}");
+    for needle in needles {
+        assert!(stderr.contains(needle), "{needle:?} missing in: {stderr}");
+    }
+}
+
+#[test]
+fn out_of_range_lines_exit_1_and_name_the_line_and_the_line_count() {
+    for (line, needles) in [
+        ("9999", ["line 9999 out of range", "file has 4 lines"]),
+        ("5", ["line 5 out of range", "file has 4 lines"]),
+        ("0", ["line 0 out of range", "file has 4 lines"]),
+    ] {
+        for format in ["json", "text"] {
+            let (code, stdout, stderr) = oob_run(&[line, "0", "-f", format]);
+            assert_oob_error(code, &stdout, &stderr, &needles);
+        }
+    }
+}
+
+#[test]
+fn a_column_past_the_end_of_the_line_exits_1_and_names_column_line_and_length() {
+    // Line 4 is `x = a()`: 7 bytes. Column 8 is past the end; an empty line
+    // (3) allows column 0 only.
+    let (code, stdout, stderr) = oob_run(&["4", "8"]);
+    assert_oob_error(
+        code,
+        &stdout,
+        &stderr,
+        &["column 8 out of range on line 4", "line has 7 bytes"],
+    );
+    let (code, stdout, stderr) = oob_run(&["3", "5"]);
+    assert_oob_error(
+        code,
+        &stdout,
+        &stderr,
+        &["column 5 out of range on line 3", "line has 0 bytes"],
+    );
+}
+
+// In range but on no identifier (the end of a line, punctuation, an empty
+// line): also an error, with the other message: nothing is named there.
+#[test]
+fn an_in_range_position_on_no_identifier_exits_1_with_an_unresolved_message() {
+    // Pinned: exit 1 and "not an out-of-range error". The wording after that
+    // ("unresolved at ...") is not pinned, so a clearer message can replace it.
+    for (line, col) in [("4", "7"), ("4", "6"), ("3", "0")] {
+        let (code, stdout, stderr) = oob_run(&[line, col]);
+        assert_oob_error(code, &stdout, &stderr, &[]);
+        assert!(!stderr.contains("out of range"), "{line}:{col}: {stderr}");
+    }
+}
+
+// Control: the same file with a position on `a` answers, exit 0.
+#[test]
+fn the_same_file_with_a_valid_position_exits_0() {
+    let (code, stdout, _) = oob_run(&["4", "4"]);
+    assert_eq!(code, Some(0));
+    assert!(stdout.contains("\"definition\""), "{stdout}");
+}
+
+#[test]
+#[should_panic(expected = "stderr=")]
+fn oob_assertion_rejects_a_success() {
+    // What a regression looks like: exit 0, empty result.
+    assert_oob_error(Some(0), "", "", &["line 9999 out of range"]);
+}
