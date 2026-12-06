@@ -26,5 +26,5 @@ pub use enriched::{
     EnrichedSearchOptions, EnrichedSearchReport, SearchMode, StructureLookup,
 };
 pub use hybrid::{hybrid_search, HybridResult, HybridSearchReport};
-pub use text::{search, SearchMatch};
+pub use text::{search, search_with_skips, SearchMatch};
 pub use tokenizer::Tokenizer;

@@ -36,6 +36,39 @@ pub struct SearchMatch {
     pub context: Option<Vec<String>>,
 }
 
+/// Most skip warnings a search report lists. When more entries were skipped the
+/// list ends with one `... and N more skipped files` summary line (the report's
+/// `files_skipped` still carries the true total), so a tree full of binaries
+/// cannot bury the matches in warning noise.
+pub(crate) const MAX_SKIP_WARNINGS: usize = 50;
+
+/// Skipped-entry bookkeeping of one search walk (issue 28).
+#[derive(Debug, Default, Clone)]
+pub(crate) struct SearchSkips {
+    /// One `Skipped <path>: <reason>` line per skipped entry, uncapped, in walk order.
+    pub warnings: Vec<String>,
+    /// How many of those entries are FILES that pass the walk's own filters and so
+    /// are also counted by the enriched `total_files_searched` walk (read errors,
+    /// invalid UTF-8, permission denied). Walk errors never reach that count and a
+    /// named binary root is already excluded from it, so neither is included here.
+    pub counted_files: usize,
+}
+
+/// Cap a full skip-warning list at `MAX_SKIP_WARNINGS`.
+///
+/// Returns `(listed_warnings, true_total)`. Over the cap, the first
+/// `MAX_SKIP_WARNINGS - 1` entries are kept and one `... and N more skipped
+/// files` line closes the list, so the list never exceeds the cap.
+pub(crate) fn cap_skip_warnings(mut warnings: Vec<String>) -> (Vec<String>, usize) {
+    let total = warnings.len();
+    if total > MAX_SKIP_WARNINGS {
+        let keep = MAX_SKIP_WARNINGS - 1;
+        warnings.truncate(keep);
+        warnings.push(format!("... and {} more skipped files", total - keep));
+    }
+    (warnings, total)
+}
+
 /// Search files for a regex pattern
 ///
 /// # Arguments
@@ -50,6 +83,9 @@ pub struct SearchMatch {
 /// # Returns
 /// * `Ok(Vec<SearchMatch>)` - List of matches found
 /// * `Err(TldrError)` - If pattern is invalid or other error occurs
+///
+/// Skipped entries are not reported here; use [`search_with_skips`] for the
+/// `Skipped <path>: <reason>` list.
 ///
 /// # Example
 /// ```ignore
@@ -68,6 +104,59 @@ pub fn search(
     max_files: usize,
     ignore_spec: Option<&IgnoreSpec>,
 ) -> TldrResult<Vec<SearchMatch>> {
+    search_collect(
+        pattern,
+        root,
+        extensions,
+        context_lines,
+        max_results,
+        max_files,
+        ignore_spec,
+    )
+    .map(|(matches, _)| matches)
+}
+
+/// Like [`search`], but also returns one `Skipped <path>: <reason>` line
+/// (`crate::fs::skipped_file_warning`) per entry the walk could not search:
+/// a walked file whose read failed (reason = the io error, `not valid UTF-8`,
+/// `permission denied`), a named root file that sniffs binary (`binary file`),
+/// and each walkdir error. The list is complete (uncapped); the enriched report
+/// caps it at 50 entries.
+///
+/// why (issue 28): a search that silently drops entries exits 0 with a smaller
+/// answer than the user asked for; the skips must be visible in the output.
+pub fn search_with_skips(
+    pattern: &str,
+    root: &Path,
+    extensions: Option<&HashSet<String>>,
+    context_lines: usize,
+    max_results: usize,
+    max_files: usize,
+    ignore_spec: Option<&IgnoreSpec>,
+) -> TldrResult<(Vec<SearchMatch>, Vec<String>)> {
+    let (matches, skips) = search_collect(
+        pattern,
+        root,
+        extensions,
+        context_lines,
+        max_results,
+        max_files,
+        ignore_spec,
+    )?;
+    Ok((matches, skips.warnings))
+}
+
+/// Shared walk behind `search` and `search_with_skips`; also reports how many
+/// skipped entries the enriched file count must subtract.
+pub(crate) fn search_collect(
+    pattern: &str,
+    root: &Path,
+    extensions: Option<&HashSet<String>>,
+    context_lines: usize,
+    max_results: usize,
+    max_files: usize,
+    ignore_spec: Option<&IgnoreSpec>,
+) -> TldrResult<(Vec<SearchMatch>, SearchSkips)> {
     // Compile regex pattern
     let regex = Regex::new(pattern).map_err(|e| TldrError::ParseError {
         file: PathBuf::from("<pattern>"),
@@ -84,6 +173,7 @@ pub fn search(
         dunce::canonicalize(root).map_err(|_| TldrError::PathNotFound(root.to_path_buf()))?;
 
     let mut results = Vec::new();
+    let mut skips = SearchSkips::default();
     let mut files_searched = 0;
 
     // Walk directory tree
@@ -96,8 +186,24 @@ pub fn search(
         .sort_by(|a, b| a.path().cmp(b.path()))
         .into_iter()
         .filter_entry(|e| should_include_entry(e, ignore_spec))
-        .filter_map(|e| e.ok())
     {
+        // why (issue 28): a walkdir error (unreadable directory, entry that
+        // vanished mid-walk) used to be dropped by `filter_map(|e| e.ok())`,
+        // so the omission was invisible. Record it, then keep walking.
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                let err_path = err
+                    .path()
+                    .map(Path::to_path_buf)
+                    .unwrap_or_else(|| canonical_root.clone());
+                skips
+                    .warnings
+                    .push(crate::fs::skipped_file_warning(&err_path, &err));
+                continue;
+            }
+        };
+
         // Check limits
         if results.len() >= max_results || files_searched >= max_files {
             break;
@@ -116,9 +222,12 @@ pub fn search(
         // for an unmapped extension (.out, .diff, none) or a mapped one whose
         // list omits it (.jsonl -> Json = .json only) would skip the very file
         // asked for: 0 files searched, exit 0. A named binary is still not
-        // searched.
+        // searched, and (issue 28) the skip is reported, not silent.
         if is_named_root_file(&entry) {
             if named_file_is_binary(path) {
+                skips
+                    .warnings
+                    .push(crate::fs::skipped_file_warning(path, "binary file"));
                 continue;
             }
         } else if let Some(exts) = extensions {
@@ -139,7 +248,7 @@ pub fn search(
         // Search file
         files_searched += 1;
 
-        let file_matches = search_file(
+        let (file_matches, skip_reason) = search_file(
             path,
             &canonical_root,
             &regex,
@@ -147,10 +256,19 @@ pub fn search(
             max_results.saturating_sub(results.len()),
         )?;
 
+        if let Some(reason) = skip_reason {
+            skips
+                .warnings
+                .push(crate::fs::skipped_file_warning(path, reason));
+            // Same filters as the enriched count walk (the named-binary case
+            // `continue`d above), so the enriched count must subtract it.
+            skips.counted_files += 1;
+        }
+
         results.extend(file_matches);
     }
 
-    Ok(results)
+    Ok((results, skips))
 }
 
 /// Directory names the search walkers skip: `DEFAULT_SKIP_DIRS` minus `bin`.
@@ -237,25 +355,41 @@ pub(crate) fn should_include_entry(
     true
 }
 
-/// Search a single file for matches
+/// Search a single file for matches.
+///
+/// Returns `(matches, skip_reason)`: `skip_reason` is `Some` when the file could
+/// not be read and was skipped (issue 28), so the caller can report it.
 fn search_file(
     file_path: &Path,
     root: &Path,
     regex: &Regex,
     context_lines: usize,
     max_matches: usize,
-) -> TldrResult<Vec<SearchMatch>> {
+) -> TldrResult<(Vec<SearchMatch>, Option<String>)> {
     // Read file content
     let content = match fs::read_to_string(file_path) {
         Ok(c) => c,
         Err(e) => {
             // Skip binary files or files with encoding issues
             if e.kind() == std::io::ErrorKind::InvalidData {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), Some("not valid UTF-8".to_string())));
             }
             // Permission errors are recoverable
             if e.kind() == std::io::ErrorKind::PermissionDenied {
-                return Ok(Vec::new());
+                return Ok((Vec::new(), Some("permission denied".to_string())));
+            }
+            // why (issue 28): during a walk, one unreadable entry must not abort
+            // the whole search with a path-less error. WalkDir yields (with
+            // follow_links(false)) a dangling symlink (NotFound), a symlink to a
+            // directory (EISDIR) and a symlink loop (ELOOP); read_to_string
+            // follows them and fails. A file removed mid-walk is NotFound too.
+            // Only the NAMED root file (file_path == root, depth 0) keeps
+            // propagating: the user asked for exactly that file. A nonexistent
+            // named root never reaches here (search() returns PathNotFound).
+            // The skip is returned with its reason; the caller records it as a
+            // `Skipped <path>: <reason>` warning instead of dropping it silently.
+            if file_path != root {
+                return Ok((Vec::new(), Some(e.to_string())));
             }
             return Err(e.into());
         }
@@ -291,7 +425,7 @@ fn search_file(
         }
     }
 
-    Ok(matches)
+    Ok((matches, None))
 }
 
 /// Get context lines around a match

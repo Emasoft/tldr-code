@@ -1058,6 +1058,7 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
 
     if report.results.is_empty() {
         output.push_str("  No results found.\n");
+        push_enriched_skips(&mut output, report);
         return output;
     }
 
@@ -1111,6 +1112,7 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
             // Skip the first line if it matches the signature (already shown above)
             let start =
                 if preview_lines.first().map(|l| l.trim()) == Some(result.signature.as_str()) {
+                    // ubs:ignore - code signature text from the parsed source, not a secret
                     1
                 } else {
                     0
@@ -1128,8 +1130,24 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
             output.push('\n');
         }
     }
-
+    push_enriched_skips(&mut output, report);
     output
+}
+
+/// issue 28: name every file the regex search skipped, same shape as the
+/// dead-code report's skipped-files block (TRDD-O66FM8TN). No-op when nothing
+/// was skipped.
+fn push_enriched_skips(output: &mut String, report: &tldr_core::EnrichedSearchReport) {
+    if report.warnings.is_empty() {
+        return;
+    }
+    output.push_str(&format!(
+        "\nFiles skipped: {} (results exclude them)\n",
+        report.files_skipped
+    ));
+    for warning in &report.warnings {
+        output.push_str(&format!("  {}\n", warning));
+    }
 }
 
 /// Format a list of names, showing up to `max` items then "... and N more".

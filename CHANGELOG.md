@@ -756,6 +756,27 @@
 
 ### Fixed
 
+- **`tldr search` no longer aborts the whole search on a dangling symlink**
+  (search-dangling-symlink-v1, `crates/tldr-core/src/search/text.rs`, issue #28). A symlink with a
+  matching extension whose target is missing (or a file removed mid-walk) made `read_to_string`
+  fail with NotFound, which `search_file` propagated, so one broken link killed the command with a
+  path-less `Error: No such file or directory (os error 2)`. A `.js`-named symlink to a directory
+  (EISDIR) or a symlink loop (ELOOP) aborted the same way. `search_file` now skips any read error
+  on a walked file, so the readable files still produce their hits; only the file NAMED as the
+  root keeps propagating its read error, and a named root that does not exist is still an error
+  (PathNotFound). Skips are no longer silent in regex mode (issue #28 follow-up): each skipped
+  entry (a walked file whose read failed, with the io error as the reason; invalid UTF-8;
+  permission denied; a named root that sniffs binary; each walkdir error such as an unreadable
+  directory) is listed as `Skipped <path>: <reason>` in the enriched report's `warnings`, and
+  `files_skipped` carries the true total. `warnings` is capped at 50 entries (49 plus a closing
+  `... and N more skipped files`). Both fields are omitted from JSON when empty/zero and default
+  on deserialize (older daemon payloads still load). A skipped file is no longer counted in
+  `total_files_searched`, so `total_files_searched + files_skipped` never counts an entry twice.
+  The text output ends with a `Files skipped: N` block. New core API
+  `tldr_core::search::text::search_with_skips` (`search` stays as a wrapper returning only the
+  matches). BM25-only search reads no files at query time and reports none; hybrid search reports
+  the regex half's skips. Entries after a `max_results` early stop are neither searched nor
+  listed as skipped (unchanged: the walk stops there).
 - **`tldr search --regex` now searches a file named as the root even when its extension is unmapped
   or not in the language's list, and no longer walks the whole parent directory to pick a language**
   (search-named-file-v1, `crates/tldr-core/src/search/text.rs`, `enriched.rs`,
@@ -764,9 +785,12 @@
   (language Json lists only `.json`), because the language's extension filter was also applied to
   the depth-0 root file. A named file now bypasses that filter in both the regex walk and the
   `total_files_searched` count; a named binary file (NUL / control-byte / invalid-UTF-8 sniff) is
-  still not searched. For an unmapped single file the CLI uses `Language::Text` instead of
-  `Language::from_directory(parent)`, which for `~/.zshrc` walked all of `$HOME` (the #33 stall).
-  Directory roots keep the extension filter. A report of files skipped by the filter is a separate card.
+  still not searched (it is listed in `warnings` as `binary file` since the #28 follow-up). For an
+  unmapped single file the CLI uses `Language::Text` instead of
+  `Language::from_directory(parent)`, which for `~/.zshrc` walked all of `$HOME` (the likely cause
+  of the #33 stall; the hang itself was not reproduced). Directory roots keep the extension filter.
+  BM25 and hybrid search on a named unmapped file still find 0 files (open, TRDD-J67Z5SR9). A
+  report of files skipped by the filter is a separate card.
 - **`tldr search` no longer prunes `bin` directories, so `src/bin/*.rs` sources are found from a
   parent root; `total_files_searched` counts only searched files**
   (search-bin-dir-v1, `crates/tldr-core/src/search/text.rs`, `bm25.rs`, `enriched.rs`, issue #35).

@@ -129,3 +129,26 @@ fn directory_root_still_respects_extensions() {
         "t.out must not be searched from a directory root; report: {v}"
     );
 }
+
+/// issue 28: a dangling symlink in the walked tree is skipped, and the skip is
+/// VISIBLE: named in `warnings`, counted in `files_skipped`, not in
+/// `total_files_searched`.
+#[cfg(unix)]
+#[test]
+fn issue28_dangling_link_is_listed_in_warnings() {
+    let tmp = TempDir::new().unwrap();
+    std::fs::write(tmp.path().join("a.py"), "x = 'NEEDLE'\n").unwrap();
+    std::os::unix::fs::symlink(tmp.path().join("gone.py"), tmp.path().join("broken.py")).unwrap();
+    let (v, code) = search_json(tmp.path(), &["--lang", "python"]);
+    assert_eq!(code, Some(0));
+    assert!(v["results"].to_string().contains("NEEDLE"), "report: {v}");
+    let warnings = v["warnings"].as_array().expect("warnings array; report");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().is_some_and(|s| s.contains("broken.py"))),
+        "dangling link must be named in warnings; report: {v}"
+    );
+    assert_eq!(v["files_skipped"].as_u64(), Some(1), "report: {v}");
+    assert_eq!(v["total_files_searched"].as_u64(), Some(1), "report: {v}");
+}

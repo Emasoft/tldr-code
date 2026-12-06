@@ -119,6 +119,23 @@ pub struct EnrichedSearchReport {
     pub total_files_searched: usize,
     /// Search mode used
     pub search_mode: String,
+    /// One `Skipped <path>: <reason>` line per file the regex search could not
+    /// read and skipped (issue 28), capped at 50 entries (the last reads
+    /// `... and N more skipped files` when more were skipped). Regex, hybrid
+    /// and literal-fallback modes fill it; BM25-only mode reads no files at
+    /// query time and leaves it empty. Omitted from JSON when empty; absent in
+    /// payloads from older daemons (defaults to empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// True number of entries skipped (not capped by `warnings`). Not counted in
+    /// `total_files_searched`. Omitted from JSON when zero; defaults to 0.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub files_skipped: usize,
+}
+
+/// serde `skip_serializing_if` helper: omit a zero `files_skipped`.
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
 }
 
 /// A lightweight structure entry found via tree-sitter,
@@ -430,23 +447,37 @@ fn regex_matches_to_bm25_results(matches: &[SearchMatch]) -> Vec<Bm25Result> {
         .collect()
 }
 
-/// Perform regex search on a project and return raw matches plus file count.
+/// Skipped-entry report of one regex search run (issue 28).
 ///
-/// Reuses `text::search()` with language-appropriate extensions.
-/// Returns `(matches, total_files_searched)`.
+/// `warnings` is capped at `text::MAX_SKIP_WARNINGS` entries (last entry
+/// `... and N more skipped files` when over the cap); `files_skipped` is the
+/// true total. BM25-only paths read no files at query time and leave both empty.
+#[derive(Debug, Default, Clone)]
+struct SkipReport {
+    warnings: Vec<String>,
+    files_skipped: usize,
+}
+
+/// Perform regex search on a project and return raw matches, file count and
+/// the skipped-entry report.
+///
+/// Reuses `text::search_collect()` with language-appropriate extensions.
+/// Returns `(matches, total_files_searched, skips)`; `total_files_searched`
+/// never counts a file that was skipped, so `total_files_searched +
+/// files_skipped` does not double-count an entry.
 fn do_regex_search(
     pattern: &str,
     root: &Path,
     language: Language,
     top_k: usize,
-) -> crate::TldrResult<(Vec<SearchMatch>, usize)> {
+) -> crate::TldrResult<(Vec<SearchMatch>, usize, SkipReport)> {
     let extensions: HashSet<String> = language
         .extensions()
         .iter()
         .map(|e| e.to_string())
         .collect();
     let raw_limit = (top_k * 10).max(200);
-    let matches = text::search(
+    let (matches, skipped) = text::search_collect(
         pattern,
         root,
         Some(&extensions),
@@ -463,7 +494,7 @@ fn do_regex_search(
     // walk-determinism-v2 audit (T5 ripple of 1491e826): left UNSORTED on
     // purpose — this walk is consumed by `.count()` only, so the result is
     // invariant to visit order.
-    let total_files = walkdir::WalkDir::new(root)
+    let walked_files = walkdir::WalkDir::new(root)
         .follow_links(false)
         .into_iter()
         // why (issue 35): same include filter as the `text::search` walk above, so
@@ -488,9 +519,21 @@ fn do_regex_search(
                 .unwrap_or(false)
         })
         .count();
+    // why (issue 28): a file that passed the filters but could not be read was
+    // not searched. Subtract it so `total_files_searched` counts only searched
+    // files and `files_skipped` carries the rest; no entry is counted twice.
+    let total_files = walked_files.saturating_sub(skipped.counted_files);
     // Use at least the number of unique matched files (in case walk missed some)
     let total = total_files.max(unique_files.len());
-    Ok((matches, total))
+    let (warnings, files_skipped) = text::cap_skip_warnings(skipped.warnings);
+    Ok((
+        matches,
+        total,
+        SkipReport {
+            warnings,
+            files_skipped,
+        },
+    ))
 }
 
 /// Perform enriched search: BM25 search -> enrich with structure + call graph.
@@ -954,6 +997,7 @@ pub fn search_with_inner(
         && !query.trim().is_empty();
 
     // Stage 1 & 2: BM25/Regex dispatch -- get raw results
+    let mut skips = SkipReport::default();
     let (raw_results, total_files) = match &options.search_mode {
         SearchMode::Bm25 if bm25_falls_back_to_literal => {
             // Fall back to literal substring search via regex with all
@@ -961,7 +1005,7 @@ pub fn search_with_inner(
             // the report so downstream consumers can see what happened.
             mode_prefix = "literal-fallback";
             let escaped = regex::escape(query.trim());
-            let (matches, total) = do_regex_search(&escaped, root, language, top_k)?;
+            let (matches, total, run_skips) = do_regex_search(&escaped, root, language, top_k)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: query.to_string(),
@@ -973,8 +1017,11 @@ pub fn search_with_inner(
                     } else {
                         "literal-fallback+structure".to_string()
                     },
+                    warnings: run_skips.warnings,
+                    files_skipped: run_skips.files_skipped,
                 });
             }
+            skips = run_skips;
             (regex_matches_to_bm25_results(&matches), total)
         }
         SearchMode::Bm25 => {
@@ -994,6 +1041,8 @@ pub fn search_with_inner(
                             } else {
                                 "bm25+structure".to_string()
                             },
+                            warnings: Vec::new(),
+                            files_skipped: 0,
                         });
                     }
                     let raw_limit = (top_k * 5).max(50);
@@ -1014,6 +1063,8 @@ pub fn search_with_inner(
                             } else {
                                 "bm25+structure".to_string()
                             },
+                            warnings: Vec::new(),
+                            files_skipped: 0,
                         });
                     }
                     let raw_limit = (top_k * 5).max(50);
@@ -1023,7 +1074,7 @@ pub fn search_with_inner(
         }
         SearchMode::Regex(pattern) => {
             mode_prefix = "regex";
-            let (matches, total) = do_regex_search(pattern, root, language, top_k)?;
+            let (matches, total, run_skips) = do_regex_search(pattern, root, language, top_k)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: pattern.clone(),
@@ -1035,8 +1086,11 @@ pub fn search_with_inner(
                     } else {
                         "regex+structure".to_string()
                     },
+                    warnings: run_skips.warnings,
+                    files_skipped: run_skips.files_skipped,
                 });
             }
+            skips = run_skips;
             (regex_matches_to_bm25_results(&matches), total)
         }
         SearchMode::Hybrid {
@@ -1057,6 +1111,8 @@ pub fn search_with_inner(
                             total_results: 0,
                             total_files_searched: 0,
                             search_mode: "hybrid(bm25+regex)".to_string(),
+                            warnings: Vec::new(),
+                            files_skipped: 0,
                         });
                     }
                     (idx.search(hybrid_query, raw_limit), total)
@@ -1071,6 +1127,8 @@ pub fn search_with_inner(
                             total_results: 0,
                             total_files_searched: 0,
                             search_mode: "hybrid(bm25+regex)".to_string(),
+                            warnings: Vec::new(),
+                            files_skipped: 0,
                         });
                     }
                     (index.search(hybrid_query, raw_limit), total)
@@ -1078,7 +1136,8 @@ pub fn search_with_inner(
             };
 
             // --- Regex retrieval ---
-            let (regex_matches, _regex_total) = do_regex_search(pattern, root, language, top_k)?;
+            let (regex_matches, _regex_total, run_skips) =
+                do_regex_search(pattern, root, language, top_k)?;
             if regex_matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: hybrid_query.clone(),
@@ -1086,8 +1145,11 @@ pub fn search_with_inner(
                     total_results: 0,
                     total_files_searched: total_files,
                     search_mode: "hybrid(bm25+regex)".to_string(),
+                    warnings: run_skips.warnings,
+                    files_skipped: run_skips.files_skipped,
                 });
             }
+            skips = run_skips;
             let regex_results = regex_matches_to_bm25_results(&regex_matches);
 
             // --- Build rank maps (file_path -> 1-indexed rank) ---
@@ -1353,6 +1415,8 @@ pub fn search_with_inner(
                 total_results,
                 total_files_searched: total_files,
                 search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
+                warnings: skips.warnings,
+                files_skipped: skips.files_skipped,
             })
         }
         None if options.include_callgraph => {
@@ -1364,6 +1428,8 @@ pub fn search_with_inner(
                 results: sorted_enriched,
                 total_results,
                 total_files_searched: total_files,
+                warnings: skips.warnings,
+                files_skipped: skips.files_skipped,
                 search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
             })
         }
@@ -1375,6 +1441,8 @@ pub fn search_with_inner(
                 results: sorted,
                 total_results,
                 total_files_searched: total_files,
+                warnings: skips.warnings,
+                files_skipped: skips.files_skipped,
                 search_mode: format!("{}+{}", mode_prefix, structure_label),
             })
         }
@@ -2017,6 +2085,8 @@ def parse_json(text):
             total_results: 0,
             total_files_searched: 42,
             search_mode: "bm25+structure".to_string(),
+            warnings: Vec::new(),
+            files_skipped: 0,
         };
 
         assert_eq!(report.query, "authentication");
