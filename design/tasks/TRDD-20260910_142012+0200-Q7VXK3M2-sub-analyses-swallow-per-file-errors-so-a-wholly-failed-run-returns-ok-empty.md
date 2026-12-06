@@ -3,13 +3,14 @@ trdd-id: Q7VXK3M2
 title: Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)
 column: dev
 created: 2026-09-10T14:20:12+0200
-updated: 2026-12-06T20:09:58+0100
+updated: 2026-12-06T20:12:19+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
 min-approval-requirement: none
 labels: [silent-failure, json-output, error-handling]
 status: tasked
+implementation-commits: [653cf1e5]
 ---
 
 # Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)

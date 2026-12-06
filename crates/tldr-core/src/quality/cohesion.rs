@@ -3612,6 +3612,47 @@ class Counter {
         );
     }
 
+    /// TRDD-Q7VXK3M2: a file skipped on purpose (unsupported language) is not
+    /// a failure: no warning, and it cannot trigger "all files failed".
+    #[test]
+    fn test_unsupported_language_file_is_not_a_failure() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("notes.txt");
+        std::fs::write(&path, "not source code\n").unwrap();
+
+        let report =
+            analyze_cohesion_with_options(&path, None, CohesionOptions::default()).unwrap();
+
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    /// TRDD-Q7VXK3M2: a file cohesion cannot read is named in `warnings`, and
+    /// when it is the only file the report says every file failed.
+    #[test]
+    fn test_unreadable_file_is_reported_in_warnings() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let path = dir.path().join("bad.py");
+        std::fs::write(
+            &path,
+            b"class A:\n    def m(self):\n        return \"\x80\x81\"\n",
+        )
+        .unwrap();
+
+        let report =
+            analyze_cohesion_with_options(&path, None, CohesionOptions::default()).unwrap();
+
+        assert_eq!(report.classes_analyzed, 0);
+        assert_eq!(
+            report.warnings.first().map(String::as_str),
+            Some("cohesion: all 1 files failed; the empty result is not a clean result")
+        );
+        assert!(
+            report.warnings[1].starts_with("skipped ") && report.warnings[1].contains("bad.py"),
+            "{:?}",
+            report.warnings
+        );
+    }
+
     #[test]
     fn test_php_lcom4_split_candidate() {
         let source = r#"<?php

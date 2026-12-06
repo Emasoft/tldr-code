@@ -124,7 +124,7 @@ tldr health src/
 # Check for code smells
 tldr smells src/
 
-# Find hotspots (churn x complexity)
+# Find hotspots (churn x complexity; needs a git repository, exit 1 "Not a git repository" outside one)
 tldr hotspots src/
 ```
 

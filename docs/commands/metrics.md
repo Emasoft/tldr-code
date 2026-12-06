@@ -54,6 +54,8 @@ tldr coverage coverage.xml --filter 'src/api/*' --filter 'src/auth/*'
 
 **Dice coefficient:** `(2 * |intersection|) / (|a| + |b|)`
 
+**Flags:** `--normalize none|identifiers|literals|all` (default `all`), `--language <LANG>` (language hint), `-o/--output json|text` (default json).
+
 **Example:**
 ```bash
 # Compare two files
@@ -167,6 +169,8 @@ tldr explain src/process.py process_data --no-callers
 - Comment lines
 - Blank lines
 
+**Flags:** `--by-file`, `--by-dir`, `-e/--exclude <GLOB>` (repeatable), `--include-hidden`, `--no-gitignore`, `--max-files <N>` (default 0 = unlimited), `-l/--lang` (filter to one language).
+
 **Example:**
 ```bash
 tldr loc src/
@@ -185,6 +189,8 @@ tldr loc src/ --by-dir
 **Alias:** `cog`
 
 **Purpose:** Calculate cognitive complexity.
+
+**Flags:** `--function <NAME>` (no `-f` short form: `-f` is `--format`), `--threshold <N>` (default 15), `--high-threshold <N>` (default 25), `--show-contributors`, `--include-cyclomatic`, `--top <N>` (default 50, `0` = all), `-e/--exclude <GLOB>` (repeatable), `--include-hidden`, `--max-files <N>` (default 0 = unlimited).
 
 **Example:**
 ```bash
@@ -214,6 +220,8 @@ tldr cognitive src/ --function process_data --show-contributors
 - **Difficulty**: n1/2 * N2/n2
 - **Effort**: Volume * Difficulty
 
+**Flags:** `--function <NAME>`, `--show-operators`, `--show-operands`, `--threshold-volume <N>` (default 1000), `--threshold-difficulty <N>` (default 20), `--top <N>` (default 0 = all), `-e/--exclude <GLOB>` (repeatable), `--include-hidden`, `--max-files <N>` (default 0 = unlimited).
+
 **Example:**
 ```bash
 tldr halstead src/process.py
@@ -229,6 +237,12 @@ tldr halstead src/process.py --show-operators --show-operands
 **Alias:** `hot`
 
 **Purpose:** Find churn x complexity hotspots.
+
+**Requires a git repository:** outside one it exits 1 with `Error: Not a git repository: <path>`.
+
+**Flags:** `--days <N>` (default 365), `--top <N>` (default 20), `--by-function` (function level; default is file level), `--show-trend`, `--min-commits <N>` (default 3), `-e/--exclude <GLOB>` (repeatable), `--threshold <0.0-1.0>` (minimum hotspot score), `--since <YYYY-MM-DD>`, `--recency-halflife <DAYS>` (default 90, `0` = no decay), `--include-bots` (bot commits are filtered by default).
+
+**Output (JSON):** top-level `hotspots[]` (per file: `file`, `churn_score`, `complexity_score`, `hotspot_score`, `commit_count`, `lines_changed`, `complexity`, `recommendation`, `relative_churn`, `knowledge_fragmentation`, `current_loc`, `author_count`, `algorithm_version`), `summary`, `metadata` and `warnings`.
 
 **Example:**
 ```bash

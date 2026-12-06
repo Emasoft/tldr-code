@@ -41,15 +41,11 @@ tldr tree src/ -e .py
 tldr tree src/ -H
 ```
 
-**Output (text format):**
+**Output (text format):** directories are marked `[D]`, files `[F]`. This is the current rendering, prefix characters included (a nested directory renders with a misaligned prefix: known rendering quirk, not a format to parse):
 ```
-src/
-├── main.py
-├── utils/
-│   ├── __init__.py
-│   └── helpers.py
-└── tests/
-    └── test_main.py
+[D] src
+|   |-- [F] auth.py
+    `-- [F] main.ts
 ```
 
 ---
@@ -76,8 +72,8 @@ pub fn run(&self, format: OutputFormat, quiet: bool) -> Result<()> {
 **How it works:**
 1. Walks directory finding files matching language extensions
 2. Parses each file with tree-sitter
-3. Extracts `ModuleInfo`: functions, classes, imports, constants
-4. Returns per-file structure with caller/callee relationships
+3. Extracts per file: `classes`, `method_infos`, `imports` and `definitions` (functions, classes, methods, with line range and signature)
+4. Returns the per-file structure; it carries no caller/callee relationships (use `calls`, `impact` or `explain` for those)
 
 **Example:**
 ```bash
@@ -99,26 +95,33 @@ without depth semantics (code symbols, inner-CSS/inner-JS rows,
 json/yaml/toml keys, log/text/csv/sql rows) are never filtered. Unset =
 no filtering (the full flat element list, JSON-complete).
 
-**Output structure:**
+**Output structure** (`-f json`; `path` is relative to `root`):
 ```json
 {
+  "root": "src",
+  "language": "python",
   "files": [
     {
-      "path": "src/main.py",
-      "functions": [
+      "path": "auth.py",
+      "classes": [],
+      "method_infos": [],
+      "imports": [],
+      "definitions": [
         {
-          "name": "process_data",
-          "params": ["input: str"],
-          "line": 10,
-          "is_async": false
+          "name": "handle_request",
+          "kind": "function",
+          "line_start": 1,
+          "line_end": 3,
+          "definition_line": 1,
+          "signature": "def handle_request(data):"
         }
-      ],
-      "classes": [...],
-      "imports": [...]
+      ]
     }
   ]
 }
 ```
+
+`classes` lists class names and `method_infos[]` holds `name`, `signature`, `line` and `line_end` per method; classes and methods also appear in `definitions[]` with `kind` `"class"` / `"method"`. `imports[]` has the same shape as the output of `tldr imports`.
 
 ---
 
@@ -168,8 +171,7 @@ pub fn get_imports(file_path: &Path, language: Language) -> TldrResult<Vec<Impor
 
 **How it works:**
 1. Parses file and extracts `import`/`from ... import` statements
-2. Categorizes as standard library, third-party, or local
-3. Returns source location for each import
+2. Returns one entry per statement with `module`, `names` (from-imports only), `is_from` and, when the statement renames it, `alias`. There is no `line` or `level` field, and no standard-library/third-party/local category; a relative import keeps its leading dots in `module` (`.`, `.pkg.mod`).
 
 **Output shape:** by default a canonical envelope object
 `{file, language, imports}`. `--legacy-array` emits the legacy bare-array
@@ -185,20 +187,19 @@ tldr imports src/main.py
 **Output:**
 ```json
 {
+  "file": "src/main.py",
+  "language": "python",
   "imports": [
     {
-      "module": "os",
-      "names": ["path"],
-      "line": 1,
+      "module": ".pkg.mod",
+      "names": ["a"],
       "is_from": true,
-      "level": 0
+      "alias": "b"
     },
     {
-      "module": "mymodule",
-      "names": ["MyClass"],
-      "line": 5,
-      "is_from": true,
-      "level": 1
+      "module": "os.path",
+      "is_from": false,
+      "alias": "p"
     }
   ]
 }
@@ -301,7 +302,11 @@ tldr definition --symbol process_data --file src/main.py
 **How it works:**
 1. Builds cross-file reference map
 2. Searches for identifier matches
-3. Filters by reference kind (call, read, write, type)
+3. Filters by reference kind (call, read, write, import, type)
+
+**Flags:** `-t/--kinds <LIST>` (comma-separated: `call,read,write,import,type`), `-s/--scope local|file|workspace` (default `workspace`), `-n/--limit <N>` (default 20; the header and JSON `total_references` still count them all, text mode prints `showing N of M`), `--include-definition`, `--min-confidence <0.0-1.0>` (default 0.0), `-C/--context-lines <N>` (not implemented yet).
+
+**Output (JSON):** `symbol`, `definition`, `definitions[]` (`file`, `line`, `column`, `kind`, `signature`), `references[]` (`file`, `line`, `column`, `end_column`, `kind`, `context`, `confidence`) and `total_references`.
 
 **Example:**
 ```bash

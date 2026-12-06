@@ -1,9 +1,9 @@
 ---
 trdd-id: YGYOAYBL
 title: test_definition_invalid_position asserts success but the binary exits 1 on an out-of-range line
-column: dev
+column: todo
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-06T19:54:36+0100
+updated: 2026-12-06T20:12:30+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -78,3 +78,7 @@ history, before changing either side.
   of the things blocking it.
 
 ## Notes
+
+## Findings
+
+2026-12-06: at HEAD the test already asserts failure and passes; the red-proof box is still open.

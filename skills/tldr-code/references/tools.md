@@ -81,9 +81,12 @@ tldr diagnostics src/ --strict
 tldr diagnostics src/ --baseline .tldr/diagnostics-baseline.json
 tldr diagnostics src/ --save-baseline .tldr/diagnostics-baseline.json
 
-# Output for GitHub Actions
+# Extra output: github-actions (::error:: / ::warning:: commands) or sarif (SARIF 2.1.0)
 tldr diagnostics src/ --output github-actions
+tldr diagnostics src/ --output sarif --max-annotations 20
 ```
+
+Other flags: `--project` (analyze the entire project, not just the given path), `--max-annotations <N>` (GitHub Actions annotation cap, default 50), `--timeout <SECONDS>` (per tool, default 60).
 
 ---
 
@@ -97,11 +100,11 @@ tldr diagnostics src/ --output github-actions
 
 ### fix diagnose
 
-Parse error output and produce a structured diagnosis with optional fix. `--source <SOURCE>` is **required** (the source file to analyze for tree-sitter based analysis); the error text itself is passed via `-e/--error`, `--error-file`, or `--stdin` — it is never a positional argument.
+Parse error output and produce a structured diagnosis with optional fix. `--source <SOURCE>` is **required** (the source file to analyze for tree-sitter based analysis); the error text itself is passed via `-e/--error`, `--error-file`, or `--stdin` — it is never a positional argument. The error text must be the **full compiler line**, for example tsc's `src/main.ts(3,10): error TS2339: Property 'foo' does not exist on type 'Bar'.`: a bare `TS2339: ...` is not parsed (exit 1, `Error: Could not parse or diagnose the error. The error format may not be supported yet.`). With the full line, `diagnose` reports `error_code`, `message`, `location` (`file`, `line`, `column`) and `confidence`.
 
 ```bash
 # Inline error text (-e/--error; mutually exclusive with --error-file)
-tldr fix diagnose --source src/main.ts -e "TS2339: Property 'foo' does not exist on type 'Bar'."
+tldr fix diagnose --source src/main.ts -e "src/main.ts(3,10): error TS2339: Property 'foo' does not exist on type 'Bar'."
 
 # Error text from a file
 tldr fix diagnose --source src/main.ts --error-file build.log
@@ -109,17 +112,17 @@ tldr fix diagnose --source src/main.ts --error-file build.log
 # Error text from stdin (when neither --error nor --error-file is given)
 cat build.log | tldr fix diagnose --source src/main.ts --stdin
 
-# Enhance analysis with an API surface JSON (e.g. TS2339 property suggestions)
-tldr fix diagnose --source src/main.ts -e "TS2339: ..." --api-surface surface.json
+# Enhance analysis with an API surface JSON (a file written by `tldr surface <dir> -f json`; e.g. TS2339 property suggestions)
+tldr fix diagnose --source src/main.ts -e "src/main.ts(3,10): error TS2339: Property 'foo' does not exist on type 'Bar'." --api-surface surface.json
 ```
 
 ### fix apply
 
-Apply fix edits to source code and write the patched result. `--source <SOURCE>` is **required**; the error text is passed via `-e/--error`, `--error-file`, or `--stdin` (same contract as `fix diagnose` — stdin carries error text, never a fixes JSON). The patched source goes to **stdout** by default; write it with `-o/--output <FILE>` or `-i/--in-place`, and preview with `-d/--diff` (unified diff instead of the full patched source).
+Apply fix edits to source code and write the patched result. `--source <SOURCE>` is **required**; the error text is passed via `-e/--error`, `--error-file`, or `--stdin` (same contract as `fix diagnose` — stdin carries error text, never a fixes JSON, and the error text must be the full compiler line, see `fix diagnose`). The patched source goes to **stdout** by default; write it with `-o/--output <FILE>` or `-i/--in-place`, and preview with `-d/--diff` (unified diff instead of the full patched source). Where no deterministic fix exists (for example a TS2339 diagnosis with `Low` confidence) it prints the diagnosis, then `Error: No deterministic fix available for this error. Escalate to a model.` and exits 1.
 
 ```bash
 # Patched source to stdout
-tldr fix apply --source src/main.ts -e "TS2339: Property 'foo' does not exist on type 'Bar'."
+tldr fix apply --source src/main.ts -e "src/main.ts(3,10): error TS2339: Property 'foo' does not exist on type 'Bar'."
 
 # Error text from a file, patched in place
 tldr fix apply --source src/main.ts --error-file build.log --in-place
@@ -131,7 +134,7 @@ tldr fix apply --source src/main.ts --error-file build.log --diff
 tldr fix apply --source src/main.ts --error-file build.log -o src/main.fixed.ts
 
 # Enhanced analysis with an API surface JSON (e.g. TS2339 property suggestions)
-tldr fix apply --source src/main.ts -e "TS2339: ..." --api-surface surface.json
+tldr fix apply --source src/main.ts -e "src/main.ts(3,10): error TS2339: Property 'foo' does not exist on type 'Bar'." --api-surface surface.json
 ```
 
 ### fix check
@@ -212,11 +215,12 @@ diff) for smaller code files with fewer changes. If that finds nothing (also at 
 whitespace or line endings differ is one `format` change reported, with
 `fallback_granularity: "bytes"`. `--semantic-only` keeps differences in comments,
 blank lines or trailing whitespace only reported as identical (indentation and
-in-line spacing count as content). The directory forms
-(`-g class|file|module`) compare only source files (`.py`, `.rs`, `.ts`, ...; not
-Markdown, JSON or YAML) and report each one whose bytes differ or that was added or
-removed; `-g architecture` compares directory layers only, so a file edit inside an
-unchanged layer still reports `identical: true`.
+in-line spacing count as content). The directory forms (`-g class|file|module|architecture`)
+compare every file: source files at the chosen level and, when that finds no change, the
+remaining files by path, size and bytes (`fallback_granularity: "files"`, one entry per added,
+removed or changed file). Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
+`.tldr`, `__pycache__`, `.DS_Store`) are ignored; broken symlinks, and non-source files inside
+symlinked folders, are not compared.
 
 **Example:**
 ```bash

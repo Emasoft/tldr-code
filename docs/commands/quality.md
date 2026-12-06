@@ -261,6 +261,8 @@ tldr health src/ --preset strict --max-items 100
 
 **Purpose:** Identify churn x complexity hotspots.
 
+**Requires a git repository:** outside one it exits 1 with `Error: Not a git repository: <path>`.
+
 **How it works:**
 1. Combines churn analysis with complexity metrics
 2. Scores files/functions by risk (high churn + high complexity)

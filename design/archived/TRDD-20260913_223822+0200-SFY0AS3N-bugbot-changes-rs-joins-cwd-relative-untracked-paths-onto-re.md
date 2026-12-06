@@ -1,9 +1,9 @@
 ---
 trdd-id: SFY0AS3N
 title: bugbot changes.rs joins cwd-relative untracked paths onto repo_root
-column: dev
+column: complete
 created: 2026-09-13T22:38:22+0200
-updated: 2026-12-06T19:51:48+0100
+updated: 2026-12-06T20:12:29+0100
 current-owner: emanuelesabetta
 created-by: emanuelesabetta
 task-type: bugfix
@@ -14,7 +14,8 @@ mandated-by: none
 approved: true
 approval-judge: emanuelesabetta
 approval-datetime: 2026-09-13T22:38:22+0200
-status: tasked
+status: archived
+implementation-commits: [b76490eb]
 ---
 
 # bugbot changes.rs joins cwd-relative untracked paths onto repo_root
@@ -60,3 +61,8 @@ exists so the diagnosis is not re-derived from scratch.
 ## Approval log
 
 - 2026-09-13T22:38:22+0200 — MANDATE issued by emanuelesabetta (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:12:29+0100 — COMPLETE by main-agent@tldr-code. Already fixed by b76490eb.
+
+## Acceptance checklist
+
+- [x] Untracked paths are root-relative from a subfolder: already fixed by b76490eb (--full-name plus a regression test); a probe from a subfolder emitted an existing path

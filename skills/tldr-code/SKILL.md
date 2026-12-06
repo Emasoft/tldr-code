@@ -109,12 +109,13 @@ tldr search --regex 'NEEDLE-42' . -k 0 --no-callgraph
 tldr taint src/auth.py authenticate       # injection/XSS taint flows (FILE + FUNCTION, not a dir)
 tldr vuln src/                            # SQLi, XSS, command injection (path-wide)
 tldr secure src/                          # security dashboard (taint+resources+bounds+contracts)
-tldr resources src/                       # leaks, double-close, use-after-close
+tldr resources src/auth.py                # ONE FILE (a directory exits 1 "Is a directory"): leaks, double-close, use-after-close
 tldr api-check src/                       # missing timeouts, bare except, weak crypto, unclosed files
 
 # QUALITY / REFACTOR triage:
 tldr health src/                          # one-shot health dashboard
-tldr smells src/ ; tldr hotspots src/ ; tldr cognitive src/     # path-wide
+tldr smells src/ ; tldr cognitive src/     # path-wide
+tldr hotspots src/                        # churn x complexity; needs a git repository (outside one: exit 1 "Not a git repository")
 tldr dead src/ ; tldr clones src/ ; tldr todo src/              # cleanup targets
 tldr complexity src/auth.py authenticate  # ⚠ per-FUNCTION, not per-path (unlike its siblings above)
 ```
@@ -268,7 +269,8 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `debt` — technical debt (SQALE) (`--category`, `--top`, `--hourly-rate`)
 - `health` `[h]` — comprehensive health dashboard (`--detail`, `--quick`,
   `--preset`, `--summary`)
-- `hotspots` `[hot]` — churn × complexity hotspots (`--days`, `--top`,
+- `hotspots` `[hot]` — churn × complexity hotspots; needs a git repository
+  (exit 1 "Not a git repository" outside one) (`--days`, `--top`,
   `--by-function`, `--since`, `--recency-halflife`)
 - `clones` `[cl]` — code clone detection (`--threshold`, `--min-lines`,
   `--show-classes`, `--exclude-generated`, `--exclude-tests`, `-o json\|text\|sarif`)
@@ -460,7 +462,7 @@ is `edit --after`):
 | Need | Command |
 |---|---|
 | File's symbols + line ranges (files ≤100 lines print in full) | `fastedit read <file>` |
-| Replace a function/class body | `fastedit edit <file> --replace <symbol> --snippet '<body; #... keeps untouched lines>'` |
+| Replace a function/class | `fastedit edit <file> --replace <symbol> --snippet '<definition line + body; #... keeps untouched lines>'` (the snippet MUST include the definition line, e.g. `def f(x):`; a body-only snippet is refused, exit 1) |
 | Insert code after a symbol | `fastedit edit <file> --after <symbol> --snippet '<code>'` |
 | Snippet from stdin | `fastedit edit <file> --replace <symbol> --snippet -` |
 | Many edits to one file (ordered; each sees the previous result) | `fastedit batch-edit <file> --edits '[{"after":"x","snippet":"…"}]'` (`-` for stdin) |
@@ -475,7 +477,7 @@ is `edit --after`):
 | Move a symbol to another file (+rewrite importers) | `fastedit move-to-file <symbol> <src> <dst>` (`--after <sym>`; `--dry-run`; dst must exist, same language) |
 | New file | `fastedit create <file> --content '…'` (`--content-file PATH\|-`; stdin if neither; `--force`, `--parents`) |
 | Byte-for-byte copy (binary-safe) | `fastedit duplicate <src> <dst>` (`--force`, `--parents`) |
-| Split a file | `fastedit split <file> --out DIR` + exactly one of `--rows N` (csv/tsv, header repeated) · `--by heading --level N` (markdown) · `--by element` (json/xml/html) · `--lines N` |
+| Split a file | `fastedit split <file> --out DIR` + exactly one of `--rows N` (csv/tsv, header repeated) · `--by heading --level N` (markdown) · `--by element` (xml/html; json only when the top level is an array — a JSON object exits 1 with "--by element needs a JSON array at the top level, got a JSON object") · `--lines N` |
 | Join parts back (inverts `split`) | `fastedit join <parts-dir-or-parts…> -o FILE` (uses the manifest; XML/HTML element splits have no join) |
 | Fetch the merge model (~3 GB, one-time) | `fastedit pull --model mlx-8bit` (Apple Silicon) / `--model bf16` (Linux/GPU) |
 | Install the agent skill | `fastedit init` (`--skill-agent <agent>`, default claude-code) |
@@ -487,15 +489,16 @@ Intentional read → check → edit loop:
 fastedit read src/app.py                    # learn exact symbol names first
 tldr impact handle_request src/             # blast radius before changing it
 fastedit edit src/app.py --replace handle_request --snippet '
+def handle_request(data):
     validate(data)
-    #...                                     # #... preserves the rest of the body
-    logger.info("done")
+    #...                                     # #... preserves the untouched lines
+    return data
 '
 fastedit diff src/app.py                     # confirm  ·  fastedit undo <file> to revert
 ```
-`--replace` auto-preserves the signature; `#...` (C-family: `// ...`) means "keep
-the untouched lines" — honored only where a snippet anchor line matches the
-original body, and a marker with no matching anchor is refused, never guessed.
+The `--replace` snippet must carry the symbol's own definition line (`def handle_request(data):`); `--replace` does not preserve the signature, and a body-only snippet is refused with exit 1 ("has no definition line of its own, so splicing it over the symbol would delete its signature"). `#...` (C-family: `// ...`) means "keep
+the untouched lines" — honored only where at least two unique snippet lines (the definition line counts) match the
+original body, and a marker with fewer matching anchors is refused, never guessed.
 Prefer `fastedit rename`/`rename-all` over manual find-replace (AST-verified,
 skips strings/comments). Languages: the offline tree-sitter pack — 173
 e2e-proven (175 classified; 26 wired by extension by default); unsupported

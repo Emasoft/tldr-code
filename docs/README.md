@@ -54,14 +54,14 @@ tldr health src/
 
 ## Output Formats
 
-All commands support multiple output formats via `--format`:
+Every command supports `json`, `text` and `compact` via `--format`; `sarif` and `dot` are command-specific (other commands reject them at runtime):
 
 ```bash
 --format json      # Structured JSON (default)
 --format text      # Human-readable
 --format compact  # Minified JSON
---format sarif    # GitHub/VS Code integration
---format dot      # Graphviz visualization
+--format sarif    # GitHub/VS Code integration (only: vuln, clones)
+--format dot      # Graphviz visualization (only: calls, impact, hubs, inheritance, clones, deps)
 ```
 
 ## Architecture

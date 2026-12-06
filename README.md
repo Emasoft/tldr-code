@@ -76,8 +76,8 @@ which would install it into this repo and nowhere you actually work.
 
 `tldr` reads code. [`fastedit`](https://github.com/parcadei/fastedit) edits it, by symbol name,
 so an agent never repeats old lines just to say where an edit goes. They pair naturally: `tldr
-structure` locates the symbol, `fastedit edit <file> --replace <symbol> --snippet '<change>'`
-changes it.
+structure` locates the symbol, `fastedit edit <file> --replace <symbol> --snippet '<definition line + new body>'`
+changes it (the snippet must include the symbol's definition line; a body-only snippet is refused).
 
 ```bash
 make install-full     # tldr + fastedit + the skill
@@ -229,8 +229,8 @@ tldr health src/
 --format json      # Default — structured, machine-readable
 --format text      # Human-readable
 --format compact   # Minified JSON for piping
---format sarif     # GitHub/VS Code integration
---format dot       # Graphviz visualization
+--format sarif     # GitHub/VS Code integration (only: vuln, clones)
+--format dot       # Graphviz visualization (only: calls, impact, hubs, inheritance, clones, deps)
 ```
 
 ## Daemon mode

@@ -37,28 +37,33 @@ tldr calls src/
 # Respect .gitignore
 tldr calls src/ --respect-ignore
 
-# Limit edges
+# Limit edges (default 200). When more exist the output has "truncated": true, "total_edges" and "shown_edges"; `--max-items 0` returns no edges
 tldr calls src/ --max-items 100
 ```
 
-**Output structure:**
+**Output structure** (`-f json`; paths are relative to `root`):
 ```json
 {
+  "root": "src",
+  "language": "python",
+  "nodes": [
+    "auth.py:handle_request",
+    "b.py:run"
+  ],
   "edges": [
     {
-      "src_file": "src/main.py",
-      "src_func": "main",
-      "dst_file": "src/utils.py",
-      "dst_func": "process",
-      "call_type": "Direct"
+      "src_file": "b.py",
+      "src_func": "run",
+      "dst_file": "auth.py",
+      "dst_func": "handle_request",
+      "call_type": "direct"
     }
   ],
-  "functions": {
-    "src/main.py::main": {
-      "line": 5,
-      "is_public": true
-    }
-  }
+  "truncated": false,
+  "total_edges": 1,
+  "shown_edges": 1,
+  "files_skipped": 0,
+  "warnings": []
 }
 ```
 
