@@ -1,10 +1,10 @@
 ---
 trdd-id: 8XWHD7JZ
 title: definition does not follow a multi-line Python relative import
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:15:43+0100
-updated: 2026-12-06T21:15:48+0100
+updated: 2026-12-06T21:23:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Left by TRDD-S2A9VOEG. 'from .m import (' with the names on the next lines is no
 ## Approval log
 
 - 2026-12-06T21:15:43+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T21:23:47+0100 — COMPLETE by main-agent@tldr-code. Committed in 11e80c87.
+
+## Acceptance checklist
+
+- [x] Multi-line local imports resolve like the one-line form: commit 11e80c87, definition_fixes_v1 54 passed; four new tests recorded as failing first, each at its first assertion
