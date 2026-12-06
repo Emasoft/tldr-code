@@ -1,10 +1,10 @@
 ---
 trdd-id: Z2KC3HZ7
 title: Diff reports identical for differing Markdown files
-column: backburner
+column: dev
 status: tasked
 created: 2026-12-06T03:49:16+0100
-updated: 2026-12-06T03:49:16+0100
+updated: 2026-12-06T18:25:54+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
