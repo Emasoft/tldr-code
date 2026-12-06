@@ -4,7 +4,7 @@ title: tldr self-regulation - system-wide queue, CPU cap, RAM cap, single shared
 column: design
 status: tasked
 created: 2026-12-06T15:07:17+0100
-updated: 2026-12-06T15:07:17+0100
+updated: 2026-12-06T17:16:14+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -24,3 +24,7 @@ Owner directive 2026-12-06 (verbatim): "kill it, but you must find a way to reen
 ## Approval log
 
 - 2026-12-06T15:07:17+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Approved plan
+
+2026-12-06: owner approved the plan (ExitPlanMode). Full text: design/specs/20BE6NQT-self-regulation-plan.md. Owner answers: CPU cap 'Both' (7 threads machine-wide + 50% duty cycle per thread); RAM 'maybe lower the percentage to 15% of ram'; model 'Both'; reinstall 'Yes, after checks'. Optimization orders: 'use the rust skills for the performances optimizations', 'read ALL skills about rust optimization. then optimize it further with the techniques from blazing-rust skill', 'check the rust skills i added'. Step 0 done: #18 parked on wip/search-18-all-langs 78180bb1, Z7CK9I4C blocked.

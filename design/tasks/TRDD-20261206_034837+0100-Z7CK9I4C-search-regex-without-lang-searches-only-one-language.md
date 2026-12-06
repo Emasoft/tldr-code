@@ -1,10 +1,10 @@
 ---
 trdd-id: Z7CK9I4C
 title: Search regex without lang searches only one language
-column: backburner
+column: blocked
 status: tasked
 created: 2026-12-06T03:48:37+0100
-updated: 2026-12-06T15:07:17+0100
+updated: 2026-12-06T17:16:02+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,8 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T03:48:37+0100
+blocked-by: [20BE6NQT]
+pre-block-column: backburner
 ---
 
 # Search regex without lang searches only one language
@@ -27,6 +29,7 @@ GitHub issue 18. Plan: --regex without --lang searches every language present (d
 2026-12-06 HOLD - the owner has not approved this behaviour change; the earlier approved true was stamped automatically by trddgrep new. Do not implement until the owner answers.
 2026-12-06 USER (verbatim, answering the hold question for #18/#19/#22): "#18 search all langs, #19 counts + -k 0, #22 exit 2,  remember to test those and to update --help and skills and readme with the changes syntax (verify also if other parts of those 3 were outdated/stale and update them)". HOLD lifted.
 2026-12-06: PAUSED by main agent when the owner ordered the self-regulation redesign. The stopped worker left uncommitted edits (CHANGELOG.md, README.md, search.rs, output.rs, enriched.rs, docs/commands/search.md, skills/tldr-code SKILL.md and references/search.md, new tests/search_all_langs_v1.rs); not yet reviewed. Known defect in those docs: match_count called "uncapped total" (should say not capped to 20; regex run stops at max(top_k*10,200)).
+- 2026-12-06T17:16:02+0100 — column → blocked. parked on wip/search-18-all-langs (78180bb1) until self-regulation TRDD-20BE6NQT lands
 
 ## Acceptance
 
