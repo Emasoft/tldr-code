@@ -1,10 +1,10 @@
 ---
 trdd-id: MNQIL6U5
 title: python3 resolution could import planted modules from the working directory
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T10:56:14+0100
-updated: 2026-12-06T11:03:51+0100
+updated: 2026-12-06T12:02:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: security
@@ -26,7 +26,15 @@ tldr surface resolved packages with python3 -c, which puts the current directory
 
 - 2026-12-06T10:56:14+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 2026-12-06 .ubsignore was NOT added: the argv rewrite alone gives UBS 0 criticals on resolve.rs; the commit passed the real pre-commit hook. The earlier body sentence about .ubsignore is superseded.
+- 2026-12-06 correction: the Update section's 'Real pre-commit hook not run' predates commit 40da241e, which passed the real hook; that note and the .ubsignore sentence in the body are superseded.
+- 2026-12-06T12:02:10+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column dev).
 
 ## Update 2026-12-06
 
 UBS result: with the argv rewrite alone resolve.rs scans Critical 0 (ubs --files, hook command by hand), with and without .ubsignore; the .ubsignore exclusion is therefore not shown to be needed and not shown to be honoured. Owner decides whether to keep it. Real pre-commit hook not run.
+
+## Acceptance checklist
+
+- [x] python3 runs from a private empty temp dir with PYTHONSAFEPATH=1 and argv-passed names (40da241e)
+- [x] A planted json.py is not imported (unit test test_isolated_python3_ignores_planted_module_in_cwd)
+- [x] Commit 40da241e passed the real pre-commit hook with 0 UBS criticals; no .ubsignore was added

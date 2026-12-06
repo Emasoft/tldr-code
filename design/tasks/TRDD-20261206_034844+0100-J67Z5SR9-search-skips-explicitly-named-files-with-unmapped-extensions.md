@@ -4,7 +4,7 @@ title: Search skips explicitly named files with unmapped extensions
 column: backburner
 status: tasked
 created: 2026-12-06T03:48:44+0100
-updated: 2026-12-06T03:48:44+0100
+updated: 2026-12-06T12:02:35+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T03:48:44+0100
+implementation-commits: [3aa0477c]
 ---
 
 # Search skips explicitly named files with unmapped extensions
@@ -24,3 +25,7 @@ GitHub issues 25 and 27 and the skip half of 33. A file named on the command lin
 ## Approval log
 
 - 2026-12-06T03:48:44+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Open
+
+- BM25 and hybrid search on a named unmapped file still return 0 results (3aa0477c fixed --regex only); an unmapped single-file root now resolves to Language::Text, so an extensionless script gets a module card, not function cards.
