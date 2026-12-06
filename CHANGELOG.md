@@ -933,6 +933,19 @@
   now search it, as `--regex` does. A named file that is binary or unreadable is reported in
   `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
   it gets function cards. Directory searches are unchanged.
+- **MCP and the daemon report a named file that could not be searched**
+  (search-named-file-parity-v1, TRDD-90PAM0Z3, `crates/tldr-mcp/src/tools/search.rs`,
+  `crates/tldr-daemon/src/handlers/search.rs`, `crates/tldr-cli/src/commands/daemon/daemon.rs`).
+  `tldr_bm25`, `tldr_search`, `tldr_semantic` and the `tldr-daemon` search handler gave an empty
+  answer for a named binary or unreadable file; they now add `warnings` and `files_skipped`,
+  present only when something was skipped. A daemon `enriched_search` request with no `language`
+  for a file takes its language from the extension or shebang, as the CLI does, not Python.
+- **`tldr definition` parses fewer files when it walks the project** (definition-fixes-v1,
+  `crates/tldr-cli/src/commands/remaining/definition.rs`). A file whose text does not contain the
+  name is not parsed.
+- **`tldr vuln FILE` on a language it does not cover** (`crates/tldr-cli/src/commands/vuln.rs`).
+  The error suggested `--lang json` for a JSON file, which finds nothing; it now asks for a source
+  file or a source language.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current

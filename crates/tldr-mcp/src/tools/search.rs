@@ -45,7 +45,10 @@ pub fn handle_search(args: Value) -> ToolsCallResult {
             .collect()
     });
 
-    match tldr_core::search(
+    // why (TRDD-90PAM0Z3): `search_with_skips` also returns the skip line of a
+    // named file that could not be searched (binary, unreadable), as the CLI
+    // `--regex` reports it; `search` dropped it.
+    match tldr_core::search::search_with_skips(
         &pattern,
         &path,
         ext_set.as_ref(),
@@ -54,12 +57,14 @@ pub fn handle_search(args: Value) -> ToolsCallResult {
         max_files,
         None,
     ) {
-        Ok(matches) => {
-            match serde_json::to_string_pretty(&serde_json::json!({
+        Ok((matches, skips)) => {
+            let mut report = serde_json::json!({
                 "pattern": pattern,
                 "total_matches": matches.len(),
                 "matches": matches
-            })) {
+            });
+            add_skip_fields(&mut report, skips);
+            match serde_json::to_string_pretty(&report) {
                 Ok(json) => ToolsCallResult::text(json),
                 Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
             }
@@ -95,26 +100,49 @@ pub fn handle_bm25(args: Value) -> ToolsCallResult {
             Err(e) => return ToolsCallResult::error(e),
         }
     } else {
-        // Default to Python for directory searches
+        // Default to Python for directory searches. A FILE named as the path is
+        // indexed whatever its extension (the language only filters the files of
+        // a directory), so this default does not decide a named file.
         tldr_core::Language::Python
     };
 
-    // Build BM25 index from project
-    let index = match tldr_core::Bm25Index::from_project(&path, lang) {
-        Ok(idx) => idx,
+    // Build BM25 index from project.
+    // why (TRDD-90PAM0Z3): `from_project_with_skips` also returns the skip line of
+    // a named file that could not be indexed (binary, unreadable), as the CLI
+    // reports it; `from_project` dropped it and the answer was a bare empty list.
+    let (index, skips) = match tldr_core::Bm25Index::from_project_with_skips(&path, lang) {
+        Ok(built) => built,
         Err(e) => return ToolsCallResult::error(format!("Error building index: {}", e)),
     };
 
     let results = index.search(&query, top_k);
 
-    match serde_json::to_string_pretty(&serde_json::json!({
+    let mut report = serde_json::json!({
         "query": query,
         "total_results": results.len(),
         "results": results
-    })) {
+    });
+    add_skip_fields(&mut report, skips);
+    match serde_json::to_string_pretty(&report) {
         Ok(json) => ToolsCallResult::text(json),
         Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
     }
+}
+
+/// Add the additive skip fields to a search report, only when something was
+/// skipped (the CLI report omits them when empty): `warnings` lists one
+/// `Skipped <path>: <reason>` line per entry, `files_skipped` is their count.
+///
+/// why (TRDD-90PAM0Z3): a search that silently drops a named file gives an empty
+/// answer with no reason; the skip must be visible. The list is uncapped:
+/// a named root yields at most one skip, a directory regex walk one per file
+/// whose read failed.
+fn add_skip_fields(report: &mut Value, skips: Vec<String>) {
+    if skips.is_empty() {
+        return;
+    }
+    report["files_skipped"] = serde_json::json!(skips.len());
+    report["warnings"] = serde_json::json!(skips);
 }
 
 /// Handle tldr_semantic tool call (hybrid search with embeddings)
@@ -144,17 +172,35 @@ pub fn handle_semantic(args: Value) -> ToolsCallResult {
             Err(e) => return ToolsCallResult::error(e),
         }
     } else {
-        // Default to Python for directory searches
+        // Default to Python for directory searches. A FILE named as the path is
+        // indexed whatever its extension (the language only filters the files of
+        // a directory), so this default does not decide a named file.
         tldr_core::Language::Python
     };
 
     // Hybrid search (falls back to BM25-only if embedding service unavailable)
     // M8: Graceful degradation when embedding service is not available
     match tldr_core::hybrid_search(&query, &path, lang, top_k, 60.0, None) {
-        Ok(report) => match serde_json::to_string_pretty(&report) {
-            Ok(json) => ToolsCallResult::text(json),
-            Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
-        },
+        Ok(report) => {
+            let mut report = match serde_json::to_value(&report) {
+                Ok(v) => v,
+                Err(e) => return ToolsCallResult::error(format!("Serialization error: {}", e)),
+            };
+            // why (TRDD-90PAM0Z3): `hybrid_search` indexes through
+            // `Bm25Index::from_project`, which drops the skip line of a named file
+            // that could not be indexed (binary, unreadable). For a named file
+            // only, build the (one-file) index once more to read that line, as the
+            // CLI reports it; a directory root never adds a skip.
+            if path.is_file() {
+                if let Ok((_, skips)) = tldr_core::Bm25Index::from_project_with_skips(&path, lang) {
+                    add_skip_fields(&mut report, skips);
+                }
+            }
+            match serde_json::to_string_pretty(&report) {
+                Ok(json) => ToolsCallResult::text(json),
+                Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
+            }
+        }
         Err(e) => ToolsCallResult::error(format!("Error: {}", e)),
     }
 }

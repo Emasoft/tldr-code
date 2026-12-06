@@ -343,6 +343,31 @@ pub(crate) fn resolve_language_from_root(language: Option<Language>, root: &Path
     language.unwrap_or_else(|| Language::from_directory(root).unwrap_or(Language::Python))
 }
 
+/// Language of an `EnrichedSearch` request that carries no `language`.
+///
+/// A directory root resolves as [`resolve_language_from_root`]. A FILE named as
+/// the root resolves exactly as the CLI's direct path does (`tldr search`):
+/// its extension, else its content (the shebang of an extensionless script)
+/// through `tldr_core::resolve_target_language`, else `Language::Text`.
+///
+/// why (TRDD-90PAM0Z3): `from_directory(file)` finds no language, so the Python
+/// default parsed a Bash script as Python and named its module card by the file
+/// stem, not the file name: a client that omits the hint (an older CLI, a raw
+/// `daemon query`) got a different answer than the cold CLI for the same file.
+/// One bounded read of this file, never of its folder.
+fn resolve_search_language(language: Option<Language>, root: &Path) -> Language {
+    language.unwrap_or_else(|| {
+        if root.is_file() {
+            tldr_core::resolve_target_language(root)
+                .ok()
+                .flatten()
+                .unwrap_or(Language::Text)
+        } else {
+            resolve_language_from_root(None, root)
+        }
+    })
+}
+
 /// Count the number of file nodes in a FileTree recursively.
 fn count_tree_files(tree: &FileTree) -> usize {
     match tree.node_type {
@@ -1178,7 +1203,7 @@ impl TLDRDaemon {
                 search_mode,
             } => {
                 let search_root = root.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_language_from_root(language, &search_root);
+                let lang = resolve_search_language(language, &search_root);
                 let k = top_k.unwrap_or(10);
                 let with_callgraph = include_callgraph.unwrap_or(true);
 

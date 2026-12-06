@@ -13,7 +13,8 @@ use crate::server::{DaemonResponse, HandlerError};
 use crate::state::DaemonState;
 
 use tldr_core::{
-    get_relevant_context, search as regex_search, Language, RelevantContext, SearchMatch,
+    get_relevant_context, search::search_with_skips as regex_search_with_skips, Language,
+    RelevantContext, SearchMatch,
 };
 
 // =============================================================================
@@ -43,11 +44,25 @@ fn default_max_files() -> usize {
 }
 
 /// Search response
+///
+/// `warnings` / `files_skipped` are additive (TRDD-90PAM0Z3): present only when
+/// an entry could not be searched, as in the CLI `--regex` report.
 #[derive(Debug, serde::Serialize)]
 pub struct SearchResponse {
     pub matches: Vec<SearchMatch>,
     pub total_matches: usize,
     pub files_searched: usize,
+    /// One `Skipped <path>: <reason>` line per entry the walk could not search
+    /// (a named file that is binary or unreadable, a walked file whose read failed).
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+    /// Number of skipped entries (the length of `warnings`).
+    #[serde(skip_serializing_if = "is_zero_usize")]
+    pub files_skipped: usize,
+}
+
+fn is_zero_usize(n: &usize) -> bool {
+    *n == 0
 }
 
 /// Search handler - regex pattern search across files
@@ -77,8 +92,13 @@ pub async fn search(
     });
 
     // Run in blocking context (M10)
-    let result = tokio::task::spawn_blocking(move || {
-        regex_search(
+    //
+    // why (TRDD-90PAM0Z3): `search_with_skips` also returns the skip lines the CLI
+    // `--regex` reports (a named file that is binary or unreadable, a walked file
+    // whose read failed); `search` dropped them, so the answer was a smaller list
+    // with no reason.
+    let (result, skips) = tokio::task::spawn_blocking(move || {
+        regex_search_with_skips(
             &pattern,
             &project,
             extensions.as_ref(),
@@ -101,6 +121,8 @@ pub async fn search(
         total_matches: result.len(),
         files_searched: result.iter().map(|m| &m.file).collect::<HashSet<_>>().len(),
         matches: result,
+        files_skipped: skips.len(),
+        warnings: skips,
     };
 
     Ok(Json(DaemonResponse::ok(response)))
