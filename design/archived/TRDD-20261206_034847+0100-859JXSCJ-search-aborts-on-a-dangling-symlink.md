@@ -1,10 +1,10 @@
 ---
 trdd-id: 859JXSCJ
 title: Search aborts on a dangling symlink
-column: backburner
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T03:48:47+0100
-updated: 2026-12-06T13:31:08+0100
+updated: 2026-12-06T20:36:34+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,7 +25,12 @@ GitHub issue 28. Skip the dangling entry with a warning and a skipped entry; nev
 ## Approval log
 
 - 2026-12-06T03:48:47+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:36:34+0100 — COMPLETE by main-agent@tldr-code. Fixed by e6f79f64..
 
 ## Open
 
 2026-12-06: the owner-approved `ubs:ignore` for output.rs (preview first line vs signature) sits on the line AFTER the flagged `if` (rustfmt moved it). UBS exits 0 on the file now, but UBS was not run on the file before the edit, so whether ubs honours a next-line marker is unverified.
+
+## Acceptance checklist
+
+- [x] Search skips a dangling symlink with a warning (e6f79f64).

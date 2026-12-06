@@ -1,10 +1,10 @@
 ---
 trdd-id: J67Z5SR9
 title: Search skips explicitly named files with unmapped extensions
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T03:48:44+0100
-updated: 2026-12-06T19:54:38+0100
+updated: 2026-12-06T20:36:12+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T03:48:44+0100
-implementation-commits: [3aa0477c]
+implementation-commits: [3aa0477c, c54d3630]
 ---
 
 # Search skips explicitly named files with unmapped extensions
@@ -25,6 +25,7 @@ GitHub issues 25 and 27 and the skip half of 33. A file named on the command lin
 ## Approval log
 
 - 2026-12-06T03:48:44+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:36:12+0100 — COMPLETE by main-agent@tldr-code. A named file is searched in every mode; search_named_file_v1 (23) and search_root_v1 (2) pass. The hang of issue 33 was not reproduced..
 
 ## Open
 
@@ -33,3 +34,7 @@ GitHub issues 25 and 27 and the skip half of 33. A file named on the command lin
 ## Decisions
 
 2026-12-06: BM25 and hybrid search a named unmapped file as text; an extensionless script is classified by its content; folder searches do not change.
+
+## Acceptance checklist
+
+- [x] A named file is searched in every mode; search_named_file_v1 (23) and search_root_v1 (2) pass. The hang of issue 33 was not reproduced.

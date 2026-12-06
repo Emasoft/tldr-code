@@ -1,10 +1,10 @@
 ---
 trdd-id: XU7UBPFY
 title: Skill doc defects from issue 23
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T03:49:23+0100
-updated: 2026-12-06T20:14:30+0100
+updated: 2026-12-06T20:36:36+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs

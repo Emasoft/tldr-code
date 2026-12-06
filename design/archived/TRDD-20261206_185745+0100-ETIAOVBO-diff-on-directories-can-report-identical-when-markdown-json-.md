@@ -1,10 +1,10 @@
 ---
 trdd-id: ETIAOVBO
 title: diff on directories can report identical when Markdown, JSON or YAML files differ
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T18:57:45+0100
-updated: 2026-12-06T20:14:30+0100
+updated: 2026-12-06T20:36:33+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,6 +25,7 @@ Left by issue 32 (f35c3558). 1) -g class, file and module collect only SOURCE_EX
 ## Approval log
 
 - 2026-12-06T18:57:45+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:36:33+0100 — COMPLETE by main-agent@tldr-code. 61ad90ec compares every file of two folders; diff_directories_v1 passes..
 
 ## Acceptance checklist
 

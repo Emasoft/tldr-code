@@ -1,10 +1,10 @@
 ---
 trdd-id: N0U5G9BD
 title: whatbreaks misses some importers and reports a wrong line for re-exports
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T19:36:25+0100
-updated: 2026-12-06T20:29:32+0100
+updated: 2026-12-06T20:36:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T19:36:25+0100
+implementation-commits: [2b4d2b61]
 ---
 
 # whatbreaks misses some importers and reports a wrong line for re-exports
@@ -24,6 +25,7 @@ Known misses after TRDD-E5HGBZN4, all with exit 0. Importers not found: dynamic 
 ## Approval log
 
 - 2026-12-06T19:36:25+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:36:13+0100 — COMPLETE by main-agent@tldr-code. The listed importers are found except tsconfig aliases and package exports maps, which stay known limits; whatbreaks suites pass, lint and fmt are clean..
 
 ## Findings
 
@@ -34,3 +36,7 @@ Known misses after TRDD-E5HGBZN4, all with exit 0. Importers not found: dynamic 
 ## Decisions
 
 2026-12-06: fix all listed misses except tsconfig aliases and package exports maps; apply the broad-root refusal to function and module targets too.
+
+## Acceptance checklist
+
+- [x] The listed importers are found except tsconfig aliases and package exports maps, which stay known limits; whatbreaks suites pass, lint and fmt are clean.

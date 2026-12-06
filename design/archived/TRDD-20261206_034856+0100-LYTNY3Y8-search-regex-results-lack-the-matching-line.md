@@ -1,10 +1,10 @@
 ---
 trdd-id: LYTNY3Y8
 title: Search regex results lack the matching line
-column: backburner
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T03:48:56+0100
-updated: 2026-12-06T13:31:08+0100
+updated: 2026-12-06T20:36:35+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,3 +25,8 @@ GitHub issue 16. Add match_lines (line, text) per hit; fill file for a single-fi
 ## Approval log
 
 - 2026-12-06T03:48:56+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T20:36:35+0100 — COMPLETE by main-agent@tldr-code. Fixed by 4efbe083..
+
+## Acceptance checklist
+
+- [x] Regex results carry the matching lines (4efbe083); search_match_lines_v1 passes.
