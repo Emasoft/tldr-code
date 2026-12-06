@@ -1,10 +1,10 @@
 ---
 trdd-id: 91K2JZVV
 title: A folder diff walks cross-linked folders once per route
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:33:03+0100
-updated: 2026-12-06T21:51:55+0100
+updated: 2026-12-06T22:13:07+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Found in review of 80745dad, read in the code, not run. The cycle guard looks at
 ## Approval log
 
 - 2026-12-06T21:33:03+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T22:13:07+0100 — COMPLETE by main-agent@tldr-code. fixed in dced7e98.
+
+## Acceptance checklist
+
+- [x] Fixed in dced7e98; diff_gaps_v1, diff_identical_v1, diff_directories_v1 and the diff unit tests pass, make lint and cargo fmt clean. A real pnpm tree and Windows were not tested.

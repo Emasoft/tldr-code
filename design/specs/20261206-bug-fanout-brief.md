@@ -37,3 +37,6 @@ Every read, search and edit of file content goes through four tools: tldr (tldr-
 4. EDIT in two moves: tldr finds the exact lines (step 1-2), then fastedit replaces them: `fastedit edit <file> --lines A:B --snippet "<the new text of lines A-B>"`, or `fastedit edit <file> --replace <symbol or heading> --snippet "<new body>"`. fastedit applies the edit with its own local model, so no regex replace is needed. New files: `fastedit create <file> --content ...` or `<command> | fastedit create <file>`. Run `fastedit diff <file>` after every edit.
 5. FORBIDDEN on file content: the Read, Edit, Write, MultiEdit and NotebookEdit tools (Read only for images and PDFs); cat, head, tail, less, more, sed, awk, grep, rg, jq, git diff and git show; sed -i, perl -pi, tee, heredocs, > or >> into project files, python or node one-liners that read or write files. Still allowed: git status, git log, git diff --stat, git add, git commit; ls, mkdir, cp and mv of whole files; `grep -ac ''` only to count lines; saving a command output to a scratch file and reading that file with tldr.
 ```
+
+- Never change shared source in place to get a failing run (other workers build from the same checkout). Write the test first instead.
+- Kill only processes you started, by PID, never by a command-line pattern.
