@@ -613,7 +613,7 @@ fn finalize_file_report(
         DiffGranularity::Token | DiffGranularity::Expression
     ) {
         None // already token-based: nothing finer to fall back to
-    } else if use_line || changed_line_count(&line_changes()) > TOKEN_FALLBACK_MAX_CHANGED_LINES {
+    } else if use_line || changed_line_count(line_changes()) > TOKEN_FALLBACK_MAX_CHANGED_LINES {
         line_found()
     } else {
         let token_args = DiffArgs {
