@@ -351,3 +351,294 @@ fn relative_target_from_a_cwd_below_the_marker_root() {
     assert_eq!(files.len(), 1, "{json}");
     assert!(files[0].ends_with("src/app.ts"), "{json}");
 }
+
+/// Importer rows (`file` relative to the root, `line`, `import_statement`),
+/// sorted by file, for `tldr whatbreaks <target> <root> -f json`.
+fn importer_rows(p: &Project, target: &str) -> Vec<(String, u64, String)> {
+    let out = Command::new(assert_cmd::cargo::cargo_bin!("tldr"))
+        .env_remove("TLDR_QUIET")
+        .args([
+            "whatbreaks",
+            target,
+            p.root.to_str().expect("utf8"),
+            "-f",
+            "json",
+        ])
+        .output()
+        .expect("run the tldr binary");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let mut rows: Vec<(String, u64, String)> = json["sub_results"]["importers"]["data"]
+        ["importers"]
+        .as_array()
+        .expect("importers array")
+        .iter()
+        .map(|i| {
+            let f = Path::new(i["file"].as_str().expect("file field"));
+            let f = f.canonicalize().unwrap_or_else(|_| f.to_path_buf());
+            (
+                f.strip_prefix(&p.root)
+                    .expect("importer under the root")
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/"),
+                i["line"].as_u64().expect("line field"),
+                i["import_statement"]
+                    .as_str()
+                    .expect("statement")
+                    .to_string(),
+            )
+        })
+        .collect();
+    rows.sort();
+    rows
+}
+
+/// TRDD-N0U5G9BD item 1: a re-export is reported at its own line with its own
+/// text, not at line 1 as the invented `import ./lib`.
+#[test]
+fn ts_reexport_reports_its_real_line_and_text() {
+    let p = project("package.json");
+    write(p.root.join("src/lib.ts"), LIB_TS);
+    write(
+        p.root.join("src/index.ts"),
+        "import { a } from \"./other\";\nconst z = 1;\nexport { betaFn } from \"./lib\";\n",
+    );
+    write(
+        p.root.join("src/star.ts"),
+        "// header\n\nexport * from \"./lib\";\n",
+    );
+    write(
+        p.root.join("src/multi.ts"),
+        "export {\n  betaFn,\n} from \"./lib\";\n",
+    );
+    assert_eq!(
+        importer_rows(&p, "src/lib.ts"),
+        vec![
+            (
+                "src/index.ts".to_string(),
+                3,
+                "export { betaFn } from \"./lib\";".to_string()
+            ),
+            (
+                "src/multi.ts".to_string(),
+                3,
+                "} from \"./lib\";".to_string()
+            ),
+            (
+                "src/star.ts".to_string(),
+                3,
+                "export * from \"./lib\";".to_string()
+            ),
+        ]
+    );
+}
+
+/// TRDD-N0U5G9BD item 2: src layout, marker above `src`, no `src/__init__.py`:
+/// `from pkg.lib import f` and `import pkg.lib` name src/pkg/lib.py.
+#[test]
+fn python_src_layout_absolute_imports_are_found() {
+    let p = project("pyproject.toml");
+    write(p.root.join("src/pkg/__init__.py"), "");
+    write(p.root.join("src/pkg/lib.py"), "def f():\n    return 1\n");
+    write(p.root.join("app.py"), "from pkg.lib import f\n");
+    write(p.root.join("tests/test_lib.py"), "import pkg.lib\n");
+    assert_eq!(
+        importers_of(&p, "src/pkg/lib.py"),
+        vec!["app.py", "tests/test_lib.py"]
+    );
+}
+
+/// Same layout with `src/__init__.py`: `src` is a package, so the import
+/// spelling keeps the `src.` prefix and `from pkg.lib import f` is not ours.
+#[test]
+fn python_src_package_with_init_keeps_the_src_prefix() {
+    let p = project("pyproject.toml");
+    write(p.root.join("src/__init__.py"), "");
+    write(p.root.join("src/pkg/__init__.py"), "");
+    write(p.root.join("src/pkg/lib.py"), "def f():\n    return 1\n");
+    write(p.root.join("app.py"), "from pkg.lib import f\n");
+    write(p.root.join("other.py"), "from src.pkg.lib import f\n");
+    assert_eq!(importers_of(&p, "src/pkg/lib.py"), vec!["other.py"]);
+}
+
+/// TRDD-N0U5G9BD item 3: importers with another extension of the same family
+/// (.js/.jsx/.mjs/.cjs/.mts/.cts/.tsx) are scanned and parsed with their own
+/// language; a .ts target is found from all of them.
+#[test]
+fn ts_target_is_found_from_sibling_extension_importers() {
+    let p = project("package.json");
+    write(p.root.join("src/lib.ts"), LIB_TS);
+    write(
+        p.root.join("src/a.js"),
+        "import { betaFn } from \"./lib\";\nexport const a = betaFn();\n",
+    );
+    write(
+        p.root.join("src/b.jsx"),
+        "import { betaFn } from \"./lib\";\nexport const b = betaFn();\n",
+    );
+    write(
+        p.root.join("src/c.mjs"),
+        "import { betaFn } from \"./lib.js\";\nexport const c = betaFn();\n",
+    );
+    write(
+        p.root.join("src/d.cjs"),
+        "const { betaFn } = require(\"./lib\");\nmodule.exports = betaFn();\n",
+    );
+    write(
+        p.root.join("src/e.mts"),
+        "import { betaFn } from \"./lib\";\nexport const e: number = betaFn();\n",
+    );
+    write(
+        p.root.join("src/f.cts"),
+        "import { betaFn } from \"./lib\";\nexport const f: number = betaFn();\n",
+    );
+    write(
+        p.root.join("src/g.tsx"),
+        "import { betaFn } from \"./lib\";\nexport const g = <div>{betaFn()}</div>;\n",
+    );
+    assert_eq!(
+        importers_of(&p, "src/lib.ts"),
+        vec![
+            "src/a.js",
+            "src/b.jsx",
+            "src/c.mjs",
+            "src/d.cjs",
+            "src/e.mts",
+            "src/f.cts",
+            "src/g.tsx"
+        ]
+    );
+}
+
+/// A .js target is found from .ts / .tsx / .mts importers.
+#[test]
+fn js_target_is_found_from_ts_importers() {
+    let p = project("package.json");
+    write(p.root.join("src/lib.js"), "exports.betaFn = () => 1;\n");
+    write(
+        p.root.join("src/a.ts"),
+        "import { betaFn } from \"./lib\";\nexport const a = betaFn();\n",
+    );
+    write(
+        p.root.join("src/b.tsx"),
+        "import { betaFn } from \"./lib.js\";\nexport const b = <i>{betaFn()}</i>;\n",
+    );
+    write(
+        p.root.join("src/c.mts"),
+        "import { betaFn } from \"./lib\";\nexport const c: number = betaFn();\n",
+    );
+    assert_eq!(
+        importers_of(&p, "src/lib.js"),
+        vec!["src/a.ts", "src/b.tsx", "src/c.mts"]
+    );
+}
+
+/// TRDD-N0U5G9BD item 4: `import("./lib")` with a literal string is an
+/// importer (TypeScript and JavaScript), at its own line; a non-literal
+/// argument is not.
+#[test]
+fn dynamic_import_with_a_literal_is_an_importer() {
+    let p = project("package.json");
+    write(p.root.join("src/lib.ts"), LIB_TS);
+    write(
+        p.root.join("src/lazy.ts"),
+        "export async function load() {\n  const m = await import(\"./lib\");\n  return m.betaFn();\n}\n",
+    );
+    write(
+        p.root.join("src/lazy.js"),
+        "const lazy = () => import('./lib');\nmodule.exports = lazy;\n",
+    );
+    write(
+        p.root.join("src/nonliteral.ts"),
+        "export const n = (s: string) => import(s);\nexport const t = (s: string) => import(`./${s}`);\n",
+    );
+    assert_eq!(
+        importer_rows(&p, "src/lib.ts"),
+        vec![
+            (
+                "src/lazy.js".to_string(),
+                1,
+                "const lazy = () => import('./lib');".to_string()
+            ),
+            (
+                "src/lazy.ts".to_string(),
+                2,
+                "const m = await import(\"./lib\");".to_string()
+            ),
+        ]
+    );
+}
+
+/// TRDD-N0U5G9BD item 5: `from . import x` counts as an importer of the
+/// package `__init__.py` when `x` is not a submodule file (a name defined in
+/// the package); when `x` IS a submodule it names that file instead.
+#[test]
+fn python_dot_import_of_a_non_submodule_names_the_package_init() {
+    let p = project("pyproject.toml");
+    write(p.root.join("pkg/__init__.py"), "VERSION = 1\n");
+    write(p.root.join("pkg/sub_mod.py"), "def f():\n    return 1\n");
+    write(p.root.join("pkg/a.py"), "from . import VERSION\n");
+    write(p.root.join("pkg/b.py"), "from . import sub_mod\n");
+    write(p.root.join("pkg/inner/__init__.py"), "");
+    write(p.root.join("pkg/inner/e.py"), "from .. import VERSION\n");
+    assert_eq!(
+        importers_of(&p, "pkg/__init__.py"),
+        vec!["pkg/a.py", "pkg/inner/e.py"]
+    );
+    assert_eq!(importers_of(&p, "pkg/sub_mod.py"), vec!["pkg/b.py"]);
+}
+
+/// `from .pkg import x` (x not a submodule) is an importer of `pkg/__init__.py`.
+#[test]
+fn python_dot_package_import_names_the_package_init() {
+    let p = project("pyproject.toml");
+    write(p.root.join("outer/__init__.py"), "");
+    write(p.root.join("outer/pkg/__init__.py"), "thing = 1\n");
+    write(p.root.join("outer/m.py"), "from .pkg import thing\n");
+    assert_eq!(
+        importers_of(&p, "outer/pkg/__init__.py"),
+        vec!["outer/m.py"]
+    );
+}
+
+/// TRDD-N0U5G9BD item 6: a symlinked file target spelled relative to a cwd
+/// BELOW the marker root keeps its own name: `src/link.ts` -> `real/lib.ts`,
+/// `src/app.ts` imports `./link`, run from `src` with target `link.ts`.
+#[cfg(unix)]
+#[test]
+fn symlinked_file_target_below_the_marker_root_keeps_its_own_name() {
+    let p = project("package.json");
+    write(p.root.join("real/lib.ts"), LIB_TS);
+    write(
+        p.root.join("src/app.ts"),
+        "import { betaFn } from \"./link\";\nexport const x = betaFn();\n",
+    );
+    std::os::unix::fs::symlink(p.root.join("real/lib.ts"), p.root.join("src/link.ts"))
+        .expect("symlink");
+    let out = Command::new(assert_cmd::cargo::cargo_bin!("tldr"))
+        .env_remove("TLDR_QUIET")
+        .args(["whatbreaks", "link.ts", "-f", "json"])
+        .current_dir(p.root.join("src"))
+        .output()
+        .expect("run the tldr binary");
+    assert_eq!(
+        out.status.code(),
+        Some(0),
+        "stderr={}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let json: Value = serde_json::from_slice(&out.stdout).expect("stdout is JSON");
+    let files: Vec<&str> = json["sub_results"]["importers"]["data"]["importers"]
+        .as_array()
+        .expect("importers array")
+        .iter()
+        .map(|i| i["file"].as_str().expect("file"))
+        .collect();
+    assert_eq!(files.len(), 1, "{json}");
+    assert!(files[0].ends_with("src/app.ts"), "{json}");
+}

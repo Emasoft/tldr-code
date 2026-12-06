@@ -915,7 +915,7 @@
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current
   directory and no project marker, the file's folder was walked whole, for example all of `/tmp`
-  or the home folder, which can run for minutes. For a file target, when the FINAL scan root
+  or the home folder, which can run for minutes. For any target (function and module names too), when the FINAL scan root
   (the current directory, the file's folder or a project-marker folder, with or without PATH)
   is the filesystem root, the home folder or a system temp folder (`/tmp`, `/private/tmp`,
   `/var/tmp`, `std::env::temp_dir()`, compared canonicalized), the command now exits 2 with
@@ -937,11 +937,12 @@
   `from .lib import x`, `from . import lib`, `from ..pkg import lib` likewise. A same-named file
   in another folder is no longer counted. The root and the target are canonicalized once, so
   `/tmp` versus `/private/tmp` or a symlinked folder agree. Unchanged: non-relative imports,
-  module-name targets, other languages and `tldr importers`. Not found: tsconfig path aliases,
-  package `exports` maps, dynamic `import()`, importers with another language's extension (a
-  `.js` file importing a `.ts` file), `.mts`/`.cts` importers, `from . import x` for a
-  package's `__init__.py`, and absolute Python imports when the package lives under `src/`
-  below the project marker.
+  module-name targets and other languages. A later part (whatbreaks-misses, TRDD-N0U5G9BD) adds:
+  dynamic `import("./x")`; importers of any TypeScript/JavaScript extension (a `.js` file importing a
+  `.ts` file, `.mts`, `.cts`); `from . import x` for a package's `__init__.py`; absolute Python
+  imports of a package under `src/`; and a symlinked target by its own name. Re-exports are reported
+  at their real line and text. `tldr importers` gains the dynamic imports and the re-export lines
+  too. Not found: tsconfig path aliases and package `exports` maps.
 
 - **`tldr search` gives callers and callees only to cards the call graph covers**
   (search-callgraph-scope-v1, TRDD-W1K1JKFY, `crates/tldr-core/src/search/enriched.rs`,

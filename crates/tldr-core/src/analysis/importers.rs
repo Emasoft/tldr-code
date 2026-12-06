@@ -12,7 +12,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::analysis::doc_impact::is_doc_language;
-use crate::ast::imports::get_imports_threadlocal;
+use crate::ast::imports::get_imports_with_dynamic_threadlocal;
 use crate::fs::sniff::sniff_extensionless_files;
 use crate::fs::tree::{collect_files, get_file_tree};
 use crate::types::{IgnoreSpec, ImportInfo, ImporterInfo, ImportersReport, Language};
@@ -23,6 +23,26 @@ use rayon::prelude::*;
 /// saves; keep the sequential scan (same convention as deps.rs /
 /// arch_rules.rs / references.rs).
 const PARALLEL_MIN_FILES: usize = 4;
+
+/// Every extension of the TypeScript / JavaScript family, for a FILE-target
+/// walk (`.mts` / `.cts` have no `Language::from_extension` entry).
+const TS_FAMILY_EXTENSIONS: [&str; 8] =
+    [".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"];
+
+/// The language a TypeScript / JavaScript family file is parsed with: its own
+/// by extension, else the query language.
+fn ts_family_language(path: &Path, fallback: Language) -> Language {
+    match path
+        .extension()
+        .and_then(|e| e.to_str())
+        .map(|e| e.to_ascii_lowercase())
+        .as_deref()
+    {
+        Some("ts" | "tsx" | "mts" | "cts") => Language::TypeScript,
+        Some("js" | "jsx" | "mjs" | "cjs") => Language::JavaScript,
+        _ => fallback,
+    }
+}
 
 /// Find all files that import a given module.
 ///
@@ -57,19 +77,37 @@ fn find_importers_impl(
     language: Language,
     file_target: Option<&FileTarget>,
 ) -> TldrResult<ImportersReport> {
-    let extensions: HashSet<String> = language
-        .extensions()
-        .iter()
-        .map(|s| s.to_string())
-        .collect();
+    // whatbreaks-misses (TRDD-N0U5G9BD): a FILE target in the TypeScript /
+    // JavaScript family is imported by files of every extension of the family
+    // (`.js` importing a `.ts` file, `.mts`, `.cts`, ...), each parsed with
+    // its own language. `find_importers` (no file target) is unchanged.
+    let ts_family =
+        file_target.is_some() && matches!(language, Language::TypeScript | Language::JavaScript);
+    let extensions: HashSet<String> = if ts_family {
+        TS_FAMILY_EXTENSIONS.iter().map(|s| s.to_string()).collect()
+    } else {
+        language
+            .extensions()
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    };
 
     let tree = get_file_tree(root, Some(&extensions), true, Some(&IgnoreSpec::default()))?;
     // (file, language-to-parse-it-with): extension-walk files keep the query
-    // language (the extension filter selected them for it); sniffed
+    // language (the extension filter selected them for it) except the
+    // TypeScript / JavaScript family, which takes the file's own; sniffed
     // extensionless files carry their sniffed language.
     let mut files: Vec<(PathBuf, Language)> = collect_files(&tree, root)
         .into_iter()
-        .map(|p| (p, language))
+        .map(|p| {
+            let file_lang = if ts_family {
+                ts_family_language(&p, language)
+            } else {
+                language
+            };
+            (p, file_lang)
+        })
         .collect();
 
     // extensionless-targets-v1: doc-language arms only — see fn docs.
@@ -164,7 +202,7 @@ pub fn find_importers_of_file(
     ) {
         return find_importers(root, module, language);
     }
-    let file_target = FileTarget::new(root, target_file);
+    let file_target = FileTarget::new(root, target_file, module, language);
     find_importers_impl(root, module, language, Some(&file_target))
 }
 
@@ -178,6 +216,8 @@ struct FileTarget {
     /// Accepted absolute spellings of the target (canonical; and, for a
     /// symlinked file, its canonical parent plus its own name).
     targets: Vec<PathBuf>,
+    /// Python src layout: the module name without its leading `src.`.
+    alt_module: Option<String>,
 }
 
 /// Absolute form of `p` without touching the file system beyond the cwd.
@@ -231,7 +271,7 @@ const TS_JS_SPECIFIER_SOURCES: [(&str, &[&str]); 4] = [
 ];
 
 impl FileTarget {
-    fn new(root: &Path, target_file: &Path) -> Self {
+    fn new(root: &Path, target_file: &Path, module: &str, language: Language) -> Self {
         let root_canon = absolute_path(root)
             .canonicalize()
             .unwrap_or_else(|_| normalize_lexical(&absolute_path(root)));
@@ -250,10 +290,24 @@ impl FileTarget {
                 targets.push(spelled);
             }
         }
+        // whatbreaks-misses (TRDD-N0U5G9BD): a Python src layout (marker above
+        // `src`, `src` not a package) is imported as `pkg.lib`, not
+        // `src.pkg.lib`, so the module name without its leading `src.` also
+        // names the target. A `src/__init__.py` makes `src` a real package
+        // and the prefix stays.
+        let alt_module = module
+            .strip_prefix("src.")
+            .filter(|rest| {
+                language == Language::Python
+                    && !rest.is_empty()
+                    && !root_canon.join("src").join("__init__.py").is_file()
+            })
+            .map(str::to_string);
         Self {
             root_raw: root.to_path_buf(),
             root_canon,
             targets,
+            alt_module,
         }
     }
 
@@ -364,6 +418,20 @@ impl FileTarget {
         if !rest.is_empty() && module_hit(&package) {
             return true;
         }
+        // whatbreaks-misses (TRDD-N0U5G9BD): `from . import x` where `x` is
+        // not a submodule file of the package is a name defined in (or
+        // re-exported by) the package itself: it imports `__init__.py`.
+        // `from . import *` is such a name too.
+        if rest.is_empty()
+            && self.is_target(&package.join("__init__.py"))
+            && import.names.iter().any(|n| {
+                let name_path = package.join(n);
+                !(with_suffix(&name_path, ".py").is_file()
+                    || name_path.join("__init__.py").is_file())
+            })
+        {
+            return true;
+        }
         import
             .names
             .iter()
@@ -393,7 +461,10 @@ fn find_import_in_file(
     // PERF-2: parse through the per-thread parser cache — the parallel
     // fan-out above shares this body, and the global pool's mutex (held
     // across the whole `parse`) would serialize every rayon worker.
-    let imports = get_imports_threadlocal(file_path, language)?;
+    // whatbreaks-misses (TRDD-N0U5G9BD): TypeScript / JavaScript files also
+    // report their dynamic `import("./m")` calls; other languages are exactly
+    // `get_imports_threadlocal`.
+    let imports = get_imports_with_dynamic_threadlocal(file_path, language)?;
 
     for import in &imports {
         // whatbreaks-importers-v1 (TRDD-E5HGBZN4): for a FILE target, a RELATIVE
@@ -418,7 +489,12 @@ fn find_import_in_file(
                 }));
             }
         }
-        if module_matches(&import.module, target_module, language) {
+        // whatbreaks-misses (TRDD-N0U5G9BD): Python src layout, see
+        // `FileTarget::alt_module`.
+        let alt_hit = file_target
+            .and_then(|ft| ft.alt_module.as_deref())
+            .is_some_and(|alt| module_matches(&import.module, alt, language));
+        if alt_hit || module_matches(&import.module, target_module, language) {
             // Read file to get the import statement text
             let content = std::fs::read_to_string(file_path)?;
             let lines: Vec<&str> = content.lines().collect();
@@ -694,6 +770,26 @@ fn find_import_line(
     is_from: bool,
     language: Language,
 ) -> (u32, String) {
+    // whatbreaks-misses (TRDD-N0U5G9BD): TS/JS first look for the module as a
+    // WHOLE quoted specifier, so `./lib` is not taken from an earlier
+    // `./lib2` line; the substring scan below stays as the fallback.
+    if matches!(language, Language::TypeScript | Language::JavaScript) {
+        let quoted: Vec<String> = ["\"", "'", "`"]
+            .iter()
+            .map(|q| format!("{q}{module}{q}"))
+            .collect();
+        for (i, line) in lines.iter().enumerate() {
+            let trimmed = line.trim();
+            if quoted.iter().any(|q| trimmed.contains(q.as_str()))
+                && (trimmed.contains("import")
+                    || trimmed.contains("require")
+                    || trimmed.contains("export")
+                    || trimmed.contains("from"))
+            {
+                return (i as u32 + 1, trimmed.to_string());
+            }
+        }
+    }
     for (i, line) in lines.iter().enumerate() {
         let trimmed = line.trim();
 
@@ -708,10 +804,18 @@ fn find_import_line(
                 }
             }
             Language::TypeScript | Language::JavaScript => {
-                if trimmed.contains("import") && trimmed.contains(module) {
-                    return (i as u32 + 1, trimmed.to_string());
-                }
-                if trimmed.contains("require") && trimmed.contains(module) {
+                // whatbreaks-misses (TRDD-N0U5G9BD): a re-export is
+                // `export { a } from "./m"` / `export * from "./m"`, and a
+                // multi-line one puts the module on a `} from "./m";` line,
+                // so `import`/`require` alone fell through to the invented
+                // `import ./m` at line 1. A dynamic `import("./m")` already
+                // contains `import`.
+                if trimmed.contains(module)
+                    && (trimmed.contains("import")
+                        || trimmed.contains("require")
+                        || trimmed.contains("export")
+                        || trimmed.contains("from"))
+                {
                     return (i as u32 + 1, trimmed.to_string());
                 }
             }
@@ -1126,5 +1230,47 @@ mod tests {
         let (line, stmt) = find_import_line(&lines, "services.auth", true, Language::Python);
         assert_eq!(line, 4);
         assert!(stmt.contains("services.auth"));
+    }
+
+    /// TRDD-N0U5G9BD item 1: re-exports (also through `tldr importers`) are
+    /// reported at their own line, including a multi-line `} from "./lib"`.
+    #[test]
+    fn test_find_import_line_ts_reexports() {
+        let lines = vec![
+            "import { a } from \"./other\";",
+            "const z = 1;",
+            "export { b } from \"./lib\";",
+            "export * from \"./lib2\";",
+            "export {",
+            "  c,",
+            "} from \"./multi\";",
+        ];
+        assert_eq!(
+            find_import_line(&lines, "./lib", true, Language::TypeScript),
+            (3, "export { b } from \"./lib\";".to_string())
+        );
+        assert_eq!(
+            find_import_line(&lines, "./lib2", true, Language::JavaScript),
+            (4, "export * from \"./lib2\";".to_string())
+        );
+        assert_eq!(
+            find_import_line(&lines, "./multi", true, Language::TypeScript),
+            (7, "} from \"./multi\";".to_string())
+        );
+    }
+
+    /// A specifier that is a prefix of an earlier one (`./lib` after `./lib2`)
+    /// is matched as the whole quoted specifier.
+    #[test]
+    fn test_find_import_line_ts_prefix_sharing_specifiers() {
+        let lines = vec![
+            "import { a } from \"./lib2\";",
+            "export * from './lib2/x';",
+            "export { b } from \"./lib\";",
+        ];
+        assert_eq!(
+            find_import_line(&lines, "./lib", true, Language::TypeScript),
+            (3, "export { b } from \"./lib\";".to_string())
+        );
     }
 }

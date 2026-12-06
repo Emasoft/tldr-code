@@ -499,7 +499,7 @@ fn broad_subfolder_of_home_or_tmp_is_allowed() {
 
 /// 1a: a project marker whose folder is the home or temp folder makes that
 /// folder the scan root -> refused; the message names the marker folder and
-/// does not advise passing PATH alone (PATH would not move the root).
+/// does not advise passing PATH alone (a PATH below the marker does not move the root).
 #[cfg(unix)]
 #[test]
 fn broad_marker_in_home_or_tmp_is_refused() {
@@ -580,4 +580,49 @@ fn broad_cwd_is_home_without_path_is_refused() {
         &fx.envs(),
     );
     assert_refused(&r);
+}
+
+/// TRDD-N0U5G9BD item 7: a function or module target run with the cwd (PATH
+/// left out) being the home or system temp folder would scan it whole: refused
+/// too (exit 2, nothing on stdout); an explicit PATH `.` naming that folder is
+/// the user's choice and runs.
+#[cfg(unix)]
+#[test]
+fn broad_cwd_with_function_or_module_target_is_refused() {
+    let fx = broad();
+    let cases: [&[&str]; 3] = [
+        &["betaFn"],
+        &["betaFn", "--type", "function"],
+        &["lib", "--type", "module"],
+    ];
+    for dir in [&fx.home, &fx.tmp] {
+        write_pair(dir);
+        for case in cases {
+            let mut args = vec!["whatbreaks"];
+            args.extend_from_slice(case);
+            args.extend_from_slice(&["-f", "json"]);
+            let r = run(&args, dir, &fx.envs());
+            assert_refused(&r);
+            assert!(r.stderr.contains("PATH"), "{case:?}: {:?}", r.stderr);
+
+            let mut with_path = vec!["whatbreaks", case[0], "."];
+            with_path.extend_from_slice(&case[1..]);
+            with_path.extend_from_slice(&["-f", "json"]);
+            let r = run(&with_path, dir, &fx.envs());
+            assert_eq!(r.code, Some(0), "{case:?} + PATH: {}", r.stderr);
+        }
+    }
+}
+
+/// Function and module targets from a subfolder of home or temp stay allowed.
+#[cfg(unix)]
+#[test]
+fn broad_subfolder_cwd_with_function_target_is_allowed() {
+    let fx = broad();
+    for dir in [&fx.home, &fx.tmp] {
+        let sub = dir.join("proj");
+        write_pair(&sub);
+        let r = run(&["whatbreaks", "betaFn", "-f", "json"], &sub, &fx.envs());
+        assert_eq!(r.code, Some(0), "{}", r.stderr);
+    }
 }

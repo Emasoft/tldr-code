@@ -76,6 +76,82 @@ pub fn get_imports_threadlocal(
     extract_imports_from_tree_hosted(&tree, &source, language, host_label(file_path))
 }
 
+/// [`get_imports_threadlocal`] plus, for TypeScript / JavaScript, the dynamic
+/// `import("./m")` calls whose argument is a literal string.
+///
+/// whatbreaks-misses (TRDD-N0U5G9BD). Kept OUT of the shared extractor
+/// (`extract_imports_from_tree_hosted`) on purpose: `imports`, `deps`, `arch`,
+/// `extract`, the daemon and the semantic enrichment keep exactly the rows
+/// they had; only the importers search (`find_importers`,
+/// `find_importers_of_file`) adds these. A non-literal argument
+/// (`import(name)`, a template with a substitution) names no file and is
+/// skipped, like a non-literal `require`. Other languages: unchanged.
+pub fn get_imports_with_dynamic_threadlocal(
+    file_path: &Path,
+    language: Language,
+) -> TldrResult<Vec<ImportInfo>> {
+    if !matches!(language, Language::TypeScript | Language::JavaScript) {
+        return get_imports_threadlocal(file_path, language);
+    }
+    let (tree, source, _) = parse_file_with_lang_threadlocal(file_path, Some(language))?;
+    let mut imports =
+        extract_imports_from_tree_hosted(&tree, &source, language, host_label(file_path))?;
+    collect_ts_dynamic_imports(&tree.root_node(), &source, &mut imports);
+    Ok(imports)
+}
+
+/// Append every `import("<literal>")` call below `node` to `imports`.
+fn collect_ts_dynamic_imports(node: &Node, source: &str, imports: &mut Vec<ImportInfo>) {
+    if node.kind() == "call_expression" {
+        if let Some(import) = parse_dynamic_import(node, source) {
+            imports.push(import);
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_ts_dynamic_imports(&child, source, imports);
+    }
+}
+
+/// `import("./m")` as an `ImportInfo` (`is_from = true`, no names), or `None`
+/// when the callee is not the `import` keyword or the first argument is not a
+/// literal string (a template with a substitution included).
+fn parse_dynamic_import(node: &Node, source: &str) -> Option<ImportInfo> {
+    let function = node.child_by_field_name("function")?;
+    if function.kind() != "import" {
+        return None;
+    }
+    let args = node.child_by_field_name("arguments")?;
+    let mut cursor = args.walk();
+    let first = args
+        .children(&mut cursor)
+        .find(|c| c.is_named() && c.kind() != "comment")?;
+    match first.kind() {
+        "string" => {}
+        "template_string" => {
+            let mut tcursor = first.walk();
+            let has_substitution = first
+                .children(&mut tcursor)
+                .any(|c| c.kind() == "template_substitution");
+            if has_substitution {
+                return None;
+            }
+        }
+        _ => return None,
+    }
+    let module = get_string_content(&first, source);
+    if module.is_empty() {
+        return None;
+    }
+    Some(ImportInfo {
+        module,
+        names: Vec::new(),
+        is_from: true,
+        alias: None,
+        via: None,
+    })
+}
+
 /// The virtual-document host label of a file: its FILE NAME (e.g.
 /// `"page.html"`), or `None` for a non-UTF-8 name (a nameless host cannot
 /// name a virtual document — the same rule `extract_elements` applies).
@@ -2241,6 +2317,24 @@ mod tests {
         assert_eq!(imports.len(), 1);
         assert_eq!(imports[0].module, "./module");
         assert!(imports[0].names.contains(&"foo".to_string()));
+    }
+
+    /// TRDD-N0U5G9BD item 4: dynamic `import("<literal>")` is collected by the
+    /// importers-only walk, a non-literal argument is not, and the shared
+    /// extractor still returns no row for it.
+    #[test]
+    fn test_ts_dynamic_import_literal_only() {
+        let source = "const a = await import(\"./lib\");\nconst b = import(name);\nconst c = import(`./${n}`);\nconst d = import(`./tpl`);\n";
+        let tree = parse(source, Language::TypeScript).unwrap();
+        assert!(
+            extract_imports_from_tree(&tree, source, Language::TypeScript)
+                .unwrap()
+                .is_empty()
+        );
+        let mut found = Vec::new();
+        collect_ts_dynamic_imports(&tree.root_node(), source, &mut found);
+        let modules: Vec<&str> = found.iter().map(|i| i.module.as_str()).collect();
+        assert_eq!(modules, vec!["./lib", "./tpl"]);
     }
 
     #[test]

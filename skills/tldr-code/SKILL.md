@@ -211,8 +211,8 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   function\|file\|module`, `--depth`, `--quick` skips change-impact, `--lang`). A file target
   outside the current directory (no PATH) is analyzed in its own project root, one `note:` on
   stderr; with an explicit PATH it must lie inside PATH or the command exits 2. PATH only checks
-  containment: a project marker above PATH still sets the scanned root. A file target whose
-  final root is the filesystem root, the home folder or a system temp folder exits 2 (unless PATH names it)
+  containment: a project marker above PATH still sets the scanned root. When the final root is
+  the filesystem root, the home folder or a system temp folder, it exits 2 (unless PATH names it)
 - `references` `[refs]` — all references to a symbol (`--include-definition`,
   `-t/--kinds call,read,write,import,type`, `-s/--scope local\|file\|workspace`,
   `-n/--limit` (default 20; text mode prints `showing N of M references` when it cuts the list;

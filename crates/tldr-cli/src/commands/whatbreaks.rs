@@ -61,9 +61,10 @@ pub struct WhatbreaksArgs {
     /// containment: a project marker (package.json, pyproject.toml, .git, ...)
     /// above PATH still sets the scanned root. When PATH is omitted and the
     /// file TARGET lies outside the current directory, the target's own
-    /// project root (else its folder) is analyzed. For a file TARGET a final
-    /// root that is the filesystem root, the home folder or a system temp
-    /// folder is refused (exit 2) unless PATH itself names that folder.
+    /// project root (else its folder) is analyzed. A final root (the current
+    /// folder for a function or module TARGET) that is the filesystem root,
+    /// the home folder or a system temp folder is refused (exit 2) unless
+    /// PATH itself names that folder.
     pub path: Option<PathBuf>,
 
     /// Force target type (overrides auto-detection)
@@ -165,7 +166,9 @@ impl WhatbreaksArgs {
     /// whatbreaks-root-v1 (issue #22): pick the analysis root.
     ///
     /// - `--type function|module`, or a target that is not an existing file:
-    ///   unchanged (`base`, target as typed).
+    ///   unchanged (`base`, target as typed), except that `base` being the
+    ///   filesystem root, the home folder or a system temp folder is refused
+    ///   too (see below).
     /// - existing file INSIDE `base` (B when PATH is not given, E when it is):
     ///   unchanged, via [`Self::analysis_root`].
     /// - existing file OUTSIDE `base`, PATH given (D): error, exit 2. Even
@@ -179,8 +182,9 @@ impl WhatbreaksArgs {
     /// Insideness compares canonicalized paths, so symlinks and `/tmp` versus
     /// `/private/tmp` spellings are equal.
     ///
-    /// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): for an existing file target,
-    /// the FINAL root (cwd, parent folder or marker folder, with or without
+    /// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL; function and module targets
+    /// too since TRDD-N0U5G9BD): for any target, the FINAL root (cwd, parent
+    /// folder or marker folder, with or without
     /// PATH) is refused with exit 2 when it is the filesystem root, the home
     /// folder or a system temp folder, unless an explicit PATH names that
     /// folder itself; see [`Self::refuse_broad_root`].
@@ -190,13 +194,20 @@ impl WhatbreaksArgs {
             target: self.target.clone(),
             note_root: None,
         };
+        // whatbreaks-misses (TRDD-N0U5G9BD): a function or module target (or
+        // a name that is not an existing file) scans `base` whole, so it gets
+        // the same broad-root refusal as a file target: the cwd (PATH left
+        // out) being the filesystem root, the home folder or a system temp
+        // folder is refused; an explicit PATH naming the folder is allowed.
         if matches!(
             self.target_type,
             Some(TargetTypeArg::Function) | Some(TargetTypeArg::Module)
         ) {
+            self.refuse_broad_root(base, false)?;
             return Ok(unchanged(base.to_path_buf()));
         }
         let Some(file) = self.existing_file_target(base) else {
+            self.refuse_broad_root(base, false)?;
             return Ok(unchanged(base.to_path_buf()));
         };
         let canon_file = file.canonicalize().unwrap_or_else(|_| file.clone());
@@ -205,23 +216,21 @@ impl WhatbreaksArgs {
         // still "inside": check the spelled location (parent resolved, file
         // name not) as well as the fully resolved one, so B/E keep their
         // pre-fix behavior for it.
-        let spelled_inside = file
-            .file_name()
-            .and_then(|name| {
-                let parent = match file.parent() {
-                    Some(p) if !p.as_os_str().is_empty() => p,
-                    _ => Path::new("."),
-                };
-                parent.canonicalize().ok().map(|p| p.join(name))
-            })
+        // whatbreaks-misses (TRDD-N0U5G9BD): the target is passed on in this
+        // spelled form (below), not as the canonical path, so an import of
+        // the link's own name resolves.
+        let spelled_file = spelled_location(&file);
+        let spelled_inside = spelled_file
+            .as_ref()
             .is_some_and(|spelled| spelled.starts_with(&canon_base));
         if canon_file.starts_with(&canon_base) || spelled_inside {
             let (root, from_marker) = self.analysis_root(base);
             self.refuse_broad_root(&root, from_marker)?;
             // whatbreaks-importers-v1: a marker root above the cwd (or PATH)
             // makes a relative spelling relative to the wrong folder; pass the
-            // file by its canonical absolute path then, so the analysis finds
-            // the file and not a same-named one under the root.
+            // file by its absolute path then (canonical folder, own name: a
+            // symlink keeps its name), so the analysis finds the file and not
+            // a same-named one under the root.
             let same_file = root
                 .join(&self.target)
                 .canonicalize()
@@ -231,7 +240,10 @@ impl WhatbreaksArgs {
             }
             return Ok(Resolved {
                 root,
-                target: canon_file.to_string_lossy().into_owned(),
+                target: spelled_file
+                    .unwrap_or(canon_file)
+                    .to_string_lossy()
+                    .into_owned(),
                 note_root: None,
             });
         }
@@ -327,11 +339,23 @@ fn same_folder(a: &Path, b: &Path) -> bool {
     canonical_or_raw(a) == canonical_or_raw(b)
 }
 
+/// A file as spelled: its parent folder canonical, its own name kept (so a
+/// symlinked file keeps the link's name, which is what an import names).
+/// `None` when the parent cannot be resolved.
+fn spelled_location(file: &Path) -> Option<PathBuf> {
+    let name = file.file_name()?;
+    let parent = match file.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    parent.canonicalize().ok().map(|p| p.join(name))
+}
+
 /// whatbreaks-broad-root-v1 (TRDD-3PPUWCSL): what makes `dir` too broad to
 /// scan whole, if anything: the filesystem root, the home folder, or a system
 /// temp folder (`/tmp`, `/private/tmp`, `/var/tmp`, `std::env::temp_dir()`),
 /// all compared canonicalized. Subfolders of them are fine.
-fn broad_root_kind(dir: &Path) -> Option<&'static str> {
+pub(crate) fn broad_root_kind(dir: &Path) -> Option<&'static str> {
     let canon = canonical_or_raw(dir);
     if canon.parent().is_none() {
         return Some("the filesystem root");

@@ -227,11 +227,8 @@ tldr hubs src/ --threshold 0.6
    - Function → impact analysis
    - File → importers + change-impact (reported as skipped for a document
      file, which has no call graph). For TypeScript, JavaScript and Python files,
-     each relative import is resolved to the file it names. Not found: tsconfig
-     path aliases, package `exports` maps, dynamic `import()`, a `.js` file
-     importing a `.ts` file, `.mts`/`.cts` importers, `from . import x` for a
-     package `__init__.py`, and absolute Python imports when the package lives
-     under `src/` below the project marker
+     each relative import is resolved to the file it names, dynamic `import("./x")`
+     included. Not found: tsconfig path aliases and package `exports` maps
    - Module → importers
 
 **Which folder is analyzed (PATH):**
@@ -248,7 +245,7 @@ tldr hubs src/ --threshold 0.6
   that contains the file, or omit PATH. An explicit `.` counts as given.
   PATH only checks containment: a project marker above PATH still sets the
   scanned root (PATH is not necessarily the folder that is walked).
-- Refused roots: for a file target, when the FINAL scan root (the current
+- Refused roots, for any target: when the FINAL scan root (the current
   directory, the file's folder or a marker folder) is the filesystem root, the
   home folder or a system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`,
   the temp dir), the command exits 2 with nothing on stdout. Their subfolders
