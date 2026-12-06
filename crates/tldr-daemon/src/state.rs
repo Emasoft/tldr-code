@@ -323,7 +323,10 @@ mod tests {
         state.touch();
         let after = state.last_activity();
 
-        assert!(after >= before);
+        assert!(
+            after > before,
+            "touch() must advance last_activity: before {before}, after {after}"
+        );
     }
 
     #[tokio::test]
