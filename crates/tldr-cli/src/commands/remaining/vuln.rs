@@ -145,12 +145,10 @@ impl VulnArgs {
         // Some(L) for any recognised language or None for an empty
         // or unrecognised tree.
         //
-        // VAL-006: if the autodetected language lies outside the
-        // native-analysis set {Python, Rust}, error out early with
-        // exit code 2 and a message that points the user at an
-        // explicit --lang flag. This prevents the prior silent
-        // behavior where `tldr vuln .` on a TypeScript repo would
-        // report "0 files scanned" and exit 0 (misleading).
+        // VAL-006: if the autodetected language lies outside the set the
+        // taint engine routes (the code languages), error out early with
+        // exit code 2. Otherwise the run would report "0 findings" and
+        // exit 0 for a file that was never analyzed (misleading).
         //
         // The None case (empty/unrecognised tree) preserves the
         // historical empty-report-exit-0 behavior: the user ran the
@@ -166,11 +164,9 @@ impl VulnArgs {
                 if let Some(l) = detected {
                     if !is_natively_analyzed(l) {
                         return Err(RemainingError::autodetect_unsupported(format!(
-                            "vuln: taint analysis for {lang} is not yet supported by autodetect; \
-                             pass --lang {lang} explicitly to scan this file (the canonical taint \
-                             pipeline supports it). Autodetect-by-extension currently routes only \
-                             --lang python, --lang rust, --lang typescript, and --lang javascript; \
-                             other languages require an explicit --lang flag.",
+                            "vuln: taint analysis does not cover {lang} files; pass a source file \
+                             or folder, or name the language with --lang (for example --lang \
+                             python) if this file holds code",
                             lang = l.as_str()
                         ))
                         .into());

@@ -40,6 +40,7 @@ fn run_stdout(args: &[&str]) -> String {
 // =============================================================================
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn impact_note_no_phantom_workspace_root_flag() {
     // Sweep multiple flask functions to maximize the chance of hitting the
     // exported branch (the one that previously emitted the dangling
@@ -95,6 +96,7 @@ fn assert_valid_dot(label: &str, dot: &str) {
 }
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn calls_dot_output_valid() {
     let path = flask_repo();
     let dot = run_stdout(&["calls", path.to_str().unwrap(), "--format", "dot"]);
@@ -108,6 +110,7 @@ fn calls_dot_output_valid() {
 }
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn inheritance_dot_output_valid() {
     let path = flask_repo();
     let dot = run_stdout(&["inheritance", path.to_str().unwrap(), "--format", "dot"]);
@@ -122,6 +125,7 @@ fn inheritance_dot_output_valid() {
 }
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn hubs_dot_output_valid() {
     let path = flask_repo();
     let dot = run_stdout(&["hubs", path.to_str().unwrap(), "--format", "dot"]);
@@ -138,6 +142,7 @@ fn hubs_dot_output_valid() {
 }
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn impact_dot_output_valid() {
     // Use a function with known callers in flask so the impact graph is
     // non-empty.
@@ -166,6 +171,7 @@ fn impact_dot_output_valid() {
 // =============================================================================
 
 #[test]
+#[ignore = "needs a flask clone at /tmp/repos/flask"]
 fn dot_format_no_longer_rejected_for_callgraph_commands() {
     // The pre-fix error message contained the literal substring
     // "DOT is only emitted by: clones, deps." — verify that every

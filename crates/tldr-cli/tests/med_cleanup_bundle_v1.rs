@@ -139,6 +139,9 @@ fn m7_ruby_module_no_god_class_from_nested() {
 
 #[test]
 fn m14_smells_notes_deep_only_analyzers() {
+    // determinism-and-stderr-hygiene-v1 BUG-18 (commit 5ba0c900) moved this
+    // notice on purpose from stderr to `warnings[]` in the JSON report, so
+    // JSON mode keeps an empty stderr. The notice itself is unchanged.
     let temp = TempDir::new().unwrap();
     let f = temp.path().join("a.py");
     fs::write(&f, "def f():\n    return 1\n").unwrap();
@@ -147,11 +150,19 @@ fn m14_smells_notes_deep_only_analyzers() {
         .args(["smells", temp.path().to_str().unwrap()])
         .output()
         .unwrap();
-    let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("smells stdout is JSON");
+    let warnings = report
+        .get("warnings")
+        .and_then(|w| w.as_array())
+        .expect("smells report has a warnings array");
     assert!(
-        stderr.contains("--deep") && stderr.contains("smell analyzers require"),
-        "Expected --deep notice on stderr; got: {}",
-        stderr
+        warnings
+            .iter()
+            .filter_map(|w| w.as_str())
+            .any(|w| { w.contains("--deep") && w.contains("smell analyzers require") }),
+        "Expected --deep notice in warnings[]; got: {}",
+        stdout
     );
 }
 
@@ -165,11 +176,14 @@ fn m14_smells_no_note_with_deep() {
         .args(["smells", temp.path().to_str().unwrap(), "--deep"])
         .output()
         .unwrap();
+    // BUG-18 (5ba0c900): the notice lives in `warnings[]`, not stderr; check both.
     let stderr = String::from_utf8_lossy(&out.stderr);
+    let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        !stderr.contains("smell analyzers require"),
-        "Did not expect --deep notice when --deep is set; got: {}",
-        stderr
+        !stderr.contains("smell analyzers require") && !stdout.contains("smell analyzers require"),
+        "Did not expect --deep notice when --deep is set; got stderr: {} stdout: {}",
+        stderr,
+        stdout
     );
 }
 
@@ -211,6 +225,10 @@ fn m15_churn_text_suppress_warning_string_present() {
 // absent) is covered by the binary verification recorded in the
 // CHANGELOG against /tmp/repos/express/lib/application.js (file-level
 // rows now appear instead of unrelated 4-9 line helper chunks).
+// `similar` only exists in builds with the `semantic` feature (`Command::Similar` is
+// cfg-gated in main.rs), so without the feature `similar --help` is an unrecognized
+// subcommand; gate the test the way the other semantic-only tests are.
+#[cfg(feature = "semantic")]
 #[test]
 fn m16_similar_help_lists_by_chunk_flag() {
     let out = tldr_cmd().args(["similar", "--help"]).output().unwrap();

@@ -139,39 +139,27 @@ fn test_vuln_autodetects_python() {
 // VAL-006: autodetect errors helpfully on unsupported language
 // =============================================================================
 
-/// When the user omits `--lang` in a Java project, autodetect picks
-/// Java. Java is not in the taint engine's autodetect-supported set
-/// (the Python/Rust paths have dedicated tree-sitter / line analyzers,
-/// and VAL-011 of v0.2.2-hotfix-bundle promoted TypeScript+JavaScript
-/// after verifying the engine's `TYPESCRIPT_PATTERNS` is populated;
-/// other languages still fall back to the pattern scanner in tldr-core
-/// and have weaker guarantees). To avoid silent "scanned 0 files"
-/// behavior, we error with exit code 2 and a message that mentions the
-/// detected language and points the user at `--lang`.
+/// When the user omits `--lang` and points `vuln` at a single file whose
+/// autodetected language is outside the taint engine's autodetect-supported
+/// set, `vuln` errors with exit code 2 and a message that mentions the
+/// detected language and points the user at `--lang`, instead of reporting
+/// "scanned 0 files" with exit 0.
 ///
-/// Pre-VAL-011 this test used TypeScript as the unsupported example;
-/// once TS was promoted into `is_natively_analyzed`, the test was
-/// switched to Java (still gated; manifest-detected via `pom.xml`).
+/// History: this test used TypeScript, then Java (manifest-detected via
+/// `pom.xml`) as the unsupported example. Commit a02e6b46
+/// (ux-and-explain-completeness-v1, AGG12-16) extended
+/// `is_natively_analyzed` to all 18 code languages on purpose, so Java now
+/// autodetects cleanly. A code language can no longer reach this gate; a
+/// single file in a non-code format (here JSON, from `Language::from_path`)
+/// still does, so the test pins the gate with that.
 #[test]
 fn test_vuln_errors_on_unsupported_autodetected_lang() {
     let dir = tempdir().unwrap();
-    let root = dir.path();
-
-    // Maven manifest — `Language::from_directory` resolves Java via
-    // detect_from_manifests before extension counting kicks in.
-    write_file(
-        &root.join("pom.xml"),
-        "<project><modelVersion>4.0.0</modelVersion>\
-         <groupId>demo</groupId><artifactId>demo</artifactId>\
-         <version>0.1.0</version></project>\n",
-    );
-    write_file(
-        &root.join("src/main/java/App.java"),
-        "public class App { public static void main(String[] a) {} }\n",
-    );
+    let file = dir.path().join("config.json");
+    write_file(&file, "{\"a\": 1}\n");
 
     let mut cmd = tldr_cmd();
-    cmd.arg("vuln").arg(root).arg("--format").arg("json");
+    cmd.arg("vuln").arg(&file).arg("--format").arg("json");
 
     let output = cmd.assert().failure().get_output().clone();
     let exit_code = output.status.code().unwrap_or(-1);
@@ -184,16 +172,15 @@ fn test_vuln_errors_on_unsupported_autodetected_lang() {
     );
     // The error message must identify the problem and point at a fix.
     assert!(
-        stderr.contains("not yet supported") || stderr.contains("java"),
-        "stderr should explain Java is not yet supported by autodetect; got:\n{}",
+        stderr.contains("does not cover json files"),
+        "stderr should explain that json files are not covered; got:\n{}",
         stderr
     );
+    // Naming the unsupported format itself is no remedy: `--lang json` finds
+    // nothing and exits 0.
     assert!(
-        stderr.contains("--lang python")
-            || stderr.contains("--lang rust")
-            || stderr.contains("--lang typescript")
-            || stderr.contains("--lang javascript"),
-        "stderr should suggest an explicit --lang from the supported set; got:\n{}",
+        stderr.contains("--lang python") && !stderr.contains("--lang json"),
+        "stderr should point at a usable --lang; got:\n{}",
         stderr
     );
 }

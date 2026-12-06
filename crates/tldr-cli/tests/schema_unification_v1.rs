@@ -115,7 +115,14 @@ def handler(req):
     }
 }
 
-/// BUG-17: `extract` exposes a unified `line` alongside `line_number`.
+/// BUG-17: `extract` exposes a unified `line` for each function.
+///
+/// BUG-17 first emitted `line` alongside `line_number`; schema-cleanup-v1
+/// BUG-23 (commit 3e9b159c) then dropped the duplicate `line_number` from
+/// the JSON on purpose and added `line_end` (pinned by
+/// `schema_cleanup_v1::bug23_extract_methods_have_line_end_not_line_number`).
+/// This test now pins the surviving contract: `line` is the 1-indexed
+/// definition line and `line_number` is gone.
 #[test]
 fn test_extract_emits_line_alias() {
     let temp = TempDir::new().unwrap();
@@ -133,17 +140,14 @@ fn test_extract_emits_line_alias() {
         .expect("extract output should have .functions array");
     assert!(!funcs.is_empty(), "expected at least one function");
     let f0 = &funcs[0];
-    let line_number = f0
-        .get("line_number")
-        .and_then(Value::as_u64)
-        .expect("functions[0].line_number missing");
     let line = f0
         .get("line")
         .and_then(Value::as_u64)
         .expect("functions[0].line missing — schema-unification-v1 alias");
-    assert_eq!(
-        line_number, line,
-        "line and line_number must agree (alias mapping)"
+    assert_eq!(line, 1, "`hello` is defined on line 1; got line {line}");
+    assert!(
+        f0.get("line_number").is_none(),
+        "BUG-23: functions[0].line_number must no longer be emitted; got {f0}"
     );
 }
 
