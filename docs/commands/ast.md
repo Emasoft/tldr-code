@@ -280,8 +280,9 @@ tldr logs app.log --grep "connection refused"
 **How it works:**
 1. Accepts file+line+column or --symbol flag
 2. Traverses AST to find matching definition
-3. JavaScript/TypeScript: follows relative imports and `export ... from` chains, with or without a project root. Python: follows relative imports without a root
-4. Searches the project root: `--project`, else the nearest folder above the file with a project marker (`.git`, `Cargo.toml`, `package.json`, ...). An auto-detected root that is `/`, the home folder or a system temp folder is not walked; `--workspace=false` turns auto-detection off
+3. JavaScript/TypeScript: follows relative imports and `export ... from` chains, with or without a project root, to functions, classes, types and top-level `const`/`let`/`var` bindings. Python: follows relative imports without a root
+4. Uses the project root: `--project`, else the nearest folder above the file with a project marker (`.git`, `Cargo.toml`, `package.json`, ...). Python resolves imports through it and never walks it; JavaScript/TypeScript walk it if step 3 finds nothing; the other languages walk it if the file does not define the name. An auto-detected root that is `/`, the home folder or a system temp folder is not used, and a not-found error then says so
+5. `--workspace=false` without `--project` stays in the file: no import is followed
 
 The position form (`FILE LINE COLUMN`) on a name imported from outside the project (for example an npm package) answers with only the import line: `"import_only": true` and its source in `symbol.module`. The `--symbol` form on the same name exits 20 (not found), as does any symbol that is not found.
 

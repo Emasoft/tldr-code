@@ -663,3 +663,480 @@ fn progress_names_the_root_being_walked_and_the_refusal() {
     assert!(err.contains("not walking"), "refusal line missing: {err}");
     assert!(err.contains("the home folder"), "kind missing: {err}");
 }
+
+// ---------------------------------------------------------------------------
+// TRDD-S2A9VOEG follow-ups
+// ---------------------------------------------------------------------------
+
+fn run_in_raw(dir: &Path, args: &[&str]) -> Output {
+    tldr_cmd()
+        .current_dir(dir)
+        .args(args)
+        .output()
+        .expect("tldr ran")
+}
+
+fn stderr_of(out: &Output) -> String {
+    String::from_utf8_lossy(&out.stderr).to_string()
+}
+
+// Item 1: a `..` in the FILE argument must not make the current folder the
+// project of a file that lives elsewhere.
+#[test]
+fn dotdot_file_without_marker_does_not_search_the_cwd_symbol_mode() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cwd = tmp.path().join("cwd");
+    fs::create_dir_all(cwd.join(".git")).expect("marker");
+    write(&cwd, "a.ts", "export function decoy() {}\n");
+    write(tmp.path(), "out/a.ts", "decoy();\n");
+    let out = run_in_raw(
+        &cwd,
+        &["definition", "--symbol", "decoy", "--file", "../out/a.ts"],
+    );
+    assert_eq!(out.status.code(), Some(20), "{:?}", out);
+}
+
+#[test]
+fn dotdot_file_without_marker_does_not_search_the_cwd_position_mode() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cwd = tmp.path().join("cwd");
+    fs::create_dir_all(cwd.join(".git")).expect("marker");
+    write(&cwd, "a.ts", "export function decoy() {}\n");
+    write(tmp.path(), "out/a.ts", "decoy();\n");
+    let out = run_in_raw(&cwd, &["definition", "../out/a.ts", "1", "1"]);
+    assert!(!out.status.success(), "{:?}", out);
+}
+
+#[test]
+fn dotdot_file_with_marker_above_the_file_searches_that_project() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join("proj/.git")).expect("marker");
+    write(tmp.path(), "proj/lib/b.ts", "export function nearby() {}\n");
+    write(tmp.path(), "proj/out/a.ts", "nearby();\n");
+    let cwd = tmp.path().join("cwd");
+    fs::create_dir_all(&cwd).expect("cwd");
+    let v = run_in(
+        &cwd,
+        &[
+            "definition",
+            "--symbol",
+            "nearby",
+            "--file",
+            "../proj/out/a.ts",
+        ],
+    );
+    assert!(def_file(&v).ends_with("lib/b.ts"), "{v}");
+    let v = run_in(&cwd, &["definition", "../proj/out/a.ts", "1", "1"]);
+    assert!(def_file(&v).ends_with("lib/b.ts"), "{v}");
+}
+
+// A marker folder reached only through the spelling of the path (`sub` is
+// not a parent of the real file) must not be taken for the project.
+#[test]
+fn dotdot_spelling_does_not_borrow_a_marker_from_a_side_folder() {
+    let tmp = TempDir::new().expect("tempdir");
+    let cwd = tmp.path().join("cwd");
+    fs::create_dir_all(cwd.join("sub/.git")).expect("marker");
+    write(&cwd, "sub/far.ts", "export function decoy() {}\n");
+    write(&cwd, "a.ts", "decoy();\n");
+    let out = run_in_raw(
+        &cwd,
+        &["definition", "--symbol", "decoy", "--file", "sub/../a.ts"],
+    );
+    assert_eq!(out.status.code(), Some(20), "{:?}", out);
+}
+
+// Item 2: multi-line imports give the import-only answer.
+#[test]
+fn multi_line_js_import_gives_the_import_only_answer() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(
+        tmp.path(),
+        "app.ts",
+        "import {\n  chunk,\n  x\n} from \"lodash\";\n\nchunk();\nx();\n",
+    );
+    for line in [6u32, 7] {
+        let v = position(&tmp.path().join("app.ts"), line, 0);
+        assert_eq!(v["import_only"].as_bool(), Some(true), "{v}");
+        assert_eq!(v["symbol"]["module"].as_str(), Some("lodash"), "{v}");
+        assert_eq!(kind(&v), "module", "{v}");
+        assert_eq!(def_line(&v), 1, "{v}");
+    }
+}
+
+#[test]
+fn multi_line_python_import_gives_the_import_only_answer() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(
+        tmp.path(),
+        "app.py",
+        "from m import (\n    a,\n    b  # note\n)\n\nb()\na()\n",
+    );
+    for line in [6u32, 7] {
+        let v = position(&tmp.path().join("app.py"), line, 0);
+        assert_eq!(v["import_only"].as_bool(), Some(true), "{v}");
+        assert_eq!(v["symbol"]["module"].as_str(), Some("m"), "{v}");
+        assert_eq!(def_line(&v), 1, "{v}");
+    }
+}
+
+// Item 3: top-level constants and variables of JS/TS modules.
+const CFG_TS: &str = "export const LIMIT = 3;\n\
+export let counter = 0;\n\
+export var legacy = 1;\n\
+const PLAIN = 4;\n\
+export { PLAIN };\n\
+export const fast = (x: number) => x;\n\
+export const { da, db: renamed } = pair();\n\
+export const [first, second] = list();\n";
+
+#[test]
+fn imported_constants_resolve_to_their_module() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "src/cfg.ts", CFG_TS);
+    write(
+        tmp.path(),
+        "src/app.ts",
+        "import { LIMIT, counter, legacy, PLAIN, fast, da, renamed, first } from \"./cfg\";\n",
+    );
+    let app = tmp.path().join("src/app.ts").display().to_string();
+    for (name, line, want) in [
+        ("LIMIT", 1u64, "constant"),
+        ("counter", 2, "variable"),
+        ("legacy", 3, "variable"),
+        ("PLAIN", 4, "constant"),
+        ("fast", 6, "function"),
+        ("da", 7, "constant"),
+        ("renamed", 7, "constant"),
+        ("first", 8, "constant"),
+    ] {
+        let v = json_ok(&["definition", "--symbol", name, "--file", &app]);
+        assert!(def_file(&v).ends_with("src/cfg.ts"), "{name}: {v}");
+        assert_eq!(def_line(&v), line, "{name}: {v}");
+        assert_eq!(kind(&v), want, "{name}: {v}");
+        assert!(v.get("import_only").is_none(), "{name}: {v}");
+    }
+}
+
+#[test]
+fn imported_constant_resolves_by_position() {
+    let (_tmp, v) = ts_pair(
+        "src/cfg.ts",
+        CFG_TS,
+        "import { LIMIT } from \"./cfg\";",
+        "LIMIT",
+    );
+    assert!(def_file(&v).ends_with("src/cfg.ts"), "{v}");
+    assert_eq!(def_line(&v), 1, "{v}");
+    assert_eq!(kind(&v), "constant", "{v}");
+}
+
+#[test]
+fn js_module_constant_resolves_in_a_js_file() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(
+        tmp.path(),
+        "cfg.js",
+        "export const LIMIT = 3;\nlet n = 1;\nexport { n };\n",
+    );
+    write(
+        tmp.path(),
+        "app.js",
+        "import { LIMIT, n } from \"./cfg\";\n",
+    );
+    let app = tmp.path().join("app.js").display().to_string();
+    let v = json_ok(&["definition", "--symbol", "LIMIT", "--file", &app]);
+    assert!(def_file(&v).ends_with("cfg.js"), "{v}");
+    assert_eq!(kind(&v), "constant", "{v}");
+    let v = json_ok(&["definition", "--symbol", "n", "--file", &app]);
+    assert!(def_file(&v).ends_with("cfg.js"), "{v}");
+    assert_eq!(def_line(&v), 2, "{v}");
+}
+
+// A `require` binding is an import, not a definition: the project walk that
+// finds the real definition must still run.
+#[test]
+fn require_binding_is_not_taken_for_the_definition() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(
+        tmp.path(),
+        "lib/h.js",
+        "function helper() {}\nmodule.exports = { helper };\n",
+    );
+    write(
+        tmp.path(),
+        "app.js",
+        "const { helper } = require(\"./lib/h\");\nhelper();\n",
+    );
+    let app = tmp.path().join("app.js").display().to_string();
+    let v = json_ok(&["definition", "--symbol", "helper", "--file", &app]);
+    assert!(def_file(&v).ends_with("lib/h.js"), "{v}");
+}
+
+// Item 4: `--workspace=false` stays in the source file.
+#[test]
+fn workspace_false_does_not_follow_imports() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "src/lib.ts", "export function betaFn() {}\n");
+    write(
+        tmp.path(),
+        "src/app.ts",
+        "import { betaFn } from \"./lib\";\n\nbetaFn();\n",
+    );
+    let app = tmp.path().join("src/app.ts").display().to_string();
+    let out = run(&[
+        "definition",
+        "--symbol",
+        "betaFn",
+        "--file",
+        &app,
+        "--workspace=false",
+    ]);
+    assert_eq!(out.status.code(), Some(20), "{:?}", out);
+    let out = run(&["definition", &app, "3", "0", "--workspace=false"]);
+    assert!(out.status.success(), "{:?}", out);
+    let v: Value = serde_json::from_slice(&out.stdout).expect("json");
+    assert_eq!(v["import_only"].as_bool(), Some(true), "{v}");
+    // The default still follows the import, and so does an explicit project.
+    let v = json_ok(&["definition", "--symbol", "betaFn", "--file", &app]);
+    assert!(def_file(&v).ends_with("src/lib.ts"), "{v}");
+    let root = tmp.path().display().to_string();
+    let v = json_ok(&[
+        "definition",
+        "--symbol",
+        "betaFn",
+        "--file",
+        &app,
+        "--workspace=false",
+        "--project",
+        &root,
+    ]);
+    assert!(def_file(&v).ends_with("src/lib.ts"), "{v}");
+}
+
+#[test]
+fn workspace_false_does_not_follow_python_relative_imports() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "pkg/m.py", "def far():\n    return 1\n");
+    write(tmp.path(), "pkg/app.py", "from .m import far\n\nfar()\n");
+    let app = tmp.path().join("pkg/app.py").display().to_string();
+    let v = json_ok(&["definition", "--symbol", "far", "--file", &app]);
+    assert!(def_file(&v).ends_with("pkg/m.py"), "{v}");
+    let out = run(&[
+        "definition",
+        "--symbol",
+        "far",
+        "--file",
+        &app,
+        "--workspace=false",
+    ]);
+    assert_eq!(out.status.code(), Some(20), "{:?}", out);
+}
+
+// Item 5: the progress line says what really happens per language.
+fn root_line(file: &str, body: &str) -> String {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(tmp.path(), file, body);
+    let path = tmp.path().join(file).display().to_string();
+    let out = run(&[
+        "definition",
+        "--symbol",
+        "here",
+        "--file",
+        &path,
+        "-f",
+        "text",
+    ]);
+    stderr_of(&out)
+        .lines()
+        .find(|l| l.contains("Cross-file project root"))
+        .unwrap_or("")
+        .to_string()
+}
+
+#[test]
+fn progress_line_is_true_per_language() {
+    let py = root_line("a.py", "def here():\n    return 1\n");
+    assert!(py.contains("never walked"), "{py}");
+    assert!(!py.contains("walked only"), "{py}");
+    let ts = root_line("a.ts", "export function here() {}\n");
+    assert!(
+        ts.contains("walked only if the name is not found in the file or its relative imports"),
+        "{ts}"
+    );
+    let rs = root_line("a.rs", "pub fn here() {}\n");
+    assert!(
+        rs.contains("walked only if the name is not found in the file)"),
+        "{rs}"
+    );
+}
+
+// Item 6: a refused auto-detected root is named in the not-found error.
+#[test]
+fn refused_root_is_named_in_the_not_found_error_in_every_format() {
+    let home = fake_home();
+    let a = home.path().join("proj/a.ts").display().to_string();
+    for format in ["json", "text", "compact"] {
+        let out = with_home(
+            home.path(),
+            &[
+                "definition",
+                "--symbol",
+                "farAway",
+                "--file",
+                &a,
+                "-f",
+                format,
+            ],
+        );
+        assert_eq!(out.status.code(), Some(20), "{format}: {:?}", out);
+        let err = stderr_of(&out);
+        assert!(err.contains("the home folder"), "{format}: {err}");
+        assert!(err.contains("--project"), "{format}: {err}");
+    }
+    write(home.path(), "proj/c.ts", "farAway();\n");
+    let c = home.path().join("proj/c.ts").display().to_string();
+    let out = with_home(home.path(), &["definition", &c, "1", "1"]);
+    assert!(!out.status.success(), "{:?}", out);
+    let err = stderr_of(&out);
+    assert!(err.contains("the home folder"), "{err}");
+    assert!(err.contains("--project"), "{err}");
+}
+
+#[test]
+fn ordinary_not_found_does_not_mention_a_refusal() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(tmp.path(), "a.ts", "export function here() {}\n");
+    let a = tmp.path().join("a.ts").display().to_string();
+    let out = run(&["definition", "--symbol", "nowhere", "--file", &a]);
+    assert_eq!(out.status.code(), Some(20), "{:?}", out);
+    assert!(!stderr_of(&out).contains("--project"), "{:?}", out);
+}
+
+// Item 7: the walk skips files that never spell a plain name. For each
+// language, a nameless file sorts first, the file that holds the name sorts
+// last: the walk must still land on the last one.
+#[test]
+fn walk_skips_nameless_files_and_finds_the_defining_one() {
+    // (extension, defining file body, nameless file body)
+    let table: [(&str, &str, &str); 13] = [
+        (
+            "ts",
+            "export function walk_probe_fn() {}\n",
+            "export function other() {}\n",
+        ),
+        (
+            "js",
+            "function walk_probe_fn() {}\n",
+            "function other() {}\n",
+        ),
+        (
+            "php",
+            "<?php\nfunction walk_probe_fn() {}\n",
+            "<?php\nfunction other() {}\n",
+        ),
+        ("rb", "def walk_probe_fn\nend\n", "def other\nend\n"),
+        (
+            "ex",
+            "defmodule Z do\n  def walk_probe_fn do\n    1\n  end\nend\n",
+            "defmodule Y do\n  def other do\n    1\n  end\nend\n",
+        ),
+        ("ml", "let walk_probe_fn x = x\n", "let other x = x\n"),
+        (
+            "lua",
+            "function walk_probe_fn()\nend\n",
+            "function other()\nend\n",
+        ),
+        (
+            "go",
+            "package z\n\nfunc walk_probe_fn() {}\n",
+            "package y\n\nfunc other() {}\n",
+        ),
+        ("rs", "pub fn walk_probe_fn() {}\n", "pub fn other() {}\n"),
+        (
+            "java",
+            "class Z {\n  void walk_probe_fn() {}\n}\n",
+            "class Y {\n  void other() {}\n}\n",
+        ),
+        (
+            "c",
+            "void walk_probe_fn(void) {}\n",
+            "void other(void) {}\n",
+        ),
+        ("kt", "fun walk_probe_fn() {}\n", "fun other() {}\n"),
+        (
+            "cs",
+            "class Z {\n  void walk_probe_fn() {}\n}\n",
+            "class Y {\n  void other() {}\n}\n",
+        ),
+    ];
+    for (ext, defining, nameless) in table {
+        let tmp = TempDir::new().expect("tempdir");
+        fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+        write(tmp.path(), &format!("a_first.{ext}"), nameless);
+        write(tmp.path(), &format!("m_query.{ext}"), nameless);
+        write(tmp.path(), &format!("z_def.{ext}"), defining);
+        let query = tmp
+            .path()
+            .join(format!("m_query.{ext}"))
+            .display()
+            .to_string();
+        let v = json_ok(&["definition", "--symbol", "walk_probe_fn", "--file", &query]);
+        assert!(
+            def_file(&v).ends_with(&format!("z_def.{ext}")),
+            "{ext}: {v}"
+        );
+    }
+}
+
+// A qualified spelling is never skipped by the name check: it resolves as it
+// did before the check existed.
+#[test]
+fn qualified_names_still_resolve_through_the_walk() {
+    // `M.f` (Lua) did not resolve before the name check either, so it is not
+    // pinned here.
+    let (ext, symbol, defining) = (
+        "cpp",
+        "Widget::draw",
+        "class Widget { void draw(); };\nvoid Widget::draw() {}\n",
+    );
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(tmp.path(), &format!("a_first.{ext}"), "// nothing\n");
+    write(tmp.path(), &format!("m_query.{ext}"), "// nothing\n");
+    write(tmp.path(), &format!("z_def.{ext}"), defining);
+    let query = tmp
+        .path()
+        .join(format!("m_query.{ext}"))
+        .display()
+        .to_string();
+    let v = json_ok(&["definition", "--symbol", symbol, "--file", &query]);
+    assert!(
+        def_file(&v).ends_with(&format!("z_def.{ext}")),
+        "{symbol}: {v}"
+    );
+}
+
+// A same-named module-level variable in an unrelated file that sorts first
+// must not beat the real function found by the project walk.
+#[test]
+fn walk_prefers_the_real_definition_over_a_value_binding() {
+    let tmp = TempDir::new().expect("tempdir");
+    fs::create_dir_all(tmp.path().join(".git")).expect("marker");
+    write(
+        tmp.path(),
+        "a.ts",
+        "const widget = 1;\nexport const other = 2;\n",
+    );
+    write(tmp.path(), "m.ts", "widget();\n");
+    write(tmp.path(), "z.ts", "export function widget() {}\n");
+    let query = tmp.path().join("m.ts").display().to_string();
+    let v = json_ok(&["definition", "--symbol", "widget", "--file", &query]);
+    assert!(def_file(&v).ends_with("z.ts"), "{v}");
+    assert_eq!(kind(&v), "function", "{v}");
+    let v = position(&tmp.path().join("m.ts"), 1, 0);
+    assert!(def_file(&v).ends_with("z.ts"), "{v}");
+}

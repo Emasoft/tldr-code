@@ -933,6 +933,15 @@
   now search it, as `--regex` does. A named file that is binary or unreadable is reported in
   `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
   it gets function cards. Directory searches are unchanged.
+- **`tldr definition`: wrong project for a `..` path, and imports it missed**
+  (definition-fixes-v1, TRDD-S2A9VOEG, `crates/tldr-cli/src/commands/remaining/definition.rs`,
+  `crates/tldr-cli/src/commands/remaining/error.rs`).
+  - A FILE spelled with `..` (`../out/a.ts`) could return a same-named symbol from the current
+    folder's project; the root now comes from the file's real location.
+  - Imported JS/TS `const`, `let` and `var` bindings resolve, and a name in an import spread over
+    several lines gets the import-only answer (JS/TS and Python).
+  - `--workspace=false` without `--project` follows no imports, as its help says.
+  - A not-found error says when an auto-detected root (home, temp, `/`) was not searched.
 - **MCP and the daemon report a named file that could not be searched**
   (search-named-file-parity-v1, TRDD-90PAM0Z3, `crates/tldr-mcp/src/tools/search.rs`,
   `crates/tldr-daemon/src/handlers/search.rs`, `crates/tldr-cli/src/commands/daemon/daemon.rs`).

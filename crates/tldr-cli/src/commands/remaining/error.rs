@@ -14,9 +14,14 @@ pub enum RemainingError {
     #[error("file not found: {}", path.display())]
     FileNotFound { path: PathBuf },
 
-    /// Function/symbol not found.
-    #[error("symbol '{}' not found in {}", symbol, file.display())]
-    SymbolNotFound { symbol: String, file: PathBuf },
+    /// Function/symbol not found. `hint` carries an extra explanation, for
+    /// example that an auto-detected project root was refused (definition).
+    #[error("symbol '{}' not found in {}{}", symbol, file.display(), hint_suffix(hint))]
+    SymbolNotFound {
+        symbol: String,
+        file: PathBuf,
+        hint: Option<String>,
+    },
 
     /// Parse error.
     #[error("parse error in {}: {message}", file.display())]
@@ -98,6 +103,21 @@ impl RemainingError {
         Self::SymbolNotFound {
             symbol: symbol.into(),
             file: file.into(),
+            hint: None,
+        }
+    }
+
+    /// Create a SymbolNotFound error that carries an explanation, printed in
+    /// parentheses after the message. Same exit code (20).
+    pub fn symbol_not_found_with_hint(
+        symbol: impl Into<String>,
+        file: impl Into<PathBuf>,
+        hint: impl Into<String>,
+    ) -> Self {
+        Self::SymbolNotFound {
+            symbol: symbol.into(),
+            file: file.into(),
+            hint: Some(hint.into()),
         }
     }
 
@@ -212,6 +232,14 @@ impl RemainingError {
             Self::RootTooBroad { .. } => 2,
             _ => 1, // General error
         }
+    }
+}
+
+/// The ` (hint)` suffix of a `SymbolNotFound` message, empty without a hint.
+fn hint_suffix(hint: &Option<String>) -> String {
+    match hint {
+        Some(h) => format!(" ({h})"),
+        None => String::new(),
     }
 }
 

@@ -220,7 +220,46 @@ pub struct DefinitionArgs {
     pub output: Option<PathBuf>,
 }
 
+/// The cross-file root decision of one lookup (TRDD-S2A9VOEG).
+struct CrossFileRoot {
+    /// The root the lookup may walk, if any.
+    root: Option<PathBuf>,
+    /// Why an auto-detected root was refused (home, temp, `/`), for the
+    /// not-found error: without it a refused walk reads as "not found".
+    refusal: Option<String>,
+}
+
+impl CrossFileRoot {
+    fn none() -> Self {
+        Self {
+            root: None,
+            refusal: None,
+        }
+    }
+
+    /// Add the refusal to a plain symbol-not-found error (same exit code).
+    fn explain(&self, err: RemainingError) -> RemainingError {
+        match (err, &self.refusal) {
+            (
+                RemainingError::SymbolNotFound {
+                    symbol,
+                    file,
+                    hint: None,
+                },
+                Some(why),
+            ) => RemainingError::symbol_not_found_with_hint(symbol, file, why.clone()),
+            (other, _) => other,
+        }
+    }
+}
+
 impl DefinitionArgs {
+    /// Whether imports may be followed: with `--workspace=false` and no
+    /// `--project` the lookup stays in the source file, as the flag's help says.
+    fn follow_imports(&self) -> bool {
+        self.workspace || self.project.is_some()
+    }
+
     /// The project root the cross-file lookup may walk, if any.
     ///
     /// An explicit `--project` is always honoured. Otherwise (with
@@ -230,36 +269,63 @@ impl DefinitionArgs {
     /// walking one of those scans unrelated projects and can run for
     /// minutes, and the file's own contents and imports still answer.
     /// The progress line names the root, or the refusal, so a slow run is
-    /// explained (it is silent under `--quiet` and the JSON formats).
-    fn cross_file_root(&self, file: &Path, writer: &OutputWriter) -> Option<PathBuf> {
+    /// explained (it is silent under `--quiet` and the JSON formats); the
+    /// refusal is also returned, so a not-found error can say it (TRDD-S2A9VOEG).
+    /// `language` only words the progress line: what is walked differs.
+    fn cross_file_root(
+        &self,
+        file: &Path,
+        language: Option<Language>,
+        writer: &OutputWriter,
+    ) -> CrossFileRoot {
         if let Some(project) = &self.project {
             writer.progress(&format!(
                 "Cross-file project root: {} (--project)",
                 project.display()
             ));
-            return Some(project.clone());
+            return CrossFileRoot {
+                root: Some(project.clone()),
+                refusal: None,
+            };
         }
         if !self.workspace {
-            return None;
+            return CrossFileRoot::none();
         }
-        // Detect from the file as given first: the root keeps that spelling (a
-        // relative file gives a relative root, so reported paths do not
-        // change). The ancestors of a relative path stop at the current
-        // folder, so when that finds no marker, look again from the absolute
-        // path: the marker may be above the current folder. An empty root
-        // means the current folder. The broad-root check needs a real path,
-        // so it uses the absolute form: an empty path would otherwise read
-        // as the filesystem root.
-        let detected = find_workspace_root(file).or_else(|| {
-            std::path::absolute(file)
+        let detected = if file
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+        {
+            // A `..` in the file path: its textual ancestors (`../out`, `..`,
+            // the empty path) are not the folders the file lives in, and the
+            // empty one reads as the current folder, so a file elsewhere
+            // would be given the current folder's project (and a marker in a
+            // side folder named by the spelling could be taken too). Detect
+            // from the real location: canonical, else the absolute path with
+            // the `..` folded away without touching the filesystem.
+            fs::canonicalize(file)
+                .or_else(|_| std::path::absolute(file).map(|absolute| normalize_lexical(&absolute)))
                 .ok()
-                .and_then(|absolute| find_workspace_root(&absolute))
-        });
+                .and_then(|real| find_workspace_root(&real))
+        } else {
+            // Detect from the file as given first: the root keeps that
+            // spelling (a relative file gives a relative root, so reported
+            // paths do not change). The ancestors of a relative path stop at
+            // the empty path, which means the current folder; when that finds
+            // no marker, look again from the absolute path, because the
+            // marker may be above the current folder. The broad-root check
+            // below needs a real path, so it uses the absolute form: an empty
+            // path would otherwise read as the filesystem root.
+            find_workspace_root(file).or_else(|| {
+                std::path::absolute(file)
+                    .ok()
+                    .and_then(|absolute| find_workspace_root(&absolute))
+            })
+        };
         let Some(root) = detected else {
             writer.progress(
                 "No project marker above the file: looking only in the file and its imports",
             );
-            return None;
+            return CrossFileRoot::none();
         };
         let absolute_root = if root.as_os_str().is_empty() {
             std::env::current_dir().unwrap_or_else(|_| root.clone())
@@ -277,13 +343,33 @@ impl DefinitionArgs {
                 shown.display(),
                 kind
             ));
-            return None;
+            return CrossFileRoot {
+                root: None,
+                refusal: Some(format!(
+                    "auto-detected project root {} is {} and was not searched; pass --project to choose one",
+                    shown.display(),
+                    kind
+                )),
+            };
         }
+        // Python never walks the root (it resolves its imports through it);
+        // JS/TS follow their relative imports before the walk; every other
+        // language walks it right after the file itself.
+        let walk = match language {
+            Some(Language::Python) => "imports are resolved through it, the folder is never walked",
+            Some(Language::JavaScript | Language::TypeScript) => {
+                "walked only if the name is not found in the file or its relative imports"
+            }
+            _ => "walked only if the name is not found in the file",
+        };
         writer.progress(&format!(
-            "Cross-file project root: {} (auto-detected; walked only if the name is not found in the file or its imports)",
+            "Cross-file project root: {} (auto-detected; {walk})",
             shown.display()
         ));
-        Some(root)
+        CrossFileRoot {
+            root: Some(root),
+            refusal: None,
+        }
     }
 
     /// Run the definition command
@@ -320,10 +406,18 @@ impl DefinitionArgs {
             // when no explicit --project is supplied AND --workspace is on
             // (the default), auto-detect the project root by walking up
             // ancestors looking for repository / package markers.
-            let cross_file_root = self.cross_file_root(file, &writer);
-            let effective_project = cross_file_root.as_deref();
+            let cross_file_root =
+                self.cross_file_root(file, detect_language(file, &lang_hint).ok(), &writer);
+            let effective_project = cross_file_root.root.as_deref();
 
-            find_definition_by_name(symbol_name, file, effective_project, &lang_hint)?
+            lookup_by_name(
+                symbol_name,
+                file,
+                effective_project,
+                &lang_hint,
+                self.follow_imports(),
+            )
+            .map_err(|e| cross_file_root.explain(e))?
         } else {
             // Position-based mode
             let file = self
@@ -346,10 +440,18 @@ impl DefinitionArgs {
 
             // Workspace cross-file resolution (definition-workspace-cross-file-v1):
             // auto-detect project root if not explicitly provided.
-            let cross_file_root = self.cross_file_root(file, &writer);
-            let effective_project = cross_file_root.as_deref();
+            let cross_file_root =
+                self.cross_file_root(file, detect_language(file, &lang_hint).ok(), &writer);
+            let effective_project = cross_file_root.root.as_deref();
 
-            match find_definition_by_position(file, line, column, effective_project, &lang_hint) {
+            match lookup_by_position(
+                file,
+                line,
+                column,
+                effective_project,
+                &lang_hint,
+                self.follow_imports(),
+            ) {
                 Ok(result) => result,
                 Err(e) => {
                     // M2 (med-cleanup-bundle-v1): when the resolver returns
@@ -370,7 +472,9 @@ impl DefinitionArgs {
                     // onto exit 1.
                     match e {
                         RemainingError::FileNotFound { .. }
-                        | RemainingError::SymbolNotFound { .. } => return Err(e.into()),
+                        | RemainingError::SymbolNotFound { .. } => {
+                            return Err(cross_file_root.explain(e).into())
+                        }
                         _ => {
                             let msg = e.to_string();
                             let detail = if msg.contains("unresolved at") {
@@ -386,6 +490,11 @@ impl DefinitionArgs {
                                     column,
                                     msg
                                 )
+                            };
+                            // A refused auto-detected root is part of the answer.
+                            let detail = match &cross_file_root.refusal {
+                                Some(why) => format!("{detail} ({why})"),
+                                None => detail,
                             };
                             return Err(anyhow::anyhow!(detail));
                         }
@@ -428,6 +537,20 @@ pub fn find_definition_by_name(
     project: Option<&Path>,
     lang_hint: &str,
 ) -> RemainingResult<DefinitionResult> {
+    lookup_by_name(symbol, file, project, lang_hint, true)
+}
+
+/// [`find_definition_by_name`] with the import-following switch: `false`
+/// (`--workspace=false` without `--project`) keeps the lookup in the source
+/// file, so neither the JS/TS import chain nor Python relative imports run
+/// (TRDD-S2A9VOEG).
+fn lookup_by_name(
+    symbol: &str,
+    file: &Path,
+    project: Option<&Path>,
+    lang_hint: &str,
+    follow_imports: bool,
+) -> RemainingResult<DefinitionResult> {
     // Validate file exists
     if !file.exists() {
         return Err(RemainingError::file_not_found(file));
@@ -469,7 +592,7 @@ pub fn find_definition_by_name(
     // names the file that defines the symbol, so there is nothing to search
     // for. A separate detector keeps the chain's visited pairs apart from
     // the project walk's.
-    if matches!(language, Language::JavaScript | Language::TypeScript) {
+    if follow_imports && matches!(language, Language::JavaScript | Language::TypeScript) {
         let mut chain = DefinitionCycleDetector::new();
         if let Some(result) = resolve_jslike_chain(symbol, file, language, &mut chain, 0)? {
             return Ok(result);
@@ -487,7 +610,7 @@ pub fn find_definition_by_name(
         {
             return Ok(result);
         }
-    } else if language == Language::Python {
+    } else if follow_imports && language == Language::Python {
         let mut detector = DefinitionCycleDetector::new();
         if let Some(result) = resolve_python_relative_imports(symbol, file, &mut detector, 0)? {
             return Ok(result);
@@ -523,6 +646,19 @@ pub fn find_definition_by_position(
     project: Option<&Path>,
     lang_hint: &str,
 ) -> RemainingResult<DefinitionResult> {
+    lookup_by_position(file, line, column, project, lang_hint, true)
+}
+
+/// [`find_definition_by_position`] with the import-following switch of
+/// [`lookup_by_name`].
+fn lookup_by_position(
+    file: &Path,
+    line: u32,
+    column: u32,
+    project: Option<&Path>,
+    lang_hint: &str,
+    follow_imports: bool,
+) -> RemainingResult<DefinitionResult> {
     // Validate file exists
     if !file.exists() {
         return Err(RemainingError::file_not_found(file));
@@ -548,7 +684,7 @@ pub fn find_definition_by_position(
     // Pass 2 (+ optional cross-file): existing name-based search. This
     // covers top-level functions, classes, and Python module-level
     // assignments.
-    match find_definition_by_name(&symbol_name, file, project, lang_hint) {
+    match lookup_by_name(&symbol_name, file, project, lang_hint, follow_imports) {
         Ok(result) => Ok(result),
         Err(RemainingError::SymbolNotFound { .. }) => {
             // sibling-resolver-gaps-v1 (P14.AGG14-6): when the
@@ -559,7 +695,9 @@ pub fn find_definition_by_position(
             // user gets a useful answer rather than "not found".
             let trailing = trailing_segment(&symbol_name);
             if trailing != symbol_name && !trailing.is_empty() {
-                if let Ok(result) = find_definition_by_name(&trailing, file, project, lang_hint) {
+                if let Ok(result) =
+                    lookup_by_name(&trailing, file, project, lang_hint, follow_imports)
+                {
                     return Ok(result);
                 }
             }
@@ -2641,9 +2779,20 @@ fn resolve_import_scope(
     language: Language,
     file: &Path,
 ) -> RemainingResult<Option<DefinitionResult>> {
+    // The module of a JS/TS import read from the parse tree (the line-based
+    // scanner cannot see the source of a multi-line statement).
+    let mut ast_module: Option<String> = None;
     let line_idx = match language {
         Language::Python => python_import_line(source, symbol),
-        Language::JavaScript | Language::TypeScript => jslike_import_line(source, symbol),
+        Language::JavaScript | Language::TypeScript => {
+            match jslike_import_statement(source, symbol, language, file) {
+                Some((line, col, module)) => {
+                    ast_module = Some(module);
+                    Some((line, col))
+                }
+                None => jslike_import_line(source, symbol),
+            }
+        }
         Language::Rust => rust_use_line(source, symbol),
         Language::Java => java_import_line(source, symbol),
         Language::Kotlin | Language::Scala => jvm_import_line(source, symbol),
@@ -2686,6 +2835,7 @@ fn resolve_import_scope(
         .lines()
         .nth(line_no.saturating_sub(1) as usize)
         .map(import_source_text);
+    let import_source = ast_module.or(import_source);
     Ok(Some(DefinitionResult {
         symbol: SymbolInfo {
             name: symbol.to_string(),
@@ -2730,9 +2880,12 @@ fn import_source_text(line: &str) -> String {
 
 /// Find the (1-indexed line, column) of a Python import that exposes
 /// `symbol`. Supports `import X`, `import X as Y`, `import a.b.c`,
-/// `from M import X, Y`, `from M import X as Z`.
+/// `from M import X, Y`, `from M import X as Z` and the parenthesised form
+/// spread over several lines (`from M import (\n    X,\n    Y\n)`, TRDD-S2A9VOEG);
+/// the answer is the line of the `from` keyword.
 fn python_import_line(source: &str, symbol: &str) -> Option<(u32, u32)> {
-    for (idx, raw) in source.lines().enumerate() {
+    let lines: Vec<&str> = source.lines().collect();
+    for (idx, raw) in lines.iter().enumerate() {
         let line = raw.trim_start();
         let leading = raw.len() - line.len();
         if let Some(rest) = line.strip_prefix("import ") {
@@ -2754,16 +2907,32 @@ fn python_import_line(source: &str, symbol: &str) -> Option<(u32, u32)> {
             }
         } else if line.starts_with("from ") {
             if let Some(import_idx) = line.find(" import ") {
-                let names_str = &line[import_idx + 8..];
+                let mut names_str = line[import_idx + 8..]
+                    .split('#')
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                // An unclosed `(` continues on the next lines, up to the `)`.
+                if names_str.contains('(') && !names_str.contains(')') {
+                    for next in lines.iter().skip(idx + 1) {
+                        let next = next.split('#').next().unwrap_or("");
+                        names_str.push(',');
+                        names_str.push_str(next);
+                        if next.contains(')') {
+                            break;
+                        }
+                    }
+                }
                 for piece in names_str.split(',') {
                     let piece = piece.trim().trim_start_matches('(').trim_end_matches(')');
+                    let piece = piece.trim();
                     if piece.is_empty() || piece == "*" {
                         continue;
                     }
                     let bound = if let Some((_, alias)) = piece.split_once(" as ") {
                         alias.trim()
                     } else {
-                        piece.trim()
+                        piece
                     };
                     if bound == symbol {
                         return Some((idx as u32 + 1, leading as u32));
@@ -3587,10 +3756,24 @@ fn find_symbol_in_file(
     source: &str,
     language: Language,
 ) -> RemainingResult<Option<DefinitionResult>> {
+    find_symbol_in_file_with(symbol, file, source, language, true)
+}
+
+/// [`find_symbol_in_file`] with the switch for JS/TS module-level
+/// `const`/`let`/`var` bindings. The project walk passes `false`: a same-named
+/// variable in whichever unrelated file sorts first must not beat the real
+/// function or class in a later one (TRDD-S2A9VOEG).
+fn find_symbol_in_file_with(
+    symbol: &str,
+    file: &Path,
+    source: &str,
+    language: Language,
+    values: bool,
+) -> RemainingResult<Option<DefinitionResult>> {
     if language == Language::Python {
         return find_symbol_in_file_python(symbol, file, source);
     }
-    find_symbol_in_file_generic(symbol, file, source, language)
+    find_symbol_in_file_generic(symbol, file, source, language, values)
 }
 
 /// Python-specific in-file search (legacy path: handles module-level
@@ -3636,6 +3819,7 @@ fn find_symbol_in_file_generic(
     file: &Path,
     source: &str,
     language: Language,
+    values: bool,
 ) -> RemainingResult<Option<DefinitionResult>> {
     let tree = PARSER_POOL
         .parse_with_path(source, language, Some(file))
@@ -3665,6 +3849,31 @@ fn find_symbol_in_file_generic(
             type_definition: None,
             import_only: false,
         }));
+    }
+
+    // definition-fixes-v2 (TRDD-S2A9VOEG): the shared extractor does not
+    // report module-level constants and variables either, so `import { LIMIT }
+    // from "./cfg"` stopped at the import line. Same rule: this one file's
+    // parse tree, top-level declarations only, never the shared extractors.
+    if values && matches!(language, Language::JavaScript | Language::TypeScript) {
+        if let Some((kind, location)) =
+            find_js_top_level_value(tree.root_node(), source, symbol, file)
+        {
+            return Ok(Some(DefinitionResult {
+                symbol: SymbolInfo {
+                    name: symbol.to_string(),
+                    kind,
+                    location: Some(location.clone()),
+                    type_annotation: None,
+                    docstring: None,
+                    is_builtin: false,
+                    module: None,
+                },
+                definition: Some(location),
+                type_definition: None,
+                import_only: false,
+            }));
+        }
     }
 
     // definition-fixes-v1 (TRDD-N2MD629N, issue 26): the shared extractor
@@ -3737,6 +3946,127 @@ fn find_ts_type_declaration(
     for child in node.children(&mut cursor) {
         if let Some(found) = find_ts_type_declaration(child, source, symbol, file) {
             return Some(found);
+        }
+    }
+    None
+}
+
+/// Is `value` a module load (`require("x")`, `import("x")`, optionally
+/// awaited)? Such a binding is an import, not a definition: the project walk
+/// that finds the real definition must still run.
+fn is_js_module_load(value: Node, src: &[u8]) -> bool {
+    let mut value = value;
+    if value.kind() == "await_expression" {
+        match value.named_child(0) {
+            Some(inner) => value = inner,
+            None => return false,
+        }
+    }
+    if value.kind() != "call_expression" {
+        return false;
+    }
+    match value.child_by_field_name("function") {
+        Some(f) => f.kind() == "import" || f.utf8_text(src).ok() == Some("require"),
+        None => false,
+    }
+}
+
+/// The 1-indexed location of a name node, like `locate_symbol_column`.
+fn js_name_location(name: Node, source: &str, file: &Path) -> Location {
+    let pos = name.start_position();
+    let column = source
+        .lines()
+        .nth(pos.row)
+        .and_then(|l| l.get(..pos.column))
+        .map(|prefix| prefix.chars().count() as u32 + 1)
+        .unwrap_or(1);
+    Location::with_column(file.display().to_string(), pos.row as u32 + 1, column)
+}
+
+/// Find a TOP-LEVEL `const` / `let` / `var` binding named `symbol` in a
+/// JS/TS tree (also under `export`): `Constant` for `const`, `Variable` for
+/// `let` / `var`, `Function` when the value is a function or arrow function.
+/// Simple destructuring is read too (`{ a, b: c }`, `[a, b]`). Declarations
+/// inside functions or blocks never match, and neither does a binding whose
+/// value is `require(..)` / `import(..)` (see [`is_js_module_load`]).
+fn find_js_top_level_value(
+    root: Node,
+    source: &str,
+    symbol: &str,
+    file: &Path,
+) -> Option<(SymbolKind, Location)> {
+    let src = source.as_bytes();
+    let mut top = root.walk();
+    for stmt in root.children(&mut top) {
+        let decl = if stmt.kind() == "export_statement" {
+            match stmt.child_by_field_name("declaration") {
+                Some(d) => d,
+                None => continue,
+            }
+        } else {
+            stmt
+        };
+        if !matches!(decl.kind(), "lexical_declaration" | "variable_declaration") {
+            continue;
+        }
+        let is_const = decl
+            .utf8_text(src)
+            .map(|t| t.starts_with("const"))
+            .unwrap_or(false);
+        let mut cursor = decl.walk();
+        for declarator in decl.children(&mut cursor) {
+            if declarator.kind() != "variable_declarator" {
+                continue;
+            }
+            let value = declarator.child_by_field_name("value");
+            if value.is_some_and(|v| is_js_module_load(v, src)) {
+                continue;
+            }
+            let Some(name) = declarator.child_by_field_name("name") else {
+                continue;
+            };
+            let text_is = |n: Node| n.utf8_text(src).ok() == Some(symbol);
+            let found = match name.kind() {
+                "identifier" if text_is(name) => Some(name),
+                "object_pattern" => {
+                    let mut inner = name.walk();
+                    let found = name.children(&mut inner).find_map(|c| match c.kind() {
+                        "shorthand_property_identifier_pattern" if text_is(c) => Some(c),
+                        "pair_pattern" => c
+                            .child_by_field_name("value")
+                            .filter(|v| v.kind() == "identifier" && text_is(*v)),
+                        _ => None,
+                    });
+                    found
+                }
+                "array_pattern" => {
+                    let mut inner = name.walk();
+                    let found = name
+                        .children(&mut inner)
+                        .find(|c| c.kind() == "identifier" && text_is(*c));
+                    found
+                }
+                _ => None,
+            };
+            let Some(found) = found else { continue };
+            let is_function = name.kind() == "identifier"
+                && value.is_some_and(|v| {
+                    matches!(
+                        v.kind(),
+                        "arrow_function"
+                            | "function_expression"
+                            | "function"
+                            | "generator_function"
+                    )
+                });
+            let kind = if is_function {
+                SymbolKind::Function
+            } else if is_const {
+                SymbolKind::Constant
+            } else {
+                SymbolKind::Variable
+            };
+            return Some((kind, js_name_location(found, source, file)));
         }
     }
     None
@@ -4105,7 +4435,22 @@ fn resolve_cross_file_walk(
         if !matches_ext {
             continue;
         }
-        // Skip the file we already searched.
+        let Ok(source) = fs::read_to_string(path) else {
+            continue;
+        };
+        // Parsing dominates this walk (TRDD-VE44AUAJ, issue 21). A file that
+        // never spells a plain identifier cannot define it: the extractors
+        // take a definition name from the source text of the name node (Lua
+        // `M.f` yields its last segment `f`, still source text; PHP `$` and
+        // Ruby `?`/`!` are not part of a plain identifier). Other spellings
+        // (`A::b`, `M.f`) may be assembled by an extractor, so they are
+        // always parsed.
+        if plain_identifier && !source.contains(symbol) {
+            continue;
+        }
+        // Skip the file we already searched. After the name check on purpose:
+        // `canonicalize` is a filesystem call, and only files that hold the
+        // name need it (TRDD-S2A9VOEG).
         if let Some(ref c) = current_canonical {
             if let Ok(p) = fs::canonicalize(path) {
                 if &p == c {
@@ -4113,18 +4458,7 @@ fn resolve_cross_file_walk(
                 }
             }
         }
-
-        let Ok(source) = fs::read_to_string(path) else {
-            continue;
-        };
-        // Parsing dominates this walk (TRDD-VE44AUAJ, issue 21). A file that
-        // never spells a plain identifier cannot define it. Other spellings
-        // (`A::b`, `M.f`) may be assembled by an extractor, so they are
-        // always parsed.
-        if plain_identifier && !source.contains(symbol) {
-            continue;
-        }
-        if let Some(result) = find_symbol_in_file(symbol, path, &source, language)? {
+        if let Some(result) = find_symbol_in_file_with(symbol, path, &source, language, false)? {
             return Ok(Some(result));
         }
     }
@@ -4254,6 +4588,97 @@ fn js_node_text(node: Node, src: &[u8]) -> Option<String> {
     )
 }
 
+/// The bindings of one `import_statement`, appended to `out` as
+/// `(bound name, what it imports, module specifier)`. Read from the parse
+/// tree, so a statement spread over several lines is read like any other.
+fn collect_js_import_statement(
+    stmt: Node,
+    src: &[u8],
+    spec: &str,
+    out: &mut Vec<(String, JsImported, String)>,
+) {
+    let mut parts = stmt.walk();
+    for clause in stmt.children(&mut parts) {
+        if clause.kind() != "import_clause" {
+            continue;
+        }
+        let mut inner = clause.walk();
+        for part in clause.children(&mut inner) {
+            match part.kind() {
+                "identifier" => {
+                    if let Some(bound) = js_node_text(part, src) {
+                        out.push((bound, JsImported::Default, spec.to_string()));
+                    }
+                }
+                "namespace_import" => {
+                    let mut ns = part.walk();
+                    let bound = part
+                        .children(&mut ns)
+                        .find(|c| c.kind() == "identifier")
+                        .and_then(|c| js_node_text(c, src));
+                    if let Some(bound) = bound {
+                        out.push((bound, JsImported::Namespace, spec.to_string()));
+                    }
+                }
+                "named_imports" => {
+                    let mut named = part.walk();
+                    for s in part.children(&mut named) {
+                        if s.kind() != "import_specifier" {
+                            continue;
+                        }
+                        let name = s
+                            .child_by_field_name("name")
+                            .and_then(|n| js_node_text(n, src));
+                        let alias = s
+                            .child_by_field_name("alias")
+                            .and_then(|n| js_node_text(n, src));
+                        if let Some(name) = name {
+                            let bound = alias.unwrap_or_else(|| name.clone());
+                            out.push((bound, JsImported::Named(name), spec.to_string()));
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+}
+
+/// The top-level `import` statement of a JS/TS file that binds `symbol`:
+/// `(line, column, module specifier)`, read from the parse tree so that a
+/// statement spread over several lines (`import {\n a,\n b\n} from "m"`)
+/// is found (TRDD-S2A9VOEG). `None` when no such statement parses.
+fn jslike_import_statement(
+    source: &str,
+    symbol: &str,
+    language: Language,
+    file: &Path,
+) -> Option<(u32, u32, String)> {
+    let tree = PARSER_POOL
+        .parse_with_path(source, language, Some(file))
+        .ok()?;
+    let root = tree.root_node();
+    let mut top = root.walk();
+    for stmt in root.children(&mut top) {
+        if stmt.kind() != "import_statement" {
+            continue;
+        }
+        let Some(spec) = stmt
+            .child_by_field_name("source")
+            .and_then(|n| js_node_text(n, source.as_bytes()))
+        else {
+            continue;
+        };
+        let mut bindings = Vec::new();
+        collect_js_import_statement(stmt, source.as_bytes(), &spec, &mut bindings);
+        if bindings.iter().any(|(bound, _, _)| bound == symbol) {
+            let pos = stmt.start_position();
+            return Some((pos.row as u32 + 1, pos.column as u32, spec));
+        }
+    }
+    None
+}
+
 /// Read the top-level `import` / `export` statements of a parsed JS/TS file.
 fn collect_js_module_edges(root: Node, src: &[u8], file: &Path) -> JsModuleEdges {
     let mut edges = JsModuleEdges::default();
@@ -4265,61 +4690,7 @@ fn collect_js_module_edges(root: Node, src: &[u8], file: &Path) -> JsModuleEdges
         match stmt.kind() {
             "import_statement" => {
                 let Some(spec) = spec else { continue };
-                let mut parts = stmt.walk();
-                for clause in stmt.children(&mut parts) {
-                    if clause.kind() != "import_clause" {
-                        continue;
-                    }
-                    let mut inner = clause.walk();
-                    for part in clause.children(&mut inner) {
-                        match part.kind() {
-                            "identifier" => {
-                                if let Some(bound) = js_node_text(part, src) {
-                                    edges
-                                        .imports
-                                        .push((bound, JsImported::Default, spec.clone()));
-                                }
-                            }
-                            "namespace_import" => {
-                                let mut ns = part.walk();
-                                let bound = part
-                                    .children(&mut ns)
-                                    .find(|c| c.kind() == "identifier")
-                                    .and_then(|c| js_node_text(c, src));
-                                if let Some(bound) = bound {
-                                    edges.imports.push((
-                                        bound,
-                                        JsImported::Namespace,
-                                        spec.clone(),
-                                    ));
-                                }
-                            }
-                            "named_imports" => {
-                                let mut named = part.walk();
-                                for s in part.children(&mut named) {
-                                    if s.kind() != "import_specifier" {
-                                        continue;
-                                    }
-                                    let name = s
-                                        .child_by_field_name("name")
-                                        .and_then(|n| js_node_text(n, src));
-                                    let alias = s
-                                        .child_by_field_name("alias")
-                                        .and_then(|n| js_node_text(n, src));
-                                    if let Some(name) = name {
-                                        let bound = alias.unwrap_or_else(|| name.clone());
-                                        edges.imports.push((
-                                            bound,
-                                            JsImported::Named(name),
-                                            spec.clone(),
-                                        ));
-                                    }
-                                }
-                            }
-                            _ => {}
-                        }
-                    }
-                }
+                collect_js_import_statement(stmt, src, &spec, &mut edges.imports);
             }
             "export_statement" => {
                 let mut parts = stmt.walk();

@@ -339,7 +339,8 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   imported from outside the project (an npm package) answers with the import line only,
   `"import_only": true` and the source in `symbol.module`, while `--symbol` on the same name exits 20 (not found).
   Without `--project` the root is auto-detected (never `/`, the home folder or a system temp folder)
-  and searched only when the name is not found in the file or its imports
+  and searched only when the name is not found in the file or its imports (Python: its imports are
+  resolved through the root, which is never walked)
 - `explain` `[exp]` — full function analysis (signature, purity, complexity,
   callers, callees) (`--scope DIR`, `--no-callers`, `--depth N`; see Performance)
 
