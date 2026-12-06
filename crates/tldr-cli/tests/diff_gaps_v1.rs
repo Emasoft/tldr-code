@@ -524,4 +524,17 @@ mod symlinks {
             assert_eq!(names.len(), sorted.len(), "-g {g}: repeated path: {v}");
         }
     }
+
+    /// A link to a folder above the compared one is skipped: following it would read
+    /// unrelated folders (here the other side of the comparison).
+    #[test]
+    fn a_link_to_a_folder_above_the_compared_one_is_not_followed() {
+        let (d, a, b) = base();
+        symlink("..", d.path().join("a").join("up")).expect("up link");
+        for g in LEVELS {
+            let (code, v) = run_diff(&a, &b, g, false);
+            assert_eq!(code, 0, "-g {g}: {v}");
+            assert_eq!(v["identical"], Value::Bool(true), "-g {g}: {v}");
+        }
+    }
 }

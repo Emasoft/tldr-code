@@ -4099,7 +4099,7 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 /// Walk a directory and collect source files with their relative paths.
 fn collect_source_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    let mut ancestors = vec![canonical_dir(root)];
+    let mut ancestors = root_chain(root);
     collect_source_files_recursive(root, root, &mut ancestors, &mut files)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
@@ -4109,6 +4109,16 @@ fn collect_source_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
 /// resolved. The key of the symlink-cycle guard of the directory walks.
 fn canonical_dir(path: &Path) -> PathBuf {
     fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The compared folder and every folder above it, canonical: the start of the
+/// symlink-cycle guard. The folders above are in it because a link to one of them
+/// would pull unrelated folders into the comparison, up to the whole disk.
+fn root_chain(root: &Path) -> Vec<PathBuf> {
+    canonical_dir(root)
+        .ancestors()
+        .map(Path::to_path_buf)
+        .collect()
 }
 
 /// Version-control data and caches that a tool writes into a tree: they differ
@@ -4197,7 +4207,7 @@ fn is_source_path(path: &Path) -> bool {
 /// to be compared by its link target text (TRDD-DTRI819U).
 fn collect_tree_files(root: &Path, scope: TreeScope) -> Result<BTreeMap<String, PathBuf>> {
     let mut files = BTreeMap::new();
-    let mut ancestors = vec![canonical_dir(root)];
+    let mut ancestors = root_chain(root);
     collect_tree_files_recursive(root, root, scope, &mut ancestors, &mut files)?;
     Ok(files)
 }
