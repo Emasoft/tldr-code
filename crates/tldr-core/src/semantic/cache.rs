@@ -365,6 +365,7 @@ impl EmbeddingCache {
         {
             let mut file = fs::OpenOptions::new()
                 .create(true)
+                .truncate(false) // intentional: truncation happens after the lock, via set_len(0)
                 .read(true)
                 .write(true)
                 .open(&temp_file)?;
