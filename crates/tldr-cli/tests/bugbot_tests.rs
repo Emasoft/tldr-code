@@ -95,12 +95,69 @@ fn bugbot_check_default_detection_method_is_uncommitted() {
 
 #[test]
 fn bugbot_check_staged_flag_changes_detection_method() {
+    // Controlled fixture, not the developer's own repository: `--staged` exits
+    // 1 on any finding over whatever happens to be staged, so running it on
+    // the ambient index made this test pass or fail with the state of the
+    // machine (TRDD-M2MUQ7QH). Build a temp git repository, stage one change
+    // in it, and run bugbot there. HOME and GIT_CONFIG_GLOBAL point into the
+    // temp folder and the system config is off, so no global hook or setting
+    // runs.
+    let root = tempfile::tempdir().expect("tempdir");
+    let home = root.path().join("home");
+    std::fs::create_dir_all(&home).expect("mkdir home");
+    let repo = root.path().join("repo");
+    std::fs::create_dir_all(repo.join("src")).expect("mkdir repo/src");
+    let global_config = home.join("gitconfig");
+
+    let git = |args: &[&str]| {
+        Command::new("git")
+            .args(args)
+            .current_dir(&repo)
+            .env("HOME", &home)
+            .env("GIT_CONFIG_GLOBAL", &global_config)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .expect("git command failed to run")
+    };
+    let source_ext: String = ["r", "s"].concat();
+    let file_name = format!("lib.{source_ext}");
+    let file_path = repo.join("src").join(&file_name);
+    std::fs::write(&file_path, "fn main() {}\n").expect("write source fixture");
+    assert!(git(&["init", "-q"]).status.success(), "git init");
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["config", "user.name", "test"]);
+    git(&["add", "."]);
+    let commit = git(&["commit", "-q", "-m", "init"]);
+    assert!(
+        commit.status.success(),
+        "initial commit should succeed: {}",
+        String::from_utf8_lossy(&commit.stderr)
+    );
+    std::fs::write(&file_path, "fn main() { let _ = 1; }\n").expect("rewrite source fixture");
+    assert!(git(&["add", "."]).status.success(), "git add");
+
     let output = tldr_bin()
-        .args(["--lang", "rust", "bugbot", "check", "--staged", "."])
+        .args([
+            "--lang",
+            "rust",
+            "bugbot",
+            "check",
+            "--staged",
+            "--no-fail",
+            ".",
+        ])
+        .current_dir(&repo)
+        .env("HOME", &home)
+        .env("GIT_CONFIG_GLOBAL", &global_config)
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("failed to execute bugbot check");
 
-    assert!(output.status.success(), "should exit 0");
+    assert!(
+        output.status.success(),
+        "should exit 0 with --no-fail, stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
 
     let stdout = String::from_utf8_lossy(&output.stdout);
     let json: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
@@ -108,6 +165,29 @@ fn bugbot_check_staged_flag_changes_detection_method() {
     assert_eq!(
         json["detection_method"], "git:staged",
         "--staged should set detection_method to git:staged"
+    );
+
+    // Proves the run saw THIS fixture index and not the ambient one: the only
+    // changed file is the one staged above.
+    let expected = repo
+        .canonicalize()
+        .expect("canonicalize repo")
+        .join("src")
+        .join(&file_name);
+    let actual: Vec<String> = json["changed_files"]
+        .as_array()
+        .expect("changed_files should be an array")
+        .iter()
+        .map(|f| {
+            f.as_str()
+                .expect("changed_files entries should be strings")
+                .to_string()
+        })
+        .collect();
+    assert_eq!(
+        actual,
+        vec![expected.to_string_lossy().to_string()],
+        "changed_files should be exactly the one file staged in the fixture, got: {stdout}"
     );
 }
 
@@ -125,10 +205,16 @@ fn bugbot_check_staged_from_crate_subdir_does_not_double_the_path() {
     let file_path = crate_dir.join("src").join(&file_name);
     std::fs::write(&file_path, "fn main() {}\n").expect("write source fixture");
 
+    // HOME and GIT_CONFIG_GLOBAL point into a separate temp folder and the
+    // system config is off, so no global hook or setting runs.
+    let home = tempfile::tempdir().expect("home tempdir");
     let git = |args: &[&str], dir: &std::path::Path| {
         std::process::Command::new("git")
             .args(args)
             .current_dir(dir)
+            .env("HOME", home.path())
+            .env("GIT_CONFIG_GLOBAL", home.path().join("gitconfig"))
+            .env("GIT_CONFIG_NOSYSTEM", "1")
             .output()
             .expect("git command failed to run")
     };
@@ -158,6 +244,9 @@ fn bugbot_check_staged_from_crate_subdir_does_not_double_the_path() {
             ".",
         ])
         .current_dir(&crate_dir)
+        .env("HOME", home.path())
+        .env("GIT_CONFIG_GLOBAL", home.path().join("gitconfig"))
+        .env("GIT_CONFIG_NOSYSTEM", "1")
         .output()
         .expect("failed to execute bugbot check");
 
