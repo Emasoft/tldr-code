@@ -109,7 +109,7 @@ a green run bought by a machine-local side effect is not a green run.
   crates/tldr-core/tests/perf_abstract_interp_benchmark.rs:394
   (unnecessary_sort_by); fmt is TRDD-U5KJ5A8R.
 2026-12-06: the 16 flask tests are ignored with that reason, because a hand-made clone would hide the precondition. All other listed reds pass. Left: an unfiltered run; flask-gated suites outside the list (named in reports/known-red).
-2026-12-07: 6 of 38 files that mention /tmp/repos now use inline fixtures (89 tests: 85 run, 4 ignored). List of the other 32 in reports/tmp-repos-tests/20261207_002237+0100-tmp-repos-tests.md. The fixtures were built against current behaviour; the original bugs were not put back to see the tests fail. Product bugs found: TRDD-1VQ21MO3.
+2026-12-07: 6 of 38 files that mention /tmp/repos now use inline fixtures (93 tests: 89 run, 4 ignored). List of the other 32 in reports/tmp-repos-tests/20261207_002237+0100-tmp-repos-tests.md. The fixtures were built against current behaviour; the original bugs were not put back to see the tests fail. Product bugs found: TRDD-1VQ21MO3.
 
 ## Unexplained failure 2026-12-06
 
