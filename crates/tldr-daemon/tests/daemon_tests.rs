@@ -55,110 +55,247 @@ mod socket_tests {
 // =============================================================================
 
 mod message_tests {
+    //! Wire-format tests: each one POSTs a real request body to the real route of
+    //! `build_router` (the axum stack: JSON extraction, serde binding, handler,
+    //! `DaemonResponse` envelope; no socket) over a small Python project and
+    //! asserts on the handler output. They replace twelve tests (TRDD-MSBFEJLD)
+    //! that parsed a JSON literal they had just written and never touched any
+    //! daemon code. A renamed or retyped request field, a dropped parameter or a
+    //! changed envelope makes them fail.
+    //!
+    //! `response_ok_format` was deleted, not replaced: `server::tests::
+    //! test_daemon_response_ok` (src/server.rs) serializes a real `DaemonResponse`
+    //! and the ping test below covers the envelope on the wire.
 
-    #[test]
-    fn ping_request_format() {
-        // Ping request should be valid JSON
-        let request = r#"{"cmd": "ping"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "ping");
+    use std::sync::Arc;
+
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use serde_json::{json, Value};
+    use tempfile::TempDir;
+    use tldr_daemon::server::build_router;
+    use tldr_daemon::state::DaemonState;
+    use tower::ServiceExt; // `.oneshot`
+
+    /// Line numbers matter: `helper` is lines 1-3, `process_data` 6-8, `main` 11-12.
+    const MAIN_PY: &str = "def helper(x):\n    y = x + 1\n    return y\n\n\ndef process_data(a):\n    b = helper(a)\n    return b\n\n\ndef main():\n    process_data(1)\n";
+
+    /// A project with `main.py`; the socket path is never bound (oneshot).
+    fn project() -> (TempDir, Arc<DaemonState>) {
+        let dir = TempDir::new().expect("tempdir");
+        std::fs::write(dir.path().join("main.py"), MAIN_PY).expect("write main.py");
+        std::fs::write(dir.path().join("notes.txt"), "not python\n").expect("write notes.txt");
+        let state = Arc::new(DaemonState::new(
+            dir.path().to_path_buf(),
+            dir.path().join("unused-test.sock"),
+        ));
+        (dir, state)
     }
 
-    #[test]
-    fn tree_request_format() {
-        // Tree request with extensions
-        let request = r#"{"cmd": "tree", "extensions": [".py"]}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "tree");
-        assert!(parsed["extensions"].is_array());
+    /// POST `body` to `route`; return the HTTP status and the JSON body.
+    async fn post(state: &Arc<DaemonState>, route: &str, body: Value) -> (StatusCode, Value) {
+        let response = build_router(state.clone())
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri(route)
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .expect("request builds"),
+            )
+            .await
+            .expect("oneshot serves the request");
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .expect("response body reads");
+        let text = String::from_utf8_lossy(&bytes).to_string();
+        // A rejected extraction (422) answers with plain text, not JSON.
+        let value = serde_json::from_slice(&bytes).unwrap_or(Value::String(text));
+        (status, value)
     }
 
-    #[test]
-    fn structure_request_format() {
-        // Structure request with language
-        let request = r#"{"cmd": "structure", "language": "python", "max_results": 100}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "structure");
-        assert_eq!(parsed["language"], "python");
-        assert_eq!(parsed["max_results"], 100);
+    /// POST and require 200 with an `ok` envelope that has a `result` and no `error`.
+    async fn post_ok(state: &Arc<DaemonState>, route: &str, body: Value) -> Value {
+        let (status, envelope) = post(state, route, body).await;
+        assert_eq!(status, StatusCode::OK, "{route}: envelope: {envelope}");
+        assert_eq!(envelope["status"], "ok", "{route}: envelope: {envelope}");
+        assert!(envelope.get("error").is_none(), "{route}: {envelope}");
+        envelope
+            .get("result")
+            .cloned()
+            .unwrap_or_else(|| Value::String(format!("{route}: no result in {envelope}")))
     }
 
-    #[test]
-    fn extract_request_format() {
-        let request = r#"{"cmd": "extract", "file": "main.py"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "extract");
-        assert_eq!(parsed["file"], "main.py");
+    #[tokio::test]
+    async fn ping_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(&state, "/ping", json!({})).await;
+        assert_eq!(result, "pong");
     }
 
-    #[test]
-    fn calls_request_format() {
-        let request = r#"{"cmd": "calls", "language": "python"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "calls");
+    #[tokio::test]
+    async fn tree_request_format() {
+        let (_dir, state) = project();
+        let py = post_ok(&state, "/tree", json!({"extensions": [".py"]})).await;
+        let text = py.to_string();
+        assert!(text.contains("main.py"), "tree: {text}");
+        assert!(!text.contains("notes.txt"), "the filter must apply: {text}");
+        // Control: another extension must not list main.py.
+        let rs = post_ok(&state, "/tree", json!({"extensions": [".rs"]})).await;
+        assert!(!rs.to_string().contains("main.py"), "tree: {rs}");
     }
 
-    #[test]
-    fn impact_request_format() {
-        let request = r#"{"cmd": "impact", "func": "process_data", "depth": 3}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "impact");
-        assert_eq!(parsed["func"], "process_data");
-        assert_eq!(parsed["depth"], 3);
+    #[tokio::test]
+    async fn structure_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(
+            &state,
+            "/structure",
+            json!({"language": "python", "max_results": 100}),
+        )
+        .await;
+        let text = result.to_string();
+        for name in ["helper", "process_data", "main"] {
+            assert!(text.contains(name), "structure lacks {name}: {text}");
+        }
+        // `language` is required, and the old literal key `cmd` is not the wire format.
+        let (status, body) = post(&state, "/structure", json!({"cmd": "structure"})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
     }
 
-    #[test]
-    fn cfg_request_format() {
-        let request = r#"{"cmd": "cfg", "file": "main.py", "function": "main"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "cfg");
-        assert_eq!(parsed["file"], "main.py");
-        assert_eq!(parsed["function"], "main");
+    #[tokio::test]
+    async fn extract_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(&state, "/extract", json!({"file": "main.py"})).await;
+        let text = result.to_string();
+        for name in ["helper", "process_data", "main"] {
+            assert!(text.contains(name), "extract lacks {name}: {text}");
+        }
     }
 
-    #[test]
-    fn slice_request_format() {
-        let request = r#"{"cmd": "slice", "file": "main.py", "function": "main", "line": 10, "direction": "backward"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "slice");
-        assert_eq!(parsed["line"], 10);
-        assert_eq!(parsed["direction"], "backward");
+    #[tokio::test]
+    async fn calls_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(&state, "/calls", json!({"language": "python"})).await;
+        let edges = result.to_string();
+        assert!(
+            result["edge_count"].as_u64().unwrap_or(0) >= 2,
+            "main->process_data and process_data->helper expected: {edges}"
+        );
+        assert!(
+            edges.contains("helper") && edges.contains("process_data"),
+            "{edges}"
+        );
     }
 
-    #[test]
-    fn search_request_format() {
-        let request = r#"{"cmd": "search", "pattern": "def \\w+", "max_results": 50}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "search");
-        assert_eq!(parsed["max_results"], 50);
+    #[tokio::test]
+    async fn impact_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(
+            &state,
+            "/impact",
+            json!({"func": "helper", "depth": 3, "language": "python"}),
+        )
+        .await;
+        let text = result.to_string();
+        assert!(
+            text.contains("process_data"),
+            "a caller of helper expected: {text}"
+        );
+        // `language` is required: the literal the old test wrote (no `language`)
+        // is not a valid impact request.
+        let (status, body) = post(&state, "/impact", json!({"func": "helper", "depth": 3})).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "body: {body}");
     }
 
-    #[test]
-    fn context_request_format() {
-        let request = r#"{"cmd": "context", "entry": "main", "depth": 2, "language": "python"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(request).unwrap();
-        assert_eq!(parsed["cmd"], "context");
-        assert_eq!(parsed["entry"], "main");
-        assert_eq!(parsed["depth"], 2);
+    #[tokio::test]
+    async fn cfg_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(
+            &state,
+            "/cfg",
+            json!({"file": "main.py", "function": "process_data"}),
+        )
+        .await;
+        assert!(result.to_string().contains("process_data"), "cfg: {result}");
     }
 
-    #[test]
-    fn response_ok_format() {
-        // OK response format
-        let response = r#"{"status": "ok", "result": "pong"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(response).unwrap();
-        assert_eq!(parsed["status"], "ok");
-        assert!(parsed.get("result").is_some());
-        assert!(parsed.get("error").is_none());
+    #[tokio::test]
+    async fn slice_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(
+            &state,
+            "/slice",
+            json!({"file": "main.py", "function": "helper", "line": 3, "direction": "backward"}),
+        )
+        .await;
+        assert_eq!(result["direction"], "backward", "slice: {result}");
+        let lines: Vec<u64> = result["lines"]
+            .as_array()
+            .map(|a| a.iter().filter_map(Value::as_u64).collect())
+            .unwrap_or_default();
+        assert!(lines.contains(&2) && lines.contains(&3), "slice: {result}");
+        assert_eq!(result["line_count"].as_u64(), Some(lines.len() as u64));
+        // An unknown direction is refused, so `direction` is really parsed.
+        let (status, body) = post(
+            &state,
+            "/slice",
+            json!({"file": "main.py", "function": "helper", "line": 3, "direction": "sideways"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
     }
 
-    #[test]
-    fn response_error_format() {
-        // Error response format
-        let response = r#"{"status": "error", "error": "Unknown command"}"#;
-        let parsed: serde_json::Value = serde_json::from_str(response).unwrap();
-        assert_eq!(parsed["status"], "error");
-        assert!(parsed.get("error").is_some());
+    #[tokio::test]
+    async fn search_request_format() {
+        let (_dir, state) = project();
+        let all = post_ok(
+            &state,
+            "/search",
+            json!({"pattern": "def \\w+", "max_results": 50}),
+        )
+        .await;
+        assert_eq!(all["total_matches"], 3, "search: {all}");
+        // `max_results` caps the matches.
+        let capped = post_ok(
+            &state,
+            "/search",
+            json!({"pattern": "def \\w+", "max_results": 2}),
+        )
+        .await;
+        assert_eq!(capped["total_matches"], 2, "search: {capped}");
+    }
+
+    #[tokio::test]
+    async fn context_request_format() {
+        let (_dir, state) = project();
+        let result = post_ok(
+            &state,
+            "/context",
+            json!({"entry": "process_data", "depth": 2, "language": "python"}),
+        )
+        .await;
+        assert_eq!(result["entry_point"], "process_data", "context: {result}");
+        assert!(
+            result["function_count"].as_u64().unwrap_or(0) >= 2,
+            "process_data and its callee helper expected: {result}"
+        );
+    }
+
+    /// The error envelope of a handler error (`HandlerError`): HTTP status plus
+    /// `{"status": "error", "error": <message>}` with no `result`.
+    #[tokio::test]
+    async fn response_error_format() {
+        let (_dir, state) = project();
+        let (status, body) = post(&state, "/structure", json!({"language": "nosuchlang"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "body: {body}");
+        assert_eq!(body["status"], "error", "body: {body}");
+        assert!(
+            body["error"].as_str().is_some_and(|m| !m.is_empty()),
+            "body: {body}"
+        );
+        assert!(body.get("result").is_none(), "body: {body}");
     }
 }
 

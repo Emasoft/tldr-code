@@ -50,6 +50,21 @@ fn run_tool(tool: &str, target: &std::path::Path) -> Value {
     report_of(&result)
 }
 
+/// Like `run_tool`, with an explicit `language` argument (`tldr_bm25` and
+/// `tldr_semantic` take one; `tldr_search` has none and ignores it).
+fn run_tool_with_language(tool: &str, target: &std::path::Path, language: &str) -> Value {
+    let path = target.to_str().expect("utf-8 path");
+    let result = match tool {
+        "bm25" => handle_bm25(json!({"query": "NEEDLE", "path": path, "language": language})),
+        "regex" => handle_search(json!({"pattern": "NEEDLE", "path": path, "language": language})),
+        "semantic" => {
+            handle_semantic(json!({"query": "NEEDLE", "path": path, "language": language}))
+        }
+        other => unreachable!("unknown tool {other}"),
+    };
+    report_of(&result)
+}
+
 /// Number of hits in the report: `total_results` (bm25), `total_matches` (regex),
 /// `results.len()` (semantic).
 fn hit_count(tool: &str, v: &Value) -> usize {
@@ -126,6 +141,34 @@ fn directory_root_adds_no_skip_fields() {
             v.get("warnings").is_none() && v.get("files_skipped").is_none(),
             "{tool}: a directory root must carry no skip fields; report: {v}"
         );
+    }
+}
+
+/// TRDD-QLCVHO8W: the language of a named Bash shebang script does not affect the
+/// MCP output. The tools never parse the file: `tldr_bm25` and `tldr_semantic`
+/// build a BM25 index in which a named file is indexed whatever its extension (the
+/// language only filters the files of a DIRECTORY), and `tldr_search` has no
+/// language at all. So the report is the same with no `language` and with a right
+/// (`bash`), wrong (`python`) or text language, and the script is found. A change
+/// that lets the language decide a named file (an extension filter applied to the
+/// root, a parse that needs the grammar) makes the reports differ and fails this.
+#[test]
+fn named_bash_script_output_does_not_depend_on_language() {
+    let script = b"#!/bin/bash\nNEEDLE_fn() {\n  echo NEEDLE\n}\nNEEDLE_fn\n";
+    for tool in TOOLS {
+        let (_tmp, target) = fixture("tool", script);
+        let default = run_tool(tool, &target);
+        assert!(
+            hit_count(tool, &default) >= 1,
+            "{tool}: NEEDLE hit expected with no language; report: {default}"
+        );
+        for language in ["bash", "python", "text"] {
+            assert_eq!(
+                run_tool_with_language(tool, &target, language),
+                default,
+                "{tool}: language {language} must not change the report of a named file"
+            );
+        }
     }
 }
 
