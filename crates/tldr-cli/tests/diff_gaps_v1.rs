@@ -525,16 +525,21 @@ mod symlinks {
         }
     }
 
-    /// A link to a folder above the compared one is skipped: following it would read
-    /// unrelated folders (here the other side of the comparison).
+    /// A link to a folder above the compared one is not followed (it would read
+    /// unrelated folders), but the link itself is compared by its target path.
     #[test]
-    fn a_link_to_a_folder_above_the_compared_one_is_not_followed() {
+    fn a_link_to_a_folder_above_the_compared_one_is_compared_not_followed() {
         let (d, a, b) = base();
         symlink("..", d.path().join("a").join("up")).expect("up link");
         for g in LEVELS {
-            let (code, v) = run_diff(&a, &b, g, false);
-            assert_eq!(code, 0, "-g {g}: {v}");
-            assert_eq!(v["identical"], Value::Bool(true), "-g {g}: {v}");
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_lists(&v, g, "up", "one side only");
+            assert_eq!(listed(&v, g).len(), 1, "followed the link -g {g}: {v}");
+        }
+        symlink("..", d.path().join("b").join("up")).expect("up link");
+        for g in LEVELS {
+            let (_, v) = run_diff(&a, &b, g, false);
+            assert_eq!(v["identical"], Value::Bool(true), "both sides -g {g}: {v}");
         }
     }
 }

@@ -4236,6 +4236,10 @@ fn collect_tree_files_recursive(
             // why: same cycle guard as `collect_source_files_recursive`.
             let canonical = canonical_dir(&path);
             if ancestors.contains(&canonical) {
+                // why: not followed, but still an entry: a link on one side only is a
+                // difference. `tree_file_changes` compares it by its link text.
+                let rel = path.strip_prefix(root).unwrap_or(&path);
+                files.insert(rel.to_string_lossy().to_string(), path.clone());
                 continue;
             }
             ancestors.push(canonical);
@@ -4291,11 +4295,12 @@ fn file_bytes_equal(path_a: &Path, path_b: &Path) -> std::io::Result<bool> {
     }
 }
 
-/// The link text of a broken symlink (one whose target does not exist, or loops);
-/// `None` for any other path.
-fn broken_link_target(path: &Path) -> Option<PathBuf> {
+/// The link text of a symlink that has no bytes to compare: a broken one (its target
+/// does not exist, or loops), or a folder link that the walk did not follow (the walk
+/// collects no other folder). `None` for any other path.
+fn unfollowed_link_target(path: &Path) -> Option<PathBuf> {
     let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
-    if is_link && fs::metadata(path).is_err() {
+    if is_link && !fs::metadata(path).is_ok_and(|m| !m.is_dir()) {
         fs::read_link(path).ok()
     } else {
         None
@@ -4319,9 +4324,12 @@ fn tree_file_changes(
     for rel in all_paths {
         match (files_a.get(rel), files_b.get(rel)) {
             (Some(path_a), Some(path_b)) => {
-                // why: a broken symlink has no bytes: it is equal to another broken
+                // why: an unfollowed link has no bytes: it is equal to another such
                 // link with the same link text, and to nothing else (TRDD-DTRI819U).
-                let equal = match (broken_link_target(path_a), broken_link_target(path_b)) {
+                let equal = match (
+                    unfollowed_link_target(path_a),
+                    unfollowed_link_target(path_b),
+                ) {
                     (None, None) => file_bytes_equal(path_a, path_b).unwrap_or(false),
                     (Some(link_a), Some(link_b)) => link_a == link_b,
                     _ => false,

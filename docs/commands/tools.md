@@ -233,7 +233,9 @@ layout. A file directly in the root folder belongs to no layer.
 
 Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
 `.tldr`, `__pycache__`, `.DS_Store`) are ignored. A symlinked folder is followed, except a link
-back to itself or to a folder above it. A broken symlink is compared by the path it points to.
+back to itself or to a folder above it. That link, and a broken symlink, are compared by the path
+they point to. When files fall back differently, `fallback_granularity` lists each value used, for
+example `line,token`.
 
 **Example:**
 ```bash
