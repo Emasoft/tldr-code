@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::tokenizer::Tokenizer;
-use crate::search::text::is_search_skip_dir;
+use crate::search::text::{is_named_root_file, is_search_skip_dir, named_file_is_binary};
 use crate::types::Language;
 use crate::TldrResult;
 
@@ -302,7 +302,24 @@ impl Bm25Index {
     /// * `root` - Root directory to index
     /// * `language` - Language to filter by (only index files of this language)
     pub fn from_project(root: &Path, language: Language) -> TldrResult<Self> {
+        Self::from_project_with_skips(root, language).map(|(index, _)| index)
+    }
+
+    /// Like [`Bm25Index::from_project`], but also returns one
+    /// `Skipped <path>: <reason>` line for a FILE named as `root` that could not
+    /// be indexed (binary content, unreadable, not valid UTF-8), so the caller can
+    /// say so instead of reporting an empty answer.
+    ///
+    /// why (TRDD-J67Z5SR9): a file named as the search root is indexed whatever
+    /// its extension, as `text::search` does for `--regex`; the language only
+    /// filters the files of a DIRECTORY root, whose walk is unchanged (and which
+    /// never adds a skip line).
+    pub fn from_project_with_skips(
+        root: &Path,
+        language: Language,
+    ) -> TldrResult<(Self, Vec<String>)> {
         let mut index = Self::default();
+        let mut skips: Vec<String> = Vec::new();
         let extensions: HashSet<&str> = language.extensions().iter().copied().collect();
 
         // walk-determinism-v2 (T5 ripple of 1491e826): sort by full path so
@@ -345,33 +362,67 @@ impl Bm25Index {
                 continue;
             }
 
-            // Check extension
-            let ext = path
-                .extension()
-                .and_then(|e| e.to_str())
-                .map(|e| format!(".{}", e));
-
-            if let Some(ext) = &ext {
-                if !extensions.contains(ext.as_str()) {
+            // why (TRDD-J67Z5SR9): a file the user NAMED as the root is indexed
+            // regardless of its extension, unless it is binary (then the skip is
+            // reported, as `--regex` does). Only files found by walking a
+            // directory are filtered by the language's extensions.
+            let named_root = is_named_root_file(&entry);
+            if named_root {
+                if named_file_is_binary(path) {
+                    skips.push(crate::fs::skipped_file_warning(
+                        &dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+                        "binary file",
+                    ));
                     continue;
                 }
             } else {
-                continue;
+                // Check extension
+                let ext = path
+                    .extension()
+                    .and_then(|e| e.to_str())
+                    .map(|e| format!(".{}", e));
+
+                if let Some(ext) = &ext {
+                    if !extensions.contains(ext.as_str()) {
+                        continue;
+                    }
+                } else {
+                    continue;
+                }
             }
 
             // Read and index file
-            if let Ok(content) = fs::read_to_string(path) {
-                let relative = path
-                    .strip_prefix(root)
-                    .unwrap_or(path)
-                    .to_string_lossy()
-                    .to_string();
+            match fs::read_to_string(path) {
+                Ok(content) => {
+                    let relative = path
+                        .strip_prefix(root)
+                        .unwrap_or(path)
+                        .to_string_lossy()
+                        .to_string();
 
-                index.add_document(&relative, &content);
+                    index.add_document(&relative, &content);
+                }
+                // A walked file that cannot be read stays unreported (directory
+                // searches do not change); the named file was asked for, so its
+                // skip is reported. Invalid UTF-8 and a permission error carry the
+                // reasons `--regex` gives; any other read error is reported with the
+                // OS message (`--regex` fails the whole run on those).
+                Err(e) if named_root => {
+                    let reason = match e.kind() {
+                        std::io::ErrorKind::InvalidData => "not valid UTF-8".to_string(),
+                        std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
+                        _ => e.to_string(),
+                    };
+                    skips.push(crate::fs::skipped_file_warning(
+                        &dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
+                        reason,
+                    ));
+                }
+                Err(_) => {}
             }
         }
 
-        Ok(index)
+        Ok((index, skips))
     }
 
     /// Get the number of documents in the index

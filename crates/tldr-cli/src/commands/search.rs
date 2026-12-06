@@ -55,6 +55,10 @@ pub struct SmartSearchArgs {
     /// Without it, `--regex` on a directory searches every supported language;
     /// BM25 and `--hybrid` use the language auto-detected from the directory
     /// (Python when none is detected). One language per run (not repeatable).
+    /// A single file named as the path is searched in every mode whatever its
+    /// extension (a binary one is reported as skipped, with its reason); without
+    /// `--lang` its language comes from its extension, else from its content (the
+    /// shebang of an extensionless script), else it is plain text.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -106,7 +110,8 @@ impl SmartSearchArgs {
         // formats languages via `is_project_language_signal`, so a lone
         // `data.json` would otherwise fall through to Python and the BM25
         // index (which filters by `language.extensions()`) would silently
-        // skip the file. For an unrecognized single file, use Language::Text
+        // skip the file. For an unrecognized single file, use its content
+        // (shebang), else Language::Text
         // (never the parent directory: issues 25, 27, 33); a directory root
         // uses its dominant language, then the historical Python default.
         let language = self.lang.unwrap_or_else(|| {
@@ -115,8 +120,19 @@ impl SmartSearchArgs {
                 // `from_directory(parent)`: that walks the whole parent dir (for
                 // `~/.zshrc` that is `$HOME`, the issue-33 stall). A file named as
                 // the search root bypasses the extension filter in tldr-core, so
-                // Text is enough here.
-                Language::from_path(&self.path).unwrap_or(Language::Text)
+                // Text is enough for one whose content names no language.
+                //
+                // why (TRDD-J67Z5SR9): an extensionless script (`#!/usr/bin/env
+                // python3`) is classified by its content (shebang) through the one
+                // single-file resolver, so it gets function cards, not one module
+                // card. Binary content, an unsupported shebang and a container the
+                // resolver leaves open (`Err` or `Ok(None)`) stay Text; a binary file
+                // is then reported as skipped by the search itself. One bounded
+                // read (64 KiB) of this file, never of its folder.
+                tldr_core::resolve_target_language(&self.path)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(Language::Text)
             } else {
                 Language::from_directory(&self.path).unwrap_or(Language::Python)
             }

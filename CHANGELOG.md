@@ -911,6 +911,28 @@
   stay exact with CRLF and non-UTF-8 bytes. `tldr structure` on such a `.log` reports the same
   per-line entries.
 
+- **`tldr definition` follows imports, finds TypeScript types and never walks home**
+  (definition-fixes-v1, issues #17, #20, #21, #26; TRDD-PF1Z7QBY, TRDD-61VYK9FN, TRDD-VE44AUAJ,
+  TRDD-N2MD629N; `crates/tldr-cli/src/commands/remaining/definition.rs`).
+  - JavaScript and TypeScript relative imports and `export ... from` chains are followed to the
+    defining file, with or without a project root; Python relative imports too when there is no
+    root. Before, a lookup with no project marker stopped at the import line. An answer that is
+    still only the import line carries `"import_only": true` (additive, omitted otherwise), names
+    its source in `symbol.module`, and text mode says so. Not followed: package names, tsconfig
+    path aliases, namespace imports (`import * as ns`).
+  - TypeScript `type` aliases, interfaces and enums are found (an enum has `kind` `type`).
+  - An auto-detected root that is `/`, the home folder or a system temp folder is not walked;
+    the file and its imports still answer, and an explicit `--project` is always honoured. Text
+    mode prints the root on stderr. A relative FILE now finds a marker above the current folder.
+  - `tldr definition NAME DIR` still exits 2, and now shows the by-name form.
+
+- **`tldr search` searches a named file whatever its extension, in every mode**
+  (search-named-file-v1, TRDD-J67Z5SR9, `crates/tldr-core/src/search/bm25.rs`,
+  `crates/tldr-core/src/search/enriched.rs`, `crates/tldr-cli/src/commands/search.rs`). BM25 and
+  `--hybrid` answered "0 results" with exit 0 for a named file with an unmapped extension; they
+  now search it, as `--regex` does. A named file that is binary or unreadable is reported in
+  `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
+  it gets function cards. Directory searches are unchanged.
 - **`tldr whatbreaks <file>` no longer scans the home folder, a temp folder or `/` whole**
   (whatbreaks-broad-root-v1, TRDD-3PPUWCSL, `crates/tldr-cli/src/commands/whatbreaks.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`). With no PATH, a file outside the current

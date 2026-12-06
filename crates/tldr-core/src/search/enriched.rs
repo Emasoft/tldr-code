@@ -20,7 +20,7 @@ use serde::{Deserialize, Serialize};
 use super::bm25::{Bm25Index, Bm25Result};
 use super::text::{self, SearchMatch};
 use super::tokenizer::Tokenizer;
-use crate::ast::parser::parse_file;
+use crate::ast::parser::parse_file_with_lang;
 use crate::types::{CodeStructure, DefinitionInfo, Language};
 use crate::TldrResult;
 
@@ -890,7 +890,7 @@ fn process_file_results(
             })
             .collect()
     } else {
-        match extract_structure_entries(&abs_path, language) {
+        match extract_structure_entries(&abs_path, language, rel_path.as_os_str().is_empty()) {
             Ok(entries) => entries,
             Err(_) => {
                 // If parsing fails, create file-level entries
@@ -1307,7 +1307,10 @@ pub fn search_with_inner(
                 }
                 None => {
                     // Build fresh index
-                    let index = Bm25Index::from_project(root, language)?;
+                    // why (TRDD-J67Z5SR9): a named file that cannot be indexed (binary,
+                    // unreadable) is reported in `warnings`, not as a bare empty answer.
+                    let (index, bm25_skips) = Bm25Index::from_project_with_skips(root, language)?;
+                    let (bm25_warnings, bm25_skipped) = text::cap_skip_warnings(bm25_skips);
                     let total = index.document_count();
                     if index.is_empty() {
                         return Ok(EnrichedSearchReport {
@@ -1320,8 +1323,8 @@ pub fn search_with_inner(
                             } else {
                                 "bm25+structure".to_string()
                             },
-                            warnings: Vec::new(),
-                            files_skipped: 0,
+                            warnings: bm25_warnings,
+                            files_skipped: bm25_skipped,
                             languages_searched: Vec::new(),
                             ..Default::default()
                         });
@@ -1391,7 +1394,10 @@ pub fn search_with_inner(
                     (found, total, capped)
                 }
                 None => {
-                    let index = Bm25Index::from_project(root, language)?;
+                    // why (TRDD-J67Z5SR9): a named file that cannot be indexed (binary,
+                    // unreadable) is reported in `warnings`, not as a bare empty answer.
+                    let (index, bm25_skips) = Bm25Index::from_project_with_skips(root, language)?;
+                    let (bm25_warnings, bm25_skipped) = text::cap_skip_warnings(bm25_skips);
                     let total = index.document_count();
                     if index.is_empty() {
                         return Ok(EnrichedSearchReport {
@@ -1400,8 +1406,8 @@ pub fn search_with_inner(
                             total_results: 0,
                             total_files_searched: 0,
                             search_mode: "hybrid(bm25+regex)".to_string(),
-                            warnings: Vec::new(),
-                            files_skipped: 0,
+                            warnings: bm25_warnings,
+                            files_skipped: bm25_skipped,
                             languages_searched: Vec::new(),
                             ..Default::default()
                         });
@@ -1606,7 +1612,8 @@ pub fn search_with_inner(
                         })
                         .unwrap_or_default()
                 } else {
-                    extract_structure_entries(&abs_path, language).unwrap_or_default()
+                    extract_structure_entries(&abs_path, language, rel_path.as_os_str().is_empty())
+                        .unwrap_or_default()
                 };
 
                 for entry in entries {
@@ -1795,8 +1802,27 @@ pub fn search_with_inner(
 
 /// Extract structure entries (functions, classes, structs, methods) from a file
 /// using tree-sitter parsing.
-fn extract_structure_entries(path: &Path, language: Language) -> TldrResult<Vec<StructureEntry>> {
-    let (tree, source, _) = parse_file(path)?;
+///
+/// `named_root` is true when `path` is the file the user NAMED as the search root
+/// (the single-file document id is the empty relative path).
+fn extract_structure_entries(
+    path: &Path,
+    language: Language,
+    named_root: bool,
+) -> TldrResult<Vec<StructureEntry>> {
+    // why (TRDD-J67Z5SR9): a named file whose extension names no language (an
+    // extensionless script, classified by its shebang in the CLI) would not parse
+    // at all from its path, so it got one module card. Hand the search language to
+    // the parser as a hint for THAT file only. Never for a file found by walking a
+    // directory: a directory search holds files of several languages and the
+    // language is the directory's, not theirs. `Text` has no grammar to hint.
+    let lang_hint =
+        if named_root && Language::from_path(path).is_none() && language != Language::Text {
+            Some(language)
+        } else {
+            None
+        };
+    let (tree, source, _) = parse_file_with_lang(path, lang_hint)?;
     let root_node = tree.root_node();
     let mut entries = Vec::new();
 
@@ -2196,7 +2222,7 @@ fn callgraph_scope(cards: &[EnrichedResult], root: &Path, language: Language) ->
 enum CallgraphOutcome {
     /// The graph was built (or read from a cache) and the covered cards enriched.
     Built,
-    /// No card qualified, so no graph was built.
+    /// No graph was built: no card qualified, or the search root is a single file.
     NoCandidates,
     /// A needed build failed; the message is the builder's error.
     Failed(String),
@@ -2796,7 +2822,8 @@ def parse_json(text):
     #[test]
     fn test_extract_structure_entries_finds_functions() {
         let (_dir, root) = create_test_project();
-        let entries = extract_structure_entries(&root.join("auth.py"), Language::Python).unwrap();
+        let entries =
+            extract_structure_entries(&root.join("auth.py"), Language::Python, false).unwrap();
 
         let func_names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
         assert!(
@@ -2814,7 +2841,8 @@ def parse_json(text):
     #[test]
     fn test_extract_structure_entries_finds_classes() {
         let (_dir, root) = create_test_project();
-        let entries = extract_structure_entries(&root.join("auth.py"), Language::Python).unwrap();
+        let entries =
+            extract_structure_entries(&root.join("auth.py"), Language::Python, false).unwrap();
 
         let class_names: Vec<&str> = entries
             .iter()
@@ -2831,7 +2859,8 @@ def parse_json(text):
     #[test]
     fn test_extract_structure_entries_has_line_ranges() {
         let (_dir, root) = create_test_project();
-        let entries = extract_structure_entries(&root.join("auth.py"), Language::Python).unwrap();
+        let entries =
+            extract_structure_entries(&root.join("auth.py"), Language::Python, false).unwrap();
 
         for entry in &entries {
             assert!(entry.line_start > 0, "Line start should be 1-indexed");
@@ -2846,7 +2875,8 @@ def parse_json(text):
     #[test]
     fn test_extract_structure_entries_has_signatures() {
         let (_dir, root) = create_test_project();
-        let entries = extract_structure_entries(&root.join("auth.py"), Language::Python).unwrap();
+        let entries =
+            extract_structure_entries(&root.join("auth.py"), Language::Python, false).unwrap();
 
         let verify = entries
             .iter()
