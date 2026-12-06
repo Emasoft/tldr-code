@@ -276,6 +276,10 @@ pub fn apply_type_resolution(file_ir: &mut FileIR, source: &str, language: Langu
             | Language::Ocaml
     );
 
+    // Receiver searches over this source share one cache for the whole file
+    // (TRDD-09L9RYLR); dropped when this function returns.
+    let _scan_scope = super::type_resolver::ScanScope::enter(source);
+
     // FM-10 fix: borrow var_types immutably alongside mutable calls borrow
     let (funcs, classes, var_types, calls) = (
         &file_ir.funcs,
@@ -1516,10 +1520,12 @@ fn resolve_local_fuzzy_match(
         return None;
     }
 
-    let local_matches: Vec<_> = func_index
-        .iter()
-        .filter(|((_module, func_name), entry)| {
-            if *func_name != bare_target || entry.file_path != current_file {
+    // By-name lookup (TRDD-09L9RYLR): the same candidate set as filtering
+    // every entry of the index on its name, in the same unspecified order.
+    let local_matches: Vec<&FuncEntry> = func_index
+        .find_by_name(bare_target)
+        .filter(|entry| {
+            if entry.file_path != current_file {
                 return false;
             }
             if let Some(type_name) = type_filter {
@@ -1532,7 +1538,13 @@ fn resolve_local_fuzzy_match(
         .collect();
 
     if local_matches.len() == 1 || (type_filter.is_some() && !local_matches.is_empty()) {
-        let (_, entry) = local_matches[0];
+        // With a receiver type and several candidates the old code took the
+        // first one in hash-map order, an unspecified one. Take the lowest
+        // (line, class) so the answer no longer depends on the map.
+        let entry = local_matches
+            .iter()
+            .min_by(|a, b| (a.line, &a.class_name).cmp(&(b.line, &b.class_name)))
+            .copied()?;
         return Some(ResolvedTarget {
             file: entry.file_path.clone(),
             name: bare_target.to_string(),
@@ -1690,17 +1702,22 @@ fn resolve_type_aware_fallback(
             }
         }
     }
-
-    for ((_module, func_name), entry) in func_index.iter() {
-        if func_name == bare_target && entry.class_name.as_deref() == Some(type_name) {
-            return Some(ResolvedTarget {
-                file: entry.file_path.clone(),
-                name: bare_target.to_string(),
-                line: Some(entry.line),
-                is_method: true,
-                class_name: Some(type_name.to_string()),
-            });
-        }
+    // By-name lookup (TRDD-09L9RYLR). Several entries can match (module
+    // aliases of one function, or one class name in two files); the old scan
+    // took the first in hash-map order, an unspecified one. Take the lowest
+    // (file, line) so the answer no longer depends on the map.
+    let entry = func_index
+        .find_by_name(bare_target)
+        .filter(|entry| entry.class_name.as_deref() == Some(type_name))
+        .min_by(|a, b| (&a.file_path, a.line).cmp(&(&b.file_path, b.line)));
+    if let Some(entry) = entry {
+        return Some(ResolvedTarget {
+            file: entry.file_path.clone(),
+            name: bare_target.to_string(),
+            line: Some(entry.line),
+            is_method: true,
+            class_name: Some(type_name.to_string()),
+        });
     }
     None
 }

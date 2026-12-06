@@ -444,64 +444,94 @@ impl ClassEntry {
 /// ```
 #[derive(Debug, Default)]
 pub struct FuncIndex {
-    /// Maps (module_path, func_name) -> FuncEntry
-    entries: HashMap<(String, String), FuncEntry>,
+    /// Maps func_name -> (module_path -> FuncEntry). Keyed by name first so
+    /// that the by-name fallbacks of call resolution (find_by_name, run for
+    /// every unresolved call) look one name up instead of scanning every
+    /// entry of the project (TRDD-09L9RYLR). Iteration order over a map is
+    /// unspecified, as it was for the single flat map this replaces.
+    by_name: HashMap<String, HashMap<String, FuncEntry>>,
+    /// Every module key that has at least one entry, kept so that per-file passes
+    /// (Go import matching) need not walk all entries to learn the module names.
+    modules: std::collections::HashSet<String>,
+    /// Number of (module, name) entries.
+    len: usize,
 }
 
 impl FuncIndex {
     /// Creates a new empty function index.
     pub fn new() -> Self {
-        Self {
-            entries: HashMap::new(),
-        }
+        Self::default()
     }
 
     /// Creates a function index with pre-allocated capacity.
     pub fn with_capacity(capacity: usize) -> Self {
         Self {
-            entries: HashMap::with_capacity(capacity),
+            by_name: HashMap::with_capacity(capacity),
+            modules: std::collections::HashSet::new(),
+            len: 0,
         }
     }
 
-    /// Inserts a function entry.
+    /// Inserts a function entry. An entry with the same (module, name)
+    /// replaces the previous one.
     pub fn insert(
         &mut self,
         module: impl Into<String>,
         func_name: impl Into<String>,
         entry: FuncEntry,
     ) {
-        self.entries
-            .insert((module.into(), func_name.into()), entry);
+        let module = module.into();
+        if !self.modules.contains(&module) {
+            self.modules.insert(module.clone());
+        }
+        let previous = self
+            .by_name
+            .entry(func_name.into())
+            .or_default()
+            .insert(module, entry);
+        if previous.is_none() {
+            self.len += 1;
+        }
+    }
+
+    /// Every module key with at least one entry, in unspecified order.
+    pub fn module_keys(&self) -> impl Iterator<Item = &str> {
+        self.modules.iter().map(|m| m.as_str())
     }
 
     /// Looks up a function by module and name.
     pub fn get(&self, module: &str, func_name: &str) -> Option<&FuncEntry> {
-        self.entries
-            .get(&(module.to_string(), func_name.to_string()))
+        self.by_name.get(func_name)?.get(module)
     }
 
     /// Returns the number of entries in the index.
     pub fn len(&self) -> usize {
-        self.entries.len()
+        self.len
     }
 
     /// Returns true if the index is empty.
     pub fn is_empty(&self) -> bool {
-        self.entries.is_empty()
+        self.len == 0
     }
 
     /// Merges another FuncIndex into this one.
     ///
     /// Used to combine results from parallel processing.
     pub fn merge(&mut self, other: FuncIndex) {
-        self.entries.extend(other.entries);
+        for (func_name, modules) in other.by_name {
+            for (module, entry) in modules {
+                self.insert(module, func_name.clone(), entry);
+            }
+        }
     }
 
     /// Returns an iterator over all entries.
     pub fn iter(&self) -> impl Iterator<Item = ((&str, &str), &FuncEntry)> {
-        self.entries
-            .iter()
-            .map(|((m, f), e)| ((m.as_str(), f.as_str()), e))
+        self.by_name.iter().flat_map(|(f, modules)| {
+            modules
+                .iter()
+                .map(move |(m, e)| ((m.as_str(), f.as_str()), e))
+        })
     }
 
     /// Finds all entries matching a given function name across all modules.
@@ -510,17 +540,16 @@ impl FuncIndex {
         &'a self,
         func_name: &'a str,
     ) -> impl Iterator<Item = &'a FuncEntry> + 'a {
-        self.entries
-            .iter()
-            .filter(move |((_m, f), _)| f.as_str() == func_name)
-            .map(|(_, e)| e)
+        self.by_name
+            .get(func_name)
+            .into_iter()
+            .flat_map(|modules| modules.values())
     }
 
     /// Convert to path map for TypeAwareCallResolver compatibility.
     pub fn to_path_map(&self) -> std::collections::HashMap<(String, String), std::path::PathBuf> {
-        self.entries
-            .iter()
-            .map(|((m, f), e)| ((m.clone(), f.clone()), e.file_path.clone()))
+        self.iter()
+            .map(|((m, f), e)| ((m.to_string(), f.to_string()), e.file_path.clone()))
             .collect()
     }
 }

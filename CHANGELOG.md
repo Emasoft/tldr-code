@@ -970,6 +970,11 @@
   - The MCP tools and daemon routes that scan for vulnerabilities count an unreadable subfolder as one
     skipped entry and name it. The `vuln` and `secure` commands still do not.
   - An unknown `vuln_type` is an error in MCP and the daemon; it used to mean no filter.
+- **Call graphs build much faster** (callgraph-index-v1, TRDD-09L9RYLR,
+  `crates/tldr-core/src/callgraph/`). Each unresolved call used to scan every function of the
+  project, and each Go file rebuilt the list of all modules. In debug builds a Python tree took 6 s
+  instead of 25 s. `tldr calls` output is byte-identical on six trees. When several functions match
+  an ambiguous call, the pick no longer changes from run to run in two of the lookups.
 - **Faster call graphs, and `whatbreaks FILE` no longer builds one it does not use**
   (`crates/tldr-core/src/callgraph/type_resolver.rs`, `crates/tldr-core/src/analysis/whatbreaks.rs`).
   Every method call made the builder split and rescan its whole file; it now searches backward for

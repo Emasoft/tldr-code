@@ -280,6 +280,107 @@ fn extract_class_name(line: &str) -> Option<String> {
     }
 }
 
+/// Per-file search cache for [`lines_before_containing`] (TRDD-09L9RYLR).
+///
+/// why: even one backward substring search per call is quadratic in file size on a big
+/// file with many calls (the search re-reads the prefix every time, and so does finding
+/// the line, and the failed searches are the slowest). Within a [`ScanScope`] the
+/// positions of every newline and of every needle used twice are computed once, and each
+/// call is a binary search. Answers are the same as the plain search (see the test
+/// lines_before_containing_equals_a_plain_backward_scan).
+struct ScanCache {
+    /// Identity of the source the cache belongs to: pointer and length of the borrowed
+    /// text, valid only while the scope that created it is alive.
+    ptr: usize,
+    len: usize,
+    /// Byte offset of every newline, built on first use.
+    newlines: Option<Vec<usize>>,
+    /// needle -> None after the first request (answered by a plain search, so a needle
+    /// used once costs what it did before); Some(start of every match) from the second.
+    needles: std::collections::HashMap<String, Option<Vec<usize>>>,
+}
+
+thread_local! {
+    static SCAN_CACHE: std::cell::RefCell<Option<ScanCache>> = const { std::cell::RefCell::new(None) };
+}
+
+/// While alive, the receiver searches over `source` on this thread use a [`ScanCache`].
+/// Not nestable (the inner drop clears the cache); the resolvers never nest.
+pub(crate) struct ScanScope(());
+
+impl ScanScope {
+    pub(crate) fn enter(source: &str) -> Self {
+        SCAN_CACHE.with(|cell| {
+            *cell.borrow_mut() = Some(ScanCache {
+                ptr: source.as_ptr() as usize,
+                len: source.len(),
+                newlines: None,
+                needles: std::collections::HashMap::new(),
+            });
+        });
+        ScanScope(())
+    }
+}
+
+impl Drop for ScanScope {
+    fn drop(&mut self) {
+        SCAN_CACHE.with(|cell| *cell.borrow_mut() = None);
+    }
+}
+
+/// Byte offset of the (0-based) `nth` newline of `source`, like
+/// `source.match_indices('\n').nth(nth)`.
+fn nth_newline(source: &str, nth: usize) -> Option<usize> {
+    SCAN_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(cache) = guard.as_mut() {
+            if cache.ptr == source.as_ptr() as usize && cache.len == source.len() {
+                let newlines = cache.newlines.get_or_insert_with(|| {
+                    source
+                        .match_indices('\n')
+                        .map(|(offset, _)| offset)
+                        .collect()
+                });
+                return newlines.get(nth).copied();
+            }
+        }
+        source
+            .match_indices('\n')
+            .nth(nth)
+            .map(|(offset, _)| offset)
+    })
+}
+
+/// Start of the last match of `needle` inside `source[..head_len]` (the match must lie
+/// entirely inside), like `source[..head_len].rfind(needle)`. Matches are only used to
+/// find their line, so a cached list of non-overlapping matches gives the same line.
+fn rfind_needle(source: &str, head_len: usize, needle: &str) -> Option<usize> {
+    SCAN_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(cache) = guard.as_mut() {
+            if cache.ptr == source.as_ptr() as usize
+                && cache.len == source.len()
+                && !needle.is_empty()
+                && !needle.contains('\n')
+            {
+                match cache.needles.get_mut(needle) {
+                    None => {
+                        cache.needles.insert(needle.to_string(), None);
+                    }
+                    Some(slot) => {
+                        let positions = slot.get_or_insert_with(|| {
+                            source.match_indices(needle).map(|(at, _)| at).collect()
+                        });
+                        let fit = positions.partition_point(|at| at + needle.len() <= head_len);
+                        return fit.checked_sub(1).map(|last| positions[last]);
+                    }
+                }
+            }
+        }
+        source[..head_len].rfind(needle)
+    })
+}
+
 /// The lines of `source` from line `call_line` (1-indexed; clamped to the last line) up to
 /// line 1, nearest first, that contain `needle`; every line when `needle` is empty.
 ///
@@ -295,13 +396,13 @@ fn lines_before_containing<'a>(
     let mut head = call_line
         .checked_sub(1)
         .filter(|_| !source.is_empty())
-        .map(|skip| match source.match_indices('\n').nth(skip as usize) {
-            Some((newline, _)) => &source[..newline],
+        .map(|skip| match nth_newline(source, skip as usize) {
+            Some(newline) => &source[..newline],
             None => source.strip_suffix('\n').unwrap_or(source),
         });
     std::iter::from_fn(move || {
         let text = head?;
-        let Some(hit) = text.rfind(needle) else {
+        let Some(hit) = rfind_needle(source, text.len(), needle) else {
             head = None;
             return None;
         };
@@ -1499,23 +1600,47 @@ mod tests {
             "a x\r\nb\r\nx c\r",
             "\n\nx\n\n",
             "é x\n日本 x\nend x",
+            "x x x\nxx\nxxx x\n",
         ];
-        for source in sources {
-            let lines: Vec<&str> = source.lines().collect();
-            for needle in ["", "x", "x x", "é", "absent"] {
-                for call_line in 0..8u32 {
-                    let expected: Vec<&str> = lines
-                        .iter()
-                        .take(call_line as usize)
-                        .rev()
-                        .copied()
-                        .filter(|line| line.contains(needle))
-                        .collect();
-                    let got: Vec<&str> =
-                        lines_before_containing(source, call_line, needle).collect();
-                    assert_eq!(got, expected, "{source:?} {needle:?} {call_line}");
+        // Without a cache, and inside a ScanScope (TRDD-09L9RYLR) where every query is
+        // asked three times so the first (plain) and later (cached) answers are both
+        // checked.
+        for scoped in [false, true] {
+            for source in sources {
+                let _scope = scoped.then(|| ScanScope::enter(source));
+                let lines: Vec<&str> = source.lines().collect();
+                for needle in ["", "x", "x x", "xx", "é", "absent"] {
+                    for call_line in 0..8u32 {
+                        let expected: Vec<&str> = lines
+                            .iter()
+                            .take(call_line as usize)
+                            .rev()
+                            .copied()
+                            .filter(|line| line.contains(needle))
+                            .collect();
+                        for round in 0..3 {
+                            let got: Vec<&str> =
+                                lines_before_containing(source, call_line, needle).collect();
+                            assert_eq!(
+                                got, expected,
+                                "{source:?} {needle:?} {call_line} scoped={scoped} round={round}"
+                            );
+                        }
+                    }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn scan_scope_ignores_another_source() {
+        // A search over a source that is not the scoped one must not use its cache.
+        let scoped = "a x\nb\n";
+        let other = "x\nx\nx\n";
+        let _scope = ScanScope::enter(scoped);
+        for _ in 0..3 {
+            let got: Vec<&str> = lines_before_containing(other, 3, "x").collect();
+            assert_eq!(got, vec!["x", "x", "x"]);
         }
     }
 

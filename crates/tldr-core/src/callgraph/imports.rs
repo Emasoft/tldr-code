@@ -252,7 +252,8 @@ pub fn augment_go_module_imports(
     func_index: &FuncIndex,
 ) {
     // Collect all unique module keys from func_index for matching
-    let known_modules: HashSet<&str> = func_index.iter().map(|((module, _), _)| module).collect();
+    // The index keeps its module keys, so this does not walk every function per file.
+    let known_modules: HashSet<&str> = func_index.module_keys().collect();
 
     for import_def in imports {
         let module_path = &import_def.module;
