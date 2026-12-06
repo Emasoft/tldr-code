@@ -606,7 +606,7 @@ pub fn compute_dominance_frontier(
 /// 1. Initialize IDF = {} and worklist with input blocks
 /// 2. While worklist not empty:
 ///    - Pop block b
-///    - For each y in DF[b]:
+///    - For each y in DF\[b\]:
 ///      - If y not in IDF, add to IDF and worklist
 /// 3. Return IDF
 ///

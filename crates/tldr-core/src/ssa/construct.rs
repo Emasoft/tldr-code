@@ -214,7 +214,7 @@ pub fn construct_semi_pruned_ssa_with_statements(
 /// # Algorithm
 /// During phi placement:
 ///   For phi at block b for variable v:
-///     Only insert if v is in LiveIn[b]
+///     Only insert if v is in LiveIn\[b\]
 pub fn construct_pruned_ssa(
     cfg: &CfgInfo,
     dfg: &DfgInfo,

@@ -1870,8 +1870,8 @@ pub fn extract_expressions_full_with_lang(
 /// 1. Extract expressions from DFG (Phase 2)
 /// 2. Initialize: entry = {}, others = ALL_EXPRS (optimistic for MUST)
 /// 3. Iterate until fixpoint:
-///    - avail_in[b] = intersection(avail_out[p] for p in preds[b])
-///    - avail_out[b] = gen[b] | (avail_in[b] - killed[b])
+///    - avail_in\[b\] = intersection(avail_out\[p\] for p in preds\[b\])
+///    - avail_out\[b\] = gen\[b\] | (avail_in\[b\] - killed\[b\])
 /// 4. Return AvailableExprsInfo
 ///
 /// # Arguments

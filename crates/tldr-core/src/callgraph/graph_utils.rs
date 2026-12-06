@@ -2,8 +2,8 @@
 //!
 //! This module provides shared graph infrastructure used by analysis commands:
 //!
-//! - `build_reverse_graph`: Build callee -> [callers] mapping
-//! - `build_forward_graph`: Build caller -> [callees] mapping
+//! - `build_reverse_graph`: Build callee -> \[callers\] mapping
+//! - `build_forward_graph`: Build caller -> \[callees\] mapping
 //! - `collect_nodes`: Extract all unique function references
 //!
 //! # Example
@@ -24,7 +24,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::types::{FunctionRef, ProjectCallGraph};
 
-/// Build reverse graph: callee -> [callers]
+/// Build reverse graph: callee -> \[callers\]
 ///
 /// For each function, returns the list of functions that call it.
 /// This is useful for impact analysis ("who calls this function?").
@@ -49,7 +49,7 @@ pub fn build_reverse_graph(
     reverse
 }
 
-/// Build forward graph: caller -> [callees]
+/// Build forward graph: caller -> \[callees\]
 ///
 /// For each function, returns the list of functions it calls.
 /// This is useful for hubs analysis (out-degree) and PageRank computation.

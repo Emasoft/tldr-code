@@ -2375,7 +2375,7 @@ pub fn format_similarity_text(report: &tldr_core::analysis::SimilarityReport) ->
 /// - Azure DevOps
 /// - Many CI/CD systems
 ///
-/// Reference: https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html
+/// Reference: <https://docs.oasis-open.org/sarif/sarif/v2.1.0/sarif-v2.1.0.html>
 pub mod sarif {
     use serde::Serialize;
     use std::path::Path;

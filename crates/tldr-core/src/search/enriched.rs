@@ -248,9 +248,9 @@ impl Default for EnrichedSearchOptions {
 /// Pre-built forward/reverse lookup maps from a call graph cache.
 #[derive(Debug, Clone)]
 pub struct CallGraphLookup {
-    /// Caller function name -> Vec<callee function names>
+    /// Caller function name -> `Vec<callee function names>`
     pub forward: HashMap<String, Vec<String>>,
-    /// Callee function name -> Vec<caller function names>
+    /// Callee function name -> `Vec<caller function names>`
     pub reverse: HashMap<String, Vec<String>>,
 }
 

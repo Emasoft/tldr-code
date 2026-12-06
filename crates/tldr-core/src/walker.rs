@@ -127,7 +127,7 @@ const JS_TS_PRESERVED_DIRS: &[&str] = &["build", "dist", "out", "bin", "obj"];
 /// - optional max depth
 /// - optional extension allow-list
 /// - optional language hint that relaxes the JS/TS-friendly subset
-///   ([`JS_TS_PRESERVED_DIRS`]) when set to `Language::JavaScript` or
+///   (`JS_TS_PRESERVED_DIRS`) when set to `Language::JavaScript` or
 ///   `Language::TypeScript`
 pub struct ProjectWalker {
     root: PathBuf,
@@ -153,7 +153,7 @@ impl ProjectWalker {
 
     /// Tell the walker which language it is being run for. When set to
     /// `Language::JavaScript` or `Language::TypeScript`, the walker stops
-    /// auto-excluding [`JS_TS_PRESERVED_DIRS`] (`build`, `dist`, `out`,
+    /// auto-excluding `JS_TS_PRESERVED_DIRS` (`build`, `dist`, `out`,
     /// `bin`, `obj`) — JS/TS projects routinely keep authored source under
     /// these names. For all other languages the hint is a no-op (the
     /// default exclusion list applies).
@@ -173,7 +173,7 @@ impl ProjectWalker {
     ///
     /// Use when a command explicitly needs to scan vendored code
     /// (e.g. `node_modules`, `target`). `.gitignore` is still honored
-    /// unless [`ProjectWalker::respect_gitignore(false)`] is also set.
+    /// unless `ProjectWalker::respect_gitignore(false)` is also set.
     pub fn no_default_ignore(mut self) -> Self {
         self.default_ignore = false;
         self

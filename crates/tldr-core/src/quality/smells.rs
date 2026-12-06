@@ -1637,7 +1637,7 @@ pub fn detect_message_chains(source: &str, language: &str) -> Vec<SmellFinding> 
 /// Path-aware variant of [`detect_message_chains`].
 ///
 /// This is the critical path for VAL-004: on JSX files the TS grammar
-/// produces an error-laden AST that sends [`find_message_chains`] into
+/// produces an error-laden AST that sends `find_message_chains` into
 /// pathological, near-exponential traversal. Threading the path through
 /// so the TSX grammar is picked keeps the detector linear.
 pub fn detect_message_chains_with_path(

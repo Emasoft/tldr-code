@@ -1034,7 +1034,7 @@ pub(crate) fn get_file_churn_detailed(
 /// * `file_stats` - Pre-computed file churn data (used to count files_touched per author)
 ///
 /// # Returns
-/// Vec<AuthorStats> sorted by commits descending
+/// `Vec<AuthorStats>` sorted by commits descending
 ///
 /// # Git Commands
 ///

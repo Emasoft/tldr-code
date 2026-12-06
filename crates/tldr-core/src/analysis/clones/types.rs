@@ -928,7 +928,7 @@ pub fn classify_clone_type(similarity: f64) -> CloneType {
 ///
 /// Dice = 2 * |A intersect B| / (|A| + |B|)
 ///
-/// For multisets (bags of tokens), intersection is sum of min(count_A[t], count_B[t])
+/// For multisets (bags of tokens), intersection is sum of min(count_A\[t\], count_B\[t\])
 /// for each unique token t.
 ///
 /// # Arguments

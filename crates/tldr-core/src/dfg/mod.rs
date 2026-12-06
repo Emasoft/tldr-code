@@ -26,8 +26,8 @@
 //!
 //! ## Reaching Definitions
 //! Classic dataflow analysis using iterative algorithm:
-//! - IN[B] = union of OUT[P] for all predecessors P of B
-//! - OUT[B] = GEN[B] union (IN[B] - KILL[B])
+//! - IN\[B\] = union of OUT\[P\] for all predecessors P of B
+//! - OUT\[B\] = GEN\[B\] union (IN\[B\] - KILL\[B\])
 //! - Iterate until fixed point
 //!
 //! ## Global Value Numbering (GVN)

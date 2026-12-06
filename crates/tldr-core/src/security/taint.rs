@@ -521,7 +521,7 @@ pub fn validate_cfg(cfg: &CfgInfo) -> Result<(), TldrError> {
 /// Currently only Python patterns are defined; other languages fall back to Python.
 ///
 /// `Clone` is derived so multiple framework-specific banks can be merged into
-/// a single unified bank via [`merge_patterns`] (see TypeScript: Express +
+/// a single unified bank via `merge_patterns` (see TypeScript: Express +
 /// Next.js + Fastify + NestJS).
 #[derive(Clone)]
 pub struct LanguagePatterns {
@@ -5925,9 +5925,9 @@ fn compute_flow_path(
 /// Forward worklist-based dataflow analysis:
 /// 1. Initialize: entry block tainted_vars = sources
 /// 2. Worklist iteration until fixed point:
-///    - taint_in[B] = union(taint_out[P] for P in predecessors[B])
+///    - taint_in\[B\] = union(taint_out\[P\] for P in predecessors\[B\])
 ///    - Process block: propagate taint through assignments
-///    - taint_out[B] = process_block(taint_in[B])
+///    - taint_out\[B\] = process_block(taint_in\[B\])
 ///    - If changed, add successors to worklist
 ///
 /// # Arguments

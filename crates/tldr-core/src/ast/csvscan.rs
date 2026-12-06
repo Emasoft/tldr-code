@@ -99,14 +99,14 @@
 //! # Definition mapping — records, cells and the cell budget
 //!
 //! `tldr structure` maps scanned records onto [`DefinitionInfo`] rows through
-//! [`csv_definitions`]: one `record` definition per record, and one `cell`
+//! `csv_definitions`: one `record` definition per record, and one `cell`
 //! definition per FIELD of EVERY record — data rows included. (The original
 //! CSV/TSV batch surfaced `cell` definitions for the first (header) record
 //! only, a documented residual; the user-facing "cell" requirement asks for
 //! every field, and a data row is exactly as navigable as its header.)
 //!
 //! **The cell budget.** A 100 MiB export can carry millions of fields, so
-//! cells are budgeted: at most [`CSV_MAX_CELLS`] (50,000) `cell` definitions
+//! cells are budgeted: at most `CSV_MAX_CELLS` (50,000) `cell` definitions
 //! per file, consumed in STRICT source order — the header's cells first, then
 //! each record's fields left-to-right, top-to-bottom, so the cut may land
 //! MID-record (a boundary record can emit some of its fields and not the
@@ -116,13 +116,13 @@
 //! than the budget) exactly ONE warning is appended to the host structure:
 //! `cell extraction capped at 50000 (file has more); records unaffected`
 //! (the number interpolates the active budget); a file that fits never
-//! warns. The budget is a plain argument of [`csv_definitions`], injected at
+//! warns. The budget is a plain argument of `csv_definitions`, injected at
 //! tiny values by the unit tests (the `EmbedBudget::limit` testability
-//! precedent); production passes [`CSV_MAX_CELLS`] — large enough to cover
+//! precedent); production passes `CSV_MAX_CELLS` — large enough to cover
 //! the wide columns of a big export while keeping the definition JSON a few
 //! MiB at most.
 //!
-//! **Cell naming** ([`csv_cell_definition`]):
+//! **Cell naming** (`csv_cell_definition`):
 //! - Header cells (the FIRST record's fields) keep the original batch's
 //!   naming: the field's unescaped text, verbatim.
 //! - Data-row cells name themselves after the field's unescaped text,

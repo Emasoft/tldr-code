@@ -127,7 +127,7 @@ impl ParserPool {
     /// For TS and JS this returns the non-TSX default. Callers that have a
     /// path and need JSX-aware parsing (i.e. `.tsx` / `.jsx`) should use
     /// [`Self::parse_file`] or [`Self::parse_with_path`] instead; those
-    /// route through [`Self::select_ts_grammar`] and pick up
+    /// route through `Self::select_ts_grammar` and pick up
     /// `LANGUAGE_TSX` from the path extension.
     pub fn get_ts_language(lang: TldrLanguage) -> Option<Language> {
         match lang {

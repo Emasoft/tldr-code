@@ -50,7 +50,7 @@ pub fn compute_hash(project: &Path) -> String {
 /// Compute the PID file path for a project.
 ///
 /// Path format: `{temp_dir}/tldr-{hash}.pid`
-/// where hash = MD5(canonicalized_project_path)[:8]
+/// where hash = MD5(canonicalized_project_path)\[:8\]
 pub fn compute_pid_path(project: &Path) -> PathBuf {
     let hash = compute_hash(project);
     let tmp_dir = std::env::temp_dir();
@@ -278,6 +278,7 @@ fn try_lock_file(file: &File) -> Result<(), std::io::Error> {
 
     let handle = file.as_raw_handle() as HANDLE;
 
+    // ubs:ignore - OVERLAPPED is a plain C struct for which all-zero bytes are valid
     let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
 
     let result = unsafe {

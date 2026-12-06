@@ -105,7 +105,7 @@ pub struct MemoryDef {
     pub block: usize,
     /// Line number
     pub line: u32,
-    /// Access description (e.g., "x.field" or "arr[i]")
+    /// Access description (e.g., "x.field" or "arr\[i\]")
     pub access: String,
     /// Kind of memory operation
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -278,7 +278,7 @@ impl MemorySsaBuilder {
 /// 1. Identify memory operations from SSA instructions
 ///    - Attribute access (obj.field) = store/load
 ///    - Function calls = clobber (store)
-///    - Subscript access (arr[i]) = store/load
+///    - Subscript access (arr\[i\]) = store/load
 /// 2. Place memory phi functions at IDF of def blocks
 /// 3. Rename memory versions using dominator tree traversal
 /// 4. Build memory def-use chains

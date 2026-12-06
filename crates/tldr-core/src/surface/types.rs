@@ -29,7 +29,7 @@ pub struct ApiSurface {
     #[serde(default)]
     pub files_skipped: usize,
     /// Human-readable warnings collected during extraction. Each entry names
-    /// a file that was skipped and why (e.g. "Skipped <path>: invalid UTF-8
+    /// a file that was skipped and why (e.g. "Skipped \<path>: invalid UTF-8
     /// at byte 1234"). Empty for clean scans.
     #[serde(default)]
     pub warnings: Vec<String>,

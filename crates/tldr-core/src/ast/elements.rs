@@ -119,12 +119,12 @@
 //! 2. **Outbound references join the host graph.** An embedded document that
 //!    references another file creates a real blast-radius edge from the HOST
 //!    file. The same walks that emit definitions therefore also collect
-//!    `ImportInfo` rows (see [`embedded_document_refs`]):
+//!    `ImportInfo` rows (see `embedded_document_refs`):
 //!    - from each extracted SCRIPT body: the JS import surface
 //!      (`import … from 'x'`, `require('x')`, `export … from 'x'` — the
 //!      `ast::imports` JavaScript extractor run over the body's parsed tree)
 //!      PLUS the doclinks path/URL scanner over the body text (fetch/xhr
-//!      string arguments; see the caveat on [`script_outbound_refs`]);
+//!      string arguments; see the caveat on `script_outbound_refs`);
 //!    - from each successfully processed STYLE body: the doclinks CSS
 //!      extractor (`@import`/`url()` — the loaded elements) over the body
 //!      text.
@@ -177,7 +177,7 @@
 //!    2. **`MAX_EMBED_DEPTH` (8)** — belt-and-braces against pathological
 //!       nesting (stack depth): a virtual document at nesting level > 8 is
 //!       skipped with ONE warning on the host structure ("embedded document
-//!       nesting exceeds depth 8; deeper levels skipped: <container>").
+//!       nesting exceeds depth 8; deeper levels skipped: `<container>`").
 //!    3. **`MAX_VIRTUAL_DOCS_PER_FILE` (256)** — belt-and-braces against
 //!       quadratic blowup: the TOTAL number of embedded documents (scripts +
 //!       styles + foreignObject html documents, across ALL levels) per FILE;
@@ -299,9 +299,9 @@
 //! tens-of-thousands-deep nested file (machine-generated JSON/XML/YAML do
 //! exist) used to overflow the 2 MiB rayon worker stack (8 MiB main thread)
 //! and SIGSEGV-abort the process. Every walker therefore refuses to descend
-//! past [`MAX_ELEMENT_DEPTH`] (2,000 levels): deeper nodes AND their subtrees
+//! past `MAX_ELEMENT_DEPTH` (2,000 levels): deeper nodes AND their subtrees
 //! are skipped with ONE warning per file ("markup nesting exceeds depth
-//! …; deeper elements skipped"), latched through [`EmbedBudget`] so a host
+//! …; deeper elements skipped"), latched through `EmbedBudget` so a host
 //! plus its embedded documents never repeat it. Parents always emit before
 //! children (pre-order), so what survives the cap is a consistent tree
 //! prefix.

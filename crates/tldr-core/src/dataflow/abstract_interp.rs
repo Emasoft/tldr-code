@@ -263,7 +263,7 @@ impl AbstractValue {
     /// Used for unreachable code paths.
     ///
     /// Represented as:
-    /// - Type = "<bottom>"
+    /// - Type = `"<bottom>"`
     /// - Range = (None, None) - representing contradiction
     /// - Nullable = Never (contradicts Always)
     /// - No constant
@@ -1556,7 +1556,7 @@ pub fn join_values(a: &AbstractValue, b: &AbstractValue) -> AbstractValue {
 /// Join multiple abstract states at a CFG merge point.
 ///
 /// For each variable present in any input state:
-///   result[var] = join of all values for var
+///   result\[var\] = join of all values for var
 ///
 /// Variables not present in a state are treated as `top()`.
 ///
@@ -1809,7 +1809,7 @@ pub fn transfer_block(
 /// For division at line L in block B:
 ///   1. Find all defs before L in same block
 ///   2. If divisor defined before L, use state after that def
-///   3. Else use state_in[B]
+///   3. Else use state_in\[B\]
 ///
 /// # Arguments
 ///
@@ -1830,7 +1830,7 @@ pub fn transfer_block(
 /// 3. Find the containing block and compute state at division point:
 ///    - If divisor is defined before division line in same block, re-compute
 ///      the state up to that point
-///    - Otherwise, use state_in[block]
+///    - Otherwise, use state_in\[block\]
 /// 4. If divisor.may_be_zero(), add warning
 ///
 /// # ELEPHANT-PASS2-5
@@ -2029,7 +2029,7 @@ fn compute_state_at_line(
 
 /// Find potential null dereferences at attribute access.
 ///
-/// Looks for patterns: var.attr, var.method(), var[idx]
+/// Looks for patterns: var.attr, var.method(), var\[idx\]
 /// Checks if var.may_be_null() at that point.
 ///
 /// # Arguments
@@ -2155,9 +2155,9 @@ fn extract_deref_patterns(code: &str) -> Vec<String> {
 /// 1. Initialize entry block with parameters as top()
 /// 2. Initialize all other blocks as empty state (unreached)
 /// 3. Iterate in reverse postorder until fixpoint:
-///    - state_in[b] = join(state_out[p] for p in preds[b])
+///    - state_in\[b\] = join(state_out\[p\] for p in preds\[b\])
 ///    - Apply widening at loop headers (back-edge targets)
-///    - state_out[b] = transfer(state_in[b], block[b])
+///    - state_out\[b\] = transfer(state_in\[b\], block\[b\])
 /// 4. Return AbstractInterpInfo
 ///
 /// # TIGER Mitigations

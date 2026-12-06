@@ -6,8 +6,8 @@
 //! # Algorithm
 //!
 //! For each basic block B:
-//! - GEN[B] = definitions generated in B (last def of each var)
-//! - KILL[B] = definitions killed by B (defs of vars also defined in B)
+//! - GEN\[B\] = definitions generated in B (last def of each var)
+//! - KILL\[B\] = definitions killed by B (defs of vars also defined in B)
 //!
 //! Iterative algorithm:
 //! ```text

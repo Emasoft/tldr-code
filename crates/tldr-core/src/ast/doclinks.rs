@@ -102,7 +102,7 @@
 //! TOML has no reference convention at all (`$ref` is not idiomatic there),
 //! so TOML uses a different, honestly-heuristic surface: every STRING value
 //! in the tree (basic + literal strings, in tables and inline tables) that
-//! "looks like a path or URL" per [`looks_like_path_or_url`] emits, with
+//! "looks like a path or URL" per `looks_like_path_or_url` emits, with
 //! alias `path`. This surfaces config-referenced assets (`asset =
 //! "./img/logo.svg"`), theme/config loads and remote references. The
 //! heuristic is deliberately conservative (see the function docs) and false
@@ -139,7 +139,7 @@
 //!
 //! Plain text (`.txt`/`.text`) has no link syntax at all, so its reference
 //! surface is "anything in the prose that LOOKS like a URL or a path". The
-//! scan is a single left-to-right pass ([`scan_paths_and_urls`]) with five
+//! scan is a single left-to-right pass (`scan_paths_and_urls`) with five
 //! shapes, tried at each position in this order (one span never emits twice —
 //! an angle-wrapped URL is consumed by the angle shape, not also by the URL
 //! shape):
@@ -169,7 +169,7 @@
 //! Filters: angle contents must contain `:`/`/`/`.` (keeps HTML-ish `<div>`
 //! tokens out); every target passes the shared `emittable` rule (`data:` URIs
 //! and `#fragment`-only targets never emit) and the plain-path shape
-//! additionally passes [`looks_like_path_or_url`]. **Percent-encoded tokens
+//! additionally passes `looks_like_path_or_url`. **Percent-encoded tokens
 //! are kept RAW** (`./docs/my%20file.txt` stays `%20` at extraction — the
 //! resolution layer (`analysis::doc_impact::resolve_doc_target`) tries the
 //! percent-DECODED spelling as a fallback, and decoding at extraction would
@@ -180,7 +180,7 @@
 //!
 //! False-positive classes are broader than the other formats by necessity
 //! (prose has no link syntax to key on): any prose token that passes
-//! [`looks_like_path_or_url`] emits — version-y directory references
+//! `looks_like_path_or_url` emits — version-y directory references
 //! (`assets/v1.2`), dotted words with separators — the same accepted class
 //! the TOML string-value scan documents. Unresolved targets are inert
 //! downstream.

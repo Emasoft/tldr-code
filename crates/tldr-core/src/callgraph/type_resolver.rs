@@ -419,7 +419,7 @@ fn find_constructor_assignment(source: &str, var_name: &str, call_line: u32) -> 
 /// Resolve a type annotation string to a concrete type
 ///
 /// # Arguments
-/// * `annotation` - The annotation string (e.g., "User", "Optional[User]")
+/// * `annotation` - The annotation string (e.g., "User", "Optional\[User\]")
 ///
 /// # Returns
 /// The base type name
@@ -1386,7 +1386,7 @@ pub const MAX_UNION_EXPANSION: usize = 5;
 /// * `max_members` - Maximum number of members to expand (default: MAX_UNION_EXPANSION)
 ///
 /// # Returns
-/// Some(Vec<String>) with member types, or None if too many/invalid
+/// `Some(Vec<String>)` with member types, or None if too many/invalid
 pub fn expand_union_type(union_str: &str, max_members: Option<usize>) -> Option<Vec<String>> {
     let max = max_members.unwrap_or(MAX_UNION_EXPANSION);
     let trimmed = union_str.trim();

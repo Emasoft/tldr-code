@@ -1,4 +1,4 @@
-//! Lifetime prototype: proves Arena<Syntax> -> diff -> ChangeMap pipeline compiles.
+//! Lifetime prototype: proves `Arena<Syntax>` -> diff -> ChangeMap pipeline compiles.
 //! This file will be removed after Phase 1 validation.
 
 use bumpalo::Bump;

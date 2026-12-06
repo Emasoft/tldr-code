@@ -40,7 +40,7 @@
 //!
 //! # Migration from v0.2.x
 //!
-//! On first registry access, [`migrate_from_active_if_needed`] looks for the
+//! On first registry access, `migrate_from_active_if_needed` looks for the
 //! legacy `daemon-active.json`; if present and its PID is alive, it is
 //! converted into a registry entry and the legacy file is deleted. If the
 //! PID is dead, the legacy file is also removed (stale record cleanup).
@@ -147,6 +147,7 @@ fn lock_exclusive(file: &File) -> std::io::Result<()> {
     use windows_sys::Win32::System::IO::OVERLAPPED;
 
     let handle = file.as_raw_handle() as HANDLE;
+    // ubs:ignore - OVERLAPPED is a plain C struct for which all-zero bytes are valid
     let mut overlapped: OVERLAPPED = unsafe { std::mem::zeroed() };
     let result = unsafe { LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK, 0, 1, 0, &mut overlapped) };
     if result != 0 {

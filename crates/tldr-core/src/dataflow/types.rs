@@ -152,7 +152,7 @@ impl From<DataflowError> for TldrError {
 /// # TIGER Mitigation
 ///
 /// - TIGER-PASS1-9: Centralized helper function
-/// - TIGER-PASS1-8: Returns HashMap<usize, Vec<usize>> matching CFG types
+/// - TIGER-PASS1-8: Returns `HashMap<usize, Vec<usize>>` matching CFG types
 pub fn build_predecessors(cfg: &CfgInfo) -> HashMap<BlockId, Vec<BlockId>> {
     let mut predecessors: HashMap<BlockId, Vec<BlockId>> = HashMap::new();
 

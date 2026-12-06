@@ -490,7 +490,7 @@ impl Language {
     ///
     /// # Manifest detection (depth ≤ 2)
     ///
-    /// When the tiebreaker triggers, [`detect_from_manifests`] scans the
+    /// When the tiebreaker triggers, `detect_from_manifests` scans the
     /// root, each immediate subdirectory, and each grandchild (covers
     /// `apps/*/` and `packages/*/` monorepo layouts). Among all manifests
     /// found, the one with the highest precedence wins; ties at the same
@@ -522,7 +522,7 @@ impl Language {
     /// C/C++ tie-break: when a shared build-system manifest (CMake, Meson,
     /// Autotools) wins, count cpp-family vs c-family files; the
     /// autodetect-correctness-v1 Swift / Rust extension-majority override
-    /// inside [`c_vs_cpp_tie_break`] is preserved.
+    /// inside `c_vs_cpp_tie_break` is preserved.
     pub fn from_directory(path: &std::path::Path) -> Option<Self> {
         use std::collections::HashMap;
 
@@ -2197,7 +2197,7 @@ impl WorkspaceConfig {
     /// followed by each discovered member directory.
     ///
     /// To prevent pathological configurations, the returned list is capped
-    /// at [`MAX_WORKSPACE_MEMBERS`] entries (including the root).
+    /// at `MAX_WORKSPACE_MEMBERS` entries (including the root).
     pub fn discover(root: &Path) -> Option<Self> {
         // Deliberately do NOT canonicalize the root here. Downstream code
         // (e.g. `callgraph::scanner::resolve_scan_roots`) verifies that

@@ -98,7 +98,7 @@ pub enum HashKey {
         attr: String,
     },
 
-    /// Subscript access (obj[key])
+    /// Subscript access (obj\[key\])
     Subscript {
         /// The base object expression being subscripted.
         value: Box<HashKey>,

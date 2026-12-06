@@ -2379,7 +2379,7 @@ fn extract_definitions(tree: &Tree, source: &str, language: Language) -> Vec<Def
 /// source of truth for WHAT is defined in a file — it recurses through every
 /// wrapper (TS/JS `export_statement`, OCaml/Scala package/module nesting,
 /// Ruby nested classes, C/C++ ERROR misparse wrappers) and classifies each
-/// node via [`classify_definition_node`]. Consumers that need
+/// node via `classify_definition_node`. Consumers that need
 /// language-specific enrichment beyond the `DefinitionInfo` fields (doc
 /// strings, per-class method lists, visibility modifiers, …) borrow the node
 /// to run their own extractors against the SAME definition set, instead of

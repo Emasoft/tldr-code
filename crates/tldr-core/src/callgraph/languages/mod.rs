@@ -210,7 +210,7 @@ pub trait CallGraphLanguageSupport: Send + Sync {
     ///
     /// # Returns
     ///
-    /// A tuple of (Vec<FuncDef>, Vec<ClassDef>) for all definitions in the file.
+    /// A tuple of `(Vec<FuncDef>, Vec<ClassDef>)` for all definitions in the file.
     /// Default implementation returns empty vecs (for languages that haven't implemented this yet).
     fn extract_definitions(
         &self,

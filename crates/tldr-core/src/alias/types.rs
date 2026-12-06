@@ -343,7 +343,7 @@ pub struct AliasInfo {
     pub function_name: String,
 
     /// May-alias relationships: var -> set of vars that MAY alias.
-    /// Symmetric: if b in may_alias[a], then a in may_alias[b].
+    /// Symmetric: if b in may_alias\[a\], then a in may_alias\[b\].
     pub may_alias: HashMap<String, HashSet<String>>,
 
     /// Must-alias relationships: var -> set of vars that DEFINITELY alias.

@@ -19,9 +19,9 @@ pub type PairKey = (PathBuf, usize, usize, PathBuf, usize, usize);
 /// Detect Type-1 and Type-2 clones via hash-bucket matching.
 ///
 /// Algorithm:
-/// 1. Build HashMap<u64, Vec<usize>> mapping raw_hash -> fragment indices
+/// 1. Build `HashMap<u64, Vec<usize>>` mapping raw_hash -> fragment indices
 /// 2. For each bucket with 2+ fragments: Type-1 candidates -> verify with raw Dice
-/// 3. Build HashMap<u64, Vec<usize>> mapping normalized_hash -> fragment indices
+/// 3. Build `HashMap<u64, Vec<usize>>` mapping normalized_hash -> fragment indices
 /// 4. For each bucket with 2+ fragments NOT already found: Type-2 candidates -> verify
 pub fn detect_type1_type2(
     fragments: &[FragmentData],

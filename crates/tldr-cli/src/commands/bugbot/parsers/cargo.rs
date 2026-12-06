@@ -79,7 +79,7 @@ pub const MAX_FINDINGS: usize = 10_000;
 /// - `tool` field is set to empty string (runner fills it in later) [PM-6]
 /// - `category` is always `ToolCategory::Linter` (clippy is a linter)
 /// - Severity mapping: error -> high, warning -> medium, note/help -> info, other -> low
-/// - Stops collecting after `MAX_FINDINGS` to prevent unbounded growth [F2]
+/// - Stops collecting after `MAX_FINDINGS` to prevent unbounded growth \[F2\]
 pub fn parse_cargo_output(stdout: &str) -> Vec<L1Finding> {
     let mut findings = Vec::new();
 

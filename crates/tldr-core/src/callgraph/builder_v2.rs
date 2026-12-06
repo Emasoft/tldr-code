@@ -85,7 +85,7 @@ use super::var_types::FileParseResult;
 /// * `config` - Build configuration
 ///
 /// # Returns
-/// Tuple of (FuncIndex, ClassIndex, Vec<FileIR>, skipped-file warnings)
+/// Tuple of `(FuncIndex, ClassIndex, Vec<FileIR>, skipped-file warnings)`
 pub fn build_indices_parallel(
     files: &[ScannedFile],
     root: &Path,

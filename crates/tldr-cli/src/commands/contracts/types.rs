@@ -455,7 +455,7 @@ impl Interval {
         }
     }
 
-    /// Add two intervals: [a,b] + [c,d] = [a+c, b+d]
+    /// Add two intervals: \[a,b\] + \[c,d\] = [a+c, b+d]
     pub fn add(&self, other: &Self) -> Self {
         if self.is_bottom() || other.is_bottom() {
             return Self::bottom();
@@ -466,7 +466,7 @@ impl Interval {
         }
     }
 
-    /// Subtract two intervals: [a,b] - [c,d] = [a-d, b-c]
+    /// Subtract two intervals: \[a,b\] - \[c,d\] = [a-d, b-c]
     pub fn sub(&self, other: &Self) -> Self {
         if self.is_bottom() || other.is_bottom() {
             return Self::bottom();
@@ -535,7 +535,7 @@ impl Interval {
         )
     }
 
-    /// Negate an interval: -[a,b] = [-b, -a]
+    /// Negate an interval: -\[a,b\] = [-b, -a]
     pub fn neg(&self) -> Self {
         if self.is_bottom() {
             return Self::bottom();
@@ -1009,7 +1009,7 @@ pub struct VerifySummary {
     /// Contracts inferred
     pub contract_count: u32,
 
-    /// Annotated[T] constraints found
+    /// Annotated\[T\] constraints found
     pub annotated_count: u32,
 
     /// Behavioral models extracted

@@ -415,7 +415,7 @@ pub fn compute_composite_score(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `reverse_graph` - Map from callee -> [callers]
+/// * `reverse_graph` - Map from callee -> \[callers\]
 ///
 /// # Returns
 /// HashMap mapping each FunctionRef to its normalized in-degree [0, 1]
@@ -470,7 +470,7 @@ pub fn compute_in_degree(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `forward_graph` - Map from caller -> [callees]
+/// * `forward_graph` - Map from caller -> \[callees\]
 ///
 /// # Returns
 /// HashMap mapping each FunctionRef to its normalized out-degree [0, 1]
@@ -515,7 +515,7 @@ pub fn compute_out_degree(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `reverse_graph` - Map from callee -> [callers]
+/// * `reverse_graph` - Map from callee -> \[callers\]
 ///
 /// # Returns
 /// HashMap mapping each FunctionRef to its raw caller count
@@ -569,8 +569,8 @@ pub fn get_caller_counts(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references
-/// * `reverse_graph` - Map from callee -> [callers]
-/// * `forward_graph` - Map from caller -> [callees]
+/// * `reverse_graph` - Map from callee -> \[callers\]
+/// * `forward_graph` - Map from caller -> \[callees\]
 /// * `config` - PageRank configuration (damping, max_iter, epsilon)
 ///
 /// # Returns
@@ -757,7 +757,7 @@ pub fn compute_pagerank(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references
-/// * `forward_graph` - Map from caller -> [callees]
+/// * `forward_graph` - Map from caller -> \[callees\]
 /// * `config` - Betweenness configuration (sample_size, max_nodes)
 ///
 /// # Returns
@@ -913,7 +913,7 @@ pub fn compute_betweenness(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `forward_graph` - Map from caller -> [callees]
+/// * `forward_graph` - Map from caller -> \[callees\]
 ///
 /// # Returns
 /// HashMap mapping each FunctionRef to its raw callee count
@@ -941,8 +941,8 @@ pub fn get_callee_counts(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `forward_graph` - Map from caller -> [callees]
-/// * `reverse_graph` - Map from callee -> [callers]
+/// * `forward_graph` - Map from caller -> \[callees\]
+/// * `reverse_graph` - Map from callee -> \[callers\]
 ///
 /// # Returns
 /// Vec of HubScores sorted by composite_score descending
@@ -1085,13 +1085,13 @@ impl From<&PageRankResult> for PageRankConvergenceInfo {
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `forward_graph` - Map from caller -> [callees]
-/// * `reverse_graph` - Map from callee -> [callers]
+/// * `forward_graph` - Map from caller -> \[callees\]
+/// * `reverse_graph` - Map from callee -> \[callers\]
 /// * `pagerank_config` - Optional PageRank configuration (uses default if None)
 /// * `betweenness_config` - Optional betweenness configuration (uses default if None)
 ///
 /// # Returns
-/// (Vec<HubScore>, PageRankResult) - Scores sorted by composite descending, and PageRank info
+/// `(Vec<HubScore>, PageRankResult)` - Scores sorted by composite descending, and PageRank info
 pub fn compute_hub_scores_full(
     nodes: &HashSet<FunctionRef>,
     forward_graph: &HashMap<FunctionRef, Vec<FunctionRef>>,
@@ -1143,8 +1143,8 @@ pub fn compute_hub_scores_full(
 ///
 /// # Arguments
 /// * `nodes` - Set of all function references in the graph
-/// * `forward_graph` - Map from caller -> [callees]
-/// * `reverse_graph` - Map from callee -> [callers]
+/// * `forward_graph` - Map from caller -> \[callees\]
+/// * `reverse_graph` - Map from callee -> \[callers\]
 /// * `algorithm` - Which algorithm(s) to use
 /// * `top_k` - Number of top hubs to return
 /// * `threshold` - Optional minimum composite score to include

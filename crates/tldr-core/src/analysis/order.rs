@@ -12,7 +12,7 @@
 //! ## JavaScript / TypeScript
 //!
 //! 1. Collect **module-scope** declarations in source order:
-//!    `let`/`const` ([`lexical_declaration`]), `var` ([`variable_declaration`]),
+//!    `let`/`const` (`lexical_declaration`), `var` (`variable_declaration`),
 //!    `function` declarations and `class` declarations — including the
 //!    `export`-prefixed and decorator-wrapped spellings.
 //! 2. Collect identifier references to those names **anywhere in the file**

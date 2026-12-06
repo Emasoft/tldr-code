@@ -50,6 +50,7 @@ pub fn is_tool_available(binary: &str) -> bool {
 
 /// Get the version string of a tool, if available.
 pub fn get_tool_version(binary: &str) -> Option<String> {
+    // ubs:ignore - every caller passes a ToolConfig binary, a fixed &'static str
     let output = Command::new(binary).arg("--version").output().ok()?;
 
     if output.status.success() {
@@ -311,7 +312,7 @@ pub fn detect_available_tools(lang: Language) -> Vec<ToolConfig> {
 /// * `timeout_secs` - Timeout in seconds
 ///
 /// # Returns
-/// A tuple of (ToolResult, Vec<Diagnostic>)
+/// A tuple of (ToolResult, `Vec<Diagnostic>`)
 pub fn run_tool(
     tool: &ToolConfig,
     path: &Path,
@@ -320,6 +321,7 @@ pub fn run_tool(
     let start = Instant::now();
 
     // Build the command
+    // ubs:ignore - ToolConfig::binary is a fixed &'static str, never user input
     let mut cmd = Command::new(tool.binary);
     cmd.args(&tool.args);
     cmd.arg(path);
