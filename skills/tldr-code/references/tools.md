@@ -208,14 +208,16 @@ outside any function), a fallback is reported instead: the JSON report gets
 `fallback_granularity` (the text report a `Granularity used:` line) while
 `granularity` keeps the value you asked for. The fallback is `"line"` (one change
 per differing line range, with the old and new text and start lines) for data,
-markup and text formats (Markdown, JSON, YAML, TOML, XML, HTML, CSS, LaTeX, ...) and
+markup and text formats (Markdown, JSON, YAML, TOML, XML, HTML, CSS, LaTeX, plain text, CSV,
+TSV, logs, ...) and
 for any file pair where either file is over 64 KB or more than 100 lines changed, and `"token"` (the token-level
 diff) for smaller code files with fewer changes. If that finds nothing (also at `-g token` and
 `-g expression`), the line comparison runs when the words differ; only when just
 whitespace or line endings differ is one `format` change reported, with
 `fallback_granularity: "bytes"`. `--semantic-only` keeps differences in comments,
 blank lines or trailing whitespace only reported as identical (indentation and
-in-line spacing count as content). The directory forms (`-g class|file|module|architecture`)
+in-line spacing count as content), except that `-g token` and `-g expression` report a changed
+comment in a code file. The directory forms (`-g class|file|module|architecture`)
 compare in two steps, and the second runs only when the first finds no change at all:
 (1) the chosen level; (2) the remaining files by path, size and bytes
 (`fallback_granularity: "files"`, one entry per added, removed or changed file; non-source
@@ -230,8 +232,8 @@ and `fallback_granularity: "files"` therefore means a file differs inside an unc
 layout. A file directly in the root folder belongs to no layer.
 
 Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
-`.tldr`, `__pycache__`, `.DS_Store`) are ignored; broken symlinks, and non-source files inside
-symlinked folders, are not compared.
+`.tldr`, `__pycache__`, `.DS_Store`) are ignored. A symlinked folder is followed, except a link
+back to itself or to a folder above it. A broken symlink is compared by the path it points to.
 
 **Example:**
 ```bash

@@ -102,6 +102,15 @@ fn is_data_markup_or_text_format(lang: Language) -> bool {
     )
 }
 
+/// Formats that have no tree-sitter grammar (native scanners or plain text): the
+/// parse-based granularities cannot read them, so only the line comparison applies.
+fn has_no_grammar(lang: Language) -> bool {
+    matches!(
+        lang,
+        Language::Text | Language::Csv | Language::Tsv | Language::Log
+    )
+}
+
 // =============================================================================
 // CLI Arguments
 // =============================================================================
@@ -502,9 +511,12 @@ fn collect_comment_ranges(node: Node, ranges: &mut Vec<(usize, usize)>) {
 /// differences. Returns false (so the fallback runs) when a source cannot be parsed.
 fn differs_only_in_comments_or_whitespace(source_a: &str, source_b: &str, lang: Language) -> bool {
     fn normalized(source: &str, lang: Language) -> Option<String> {
-        let tree = ParserPool::new().parse(source, lang).ok()?;
         let mut ranges = Vec::new();
-        collect_comment_ranges(tree.root_node(), &mut ranges);
+        // A file with no grammar has no comments to strip (TRDD-DTRI819U).
+        if !has_no_grammar(lang) {
+            let tree = ParserPool::new().parse(source, lang).ok()?;
+            collect_comment_ranges(tree.root_node(), &mut ranges);
+        }
         let mut stripped = String::with_capacity(source.len());
         let mut pos = 0usize;
         for (start, end) in ranges {
@@ -739,6 +751,33 @@ impl DiffArgs {
             return Err(RemainingError::file_not_found(&self.file_b).into());
         }
 
+        // TRDD-DTRI819U: a plain text, CSV, TSV or log file has no grammar, so the file
+        // granularities cannot parse it (they failed with "Unsupported language", also
+        // for equal files). Start from an empty report: `finalize` then reports equal
+        // bytes as identical and a difference as a line change.
+        if !matches!(
+            self.granularity,
+            DiffGranularity::File | DiffGranularity::Module | DiffGranularity::Architecture
+        ) && !self.file_a.is_dir()
+            && !self.file_b.is_dir()
+            && Language::from_path(&self.file_a).is_some_and(has_no_grammar)
+        {
+            let report = DiffReport {
+                file_a: self.file_a.display().to_string(),
+                file_b: self.file_b.display().to_string(),
+                identical: true,
+                changes: Vec::new(),
+                summary: Some(DiffSummary::default()),
+                granularity: self.granularity,
+                fallback_granularity: None,
+                file_changes: None,
+                module_changes: None,
+                import_graph_summary: None,
+                arch_changes: None,
+                arch_summary: None,
+            };
+            return Ok(self.finalize(report));
+        }
         match self.granularity {
             DiffGranularity::File => {
                 // L6: directory-level structural fingerprint diff
@@ -4060,9 +4099,16 @@ const SOURCE_EXTENSIONS: &[&str] = &[
 /// Walk a directory and collect source files with their relative paths.
 fn collect_source_files(root: &Path) -> Result<Vec<(String, PathBuf)>> {
     let mut files = Vec::new();
-    collect_source_files_recursive(root, root, &mut files)?;
+    let mut ancestors = vec![canonical_dir(root)];
+    collect_source_files_recursive(root, root, &mut ancestors, &mut files)?;
     files.sort_by(|a, b| a.0.cmp(&b.0));
     Ok(files)
+}
+
+/// The canonical form of a directory path, or the path itself when it cannot be
+/// resolved. The key of the symlink-cycle guard of the directory walks.
+fn canonical_dir(path: &Path) -> PathBuf {
+    fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Version-control data and caches that a tool writes into a tree: they differ
@@ -4078,6 +4124,7 @@ fn is_tool_data(name: &std::ffi::OsStr) -> bool {
 fn collect_source_files_recursive(
     root: &Path,
     current: &Path,
+    ancestors: &mut Vec<PathBuf>,
     files: &mut Vec<(String, PathBuf)>,
 ) -> Result<()> {
     for entry in fs::read_dir(current)? {
@@ -4087,7 +4134,18 @@ fn collect_source_files_recursive(
         }
         let path = entry.path();
         if path.is_dir() {
-            collect_source_files_recursive(root, &path, files)?;
+            // why: a symlinked folder is followed, so a link to the folder itself or to
+            // one of its ancestors is a cycle. Without this guard the walk went down
+            // to the OS link-depth limit (about 40 levels), repeating every file, and
+            // took exponential time when two such links met (TRDD-DTRI819U).
+            let canonical = canonical_dir(&path);
+            if ancestors.contains(&canonical) {
+                continue;
+            }
+            ancestors.push(canonical);
+            let walked = collect_source_files_recursive(root, &path, ancestors, files);
+            ancestors.pop();
+            walked?;
         } else if path.is_file() {
             if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
                 if SOURCE_EXTENSIONS.contains(&ext) {
@@ -4133,11 +4191,14 @@ fn is_source_path(path: &Path) -> bool {
 }
 
 /// Walk a tree and collect the files in `scope` with their relative paths. Same
-/// walk as `collect_source_files`, except that a symlinked folder is not followed; a
-/// symlinked file is compared as the file it points to, and a dangling link is skipped.
+/// walk as `collect_source_files`: a symlinked folder is followed (a link back to the
+/// folder itself or to one of its ancestors is not), a symlinked file is compared as
+/// the file it points to, and a broken link is collected whatever its extension,
+/// to be compared by its link target text (TRDD-DTRI819U).
 fn collect_tree_files(root: &Path, scope: TreeScope) -> Result<BTreeMap<String, PathBuf>> {
     let mut files = BTreeMap::new();
-    collect_tree_files_recursive(root, root, scope, &mut files)?;
+    let mut ancestors = vec![canonical_dir(root)];
+    collect_tree_files_recursive(root, root, scope, &mut ancestors, &mut files)?;
     Ok(files)
 }
 
@@ -4145,6 +4206,7 @@ fn collect_tree_files_recursive(
     root: &Path,
     current: &Path,
     scope: TreeScope,
+    ancestors: &mut Vec<PathBuf>,
     files: &mut BTreeMap<String, PathBuf>,
 ) -> Result<()> {
     for entry in fs::read_dir(current)? {
@@ -4154,16 +4216,35 @@ fn collect_tree_files_recursive(
         }
         let path = entry.path();
         let file_type = entry.file_type()?;
-        if file_type.is_dir() {
-            collect_tree_files_recursive(root, &path, scope, files)?;
+        // The target of a symlink; `None` when the link is broken (or loops).
+        let target = if file_type.is_symlink() {
+            fs::metadata(&path).ok()
+        } else {
+            None
+        };
+        if file_type.is_dir() || target.as_ref().is_some_and(|m| m.is_dir()) {
+            // why: same cycle guard as `collect_source_files_recursive`.
+            let canonical = canonical_dir(&path);
+            if ancestors.contains(&canonical) {
+                continue;
+            }
+            ancestors.push(canonical);
+            let walked = collect_tree_files_recursive(root, &path, scope, ancestors, files);
+            ancestors.pop();
+            walked?;
             continue;
         }
+        let is_broken_link = file_type.is_symlink() && target.is_none();
         let is_file = if file_type.is_symlink() {
-            fs::metadata(&path).is_ok_and(|m| m.is_file())
+            target.as_ref().is_some_and(|m| m.is_file())
         } else {
             file_type.is_file()
         };
-        if !is_file || (scope == TreeScope::NonSource && is_source_path(&path)) {
+        // why: the source walk never collects a broken link (it is not a file), so a
+        // broken link is in scope whatever its extension.
+        if !(is_file || is_broken_link)
+            || (scope == TreeScope::NonSource && is_file && is_source_path(&path))
+        {
             continue;
         }
         let rel = path
@@ -4200,6 +4281,17 @@ fn file_bytes_equal(path_a: &Path, path_b: &Path) -> std::io::Result<bool> {
     }
 }
 
+/// The link text of a broken symlink (one whose target does not exist, or loops);
+/// `None` for any other path.
+fn broken_link_target(path: &Path) -> Option<PathBuf> {
+    let is_link = fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink());
+    if is_link && fs::metadata(path).is_err() {
+        fs::read_link(path).ok()
+    } else {
+        None
+    }
+}
+
 /// Compare the files of `scope` in two trees by relative path, size and bytes
 /// (TRDD-ETIAOVBO). A pair that cannot be read counts as changed: it is not proven
 /// equal. With `semantic_only`, a source-file pair that differs only in comments or
@@ -4217,7 +4309,14 @@ fn tree_file_changes(
     for rel in all_paths {
         match (files_a.get(rel), files_b.get(rel)) {
             (Some(path_a), Some(path_b)) => {
-                if file_bytes_equal(path_a, path_b).unwrap_or(false) {
+                // why: a broken symlink has no bytes: it is equal to another broken
+                // link with the same link text, and to nothing else (TRDD-DTRI819U).
+                let equal = match (broken_link_target(path_a), broken_link_target(path_b)) {
+                    (None, None) => file_bytes_equal(path_a, path_b).unwrap_or(false),
+                    (Some(link_a), Some(link_b)) => link_a == link_b,
+                    _ => false,
+                };
+                if equal {
                     continue;
                 }
                 if semantic_only && is_source_path(path_a) && formatting_only_pair(path_a, path_b) {

@@ -933,6 +933,13 @@
   now search it, as `--regex` does. A named file that is binary or unreadable is reported in
   `warnings` and `files_skipped`. An extensionless script takes its language from its shebang, so
   it gets function cards. Directory searches are unchanged.
+- **`tldr diff`: plain text, CSV, TSV and log files, and symlinks** (diff-gaps-v1, TRDD-DTRI819U,
+  `crates/tldr-cli/src/commands/remaining/diff.rs`).
+  - Two `.txt`, `.csv`, `.tsv` or `.log` files failed with "Unsupported language" at `-g function`,
+    `statement`, `class`, `token` and `expression`; they are now compared by line.
+  - A folder diff follows symlinked folders for every file, not only for source files, and compares
+    a broken symlink by its target path; both could read as identical.
+  - A symlink that points to a folder above itself no longer makes a folder diff run for minutes.
 - **`tldr definition`: wrong project for a `..` path, and imports it missed**
   (definition-fixes-v1, TRDD-S2A9VOEG, `crates/tldr-cli/src/commands/remaining/definition.rs`,
   `crates/tldr-cli/src/commands/remaining/error.rs`).

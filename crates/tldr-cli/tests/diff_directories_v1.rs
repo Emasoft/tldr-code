@@ -284,7 +284,7 @@ fn architecture_level_sees_a_changed_source_body() {
 
 #[cfg(unix)]
 #[test]
-fn symlinked_folders_are_not_followed() {
+fn symlinked_folders_are_followed_like_the_source_walk() {
     let d = TempDir::new().expect("tempdir");
     write(d.path(), "x/f.md", b"one\n");
     write(d.path(), "y/f.md", b"two\n");
@@ -296,10 +296,6 @@ fn symlinked_folders_are_not_followed() {
     let b = d.path().join("b").display().to_string();
     for g in LEVELS {
         let v = diff_json(&a, &b, g, false);
-        assert_eq!(
-            v["identical"],
-            Value::Bool(true),
-            "symlinked dir -g {g}: {v}"
-        );
+        assert_differs_listing(&v, g, "link/f.md", "symlinked dir");
     }
 }
