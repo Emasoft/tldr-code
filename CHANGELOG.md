@@ -968,8 +968,10 @@
 - **Security scans no longer hide what they left out** (security-scope-v2, TRDD-B5FGPV7M).
   - `tldr vuln` and `tldr secure` on a folder of several languages scan only the detected one. They
     now name the others in `warnings`, with file counts and the `--lang` to pass.
-  - The MCP tools and daemon routes that scan for vulnerabilities count an unreadable subfolder as one
-    skipped entry and name it. The `vuln` and `secure` commands still do not.
+  - A subfolder that cannot be opened counts as one skipped entry and is named, in the commands, the
+    MCP tools and the daemon (TRDD-9LWUVMOU).
+  - The secrets scan in MCP and the daemon reports unreadable files and text that is not UTF-8 in
+    `files_skipped` and `warnings`. `tldr_secure` then scores `incomplete` if it found no issue.
   - An unknown `vuln_type` is an error in MCP and the daemon; it used to mean no filter.
 - **`tldr slice` no longer drops needed lines** (pdg-residue-by-kind-v1, TRDD-EX9JW9O4,
   `crates/tldr-core/src/cfg/extractor.rs`). A backward slice lost the definitions used by a
@@ -983,6 +985,9 @@
   `crates/tldr-core/src/callgraph/type_resolver.rs`). In languages without their own resolver, the
   search gave up at the first line above the call that did not mention the variable. It ignores
   scope, so it can pick a variable of the same name from an earlier function.
+- **`-f compact` prints one line in every analysis command** (compact-single-line-v1, TRDD-F6EFGFTG).
+  `vuln`, `taint`, `reaching-defs`, `cohesion`, `temporal`, `resources`, `diff`, some `available`
+  queries, `stats`, and the `daemon` and `cache` commands printed indented JSON.
 - **Call graphs build much faster** (callgraph-index-v1, TRDD-09L9RYLR,
   `crates/tldr-core/src/callgraph/`). Each unresolved call used to scan every function of the
   project, and each Go file rebuilt the list of all modules. In debug builds a Python tree took 6 s

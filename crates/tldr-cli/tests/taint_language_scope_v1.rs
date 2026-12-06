@@ -470,6 +470,50 @@ fn no_left_out_warning_with_explicit_lang_or_a_single_language() {
     }
 }
 
+/// Puts a directory mode back on drop, so a failed assertion cannot leave an
+/// unreadable folder behind for the tempdir cleanup.
+#[cfg(unix)]
+struct RestoreMode(std::path::PathBuf);
+
+#[cfg(unix)]
+impl Drop for RestoreMode {
+    fn drop(&mut self) {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+    }
+}
+
+/// A subfolder the walk cannot open used to vanish from the `vuln` and `secure`
+/// folder walks (`ProjectWalker` dropped the error): the scan read as complete.
+/// It is now counted in `files_skipped` and named in `warnings`
+/// (TRDD-9LWUVMOU).
+#[cfg(unix)]
+#[test]
+fn an_unreadable_subfolder_is_reported_by_vuln_and_secure() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempdir().expect("tempdir");
+    write_file(&dir.path().join("good.py"), PY_VULN);
+    let sub = dir.path().join("locked");
+    write_file(&sub.join("hidden.py"), PY_VULN);
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).expect("chmod");
+    let _restore = RestoreMode(sub.clone());
+    // Running as root (or on a filesystem that ignores modes) can still read it.
+    if fs::read_dir(&sub).is_ok() {
+        return;
+    }
+    for cmd in ["vuln", "secure"] {
+        let r = run(&[cmd], dir.path(), &[]);
+        assert_eq!(r.code, 0, "{cmd}: {}", r.stderr);
+        let report = json_of(&r);
+        assert_eq!(report["files_skipped"], 1, "{cmd}: {report}");
+        assert!(
+            warnings_of(&report).iter().any(|w| w.contains("locked")),
+            "{cmd}: the unreadable folder must be named: {report}"
+        );
+        assert!(!has_nothing_scanned_warning(&report), "{cmd}: {report}");
+    }
+}
+
 /// SARIF of a scan that analyzed nothing carries the warning as an invocation
 /// toolExecutionNotification (SARIF 2.1.0); a normal scan has no invocations.
 #[test]

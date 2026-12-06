@@ -183,7 +183,7 @@ impl WarmArgs {
                         "daemon_started": daemon_started,
                         "daemon_response": response,
                     });
-                    println!("{}", serde_json::to_string_pretty(&output)?);
+                    println!("{}", crate::output::json_string(format, &output)?);
                 }
                 OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                     println!("Warming daemon query caches in background...");
@@ -221,7 +221,7 @@ impl WarmArgs {
         if !quiet {
             match format {
                 OutputFormat::Json | OutputFormat::Compact => {
-                    println!("{}", serde_json::to_string_pretty(&response)?);
+                    println!("{}", crate::output::json_string(format, &response)?);
                 }
                 OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                     println!("Warm command sent to daemon");
@@ -314,7 +314,7 @@ impl WarmArgs {
         // Always output result (quiet only suppresses progress messages)
         match format {
             OutputFormat::Json | OutputFormat::Compact => {
-                println!("{}", serde_json::to_string_pretty(&output)?);
+                println!("{}", crate::output::json_string(format, &output)?);
             }
             OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                 println!(

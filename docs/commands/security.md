@@ -74,8 +74,8 @@ tldr taint src/process.py handle_request -v
 **Skipped files:** a file that could not be analyzed is counted in
 `files_skipped` and named in `warnings`, not counted in `files_scanned`. A scan
 that analyzed nothing says so. SARIF output carries the warnings as
-`invocations[0].toolExecutionNotifications`. A folder that cannot be opened is
-not reported yet.
+`invocations[0].toolExecutionNotifications`. A folder that cannot be opened
+counts as one skipped entry.
 
 **Suppressed by default (opt-in flags):**
 - **JS/TS test files** — findings on JavaScript/TypeScript test files are

@@ -142,7 +142,7 @@ impl TaintArgs {
                 writer.write_text(&text)?;
             }
             OutputFormat::Json | OutputFormat::Compact => {
-                let json = serde_json::to_string_pretty(&result)
+                let json = crate::output::json_string(format, &result)
                     .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
                 writer.write_text(&json)?;
             }

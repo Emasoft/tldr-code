@@ -2570,7 +2570,7 @@ impl ExplainArgs {
             let output_str = if format == OutputFormat::Text {
                 format_explain_text(&report)
             } else {
-                serde_json::to_string_pretty(&report)?
+                crate::output::json_string(format, &report)?
             };
             std::fs::write(output_path, &output_str)?;
         }

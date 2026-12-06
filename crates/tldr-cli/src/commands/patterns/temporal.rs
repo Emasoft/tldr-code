@@ -1324,7 +1324,7 @@ pub fn run(args: TemporalArgs, global_format: GlobalOutputFormat) -> anyhow::Res
     if use_text {
         println!("{}", format_temporal_text(&report));
     } else {
-        let json = serde_json::to_string_pretty(&report)?;
+        let json = crate::output::json_string(global_format, &report)?;
         println!("{}", json);
     }
 

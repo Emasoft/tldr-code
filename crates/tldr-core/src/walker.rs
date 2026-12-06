@@ -116,6 +116,53 @@ const GENERATED_DIR_SENTINELS: &[&str] = &["doxygen.css", "doxygen.svg"];
 /// 112 nodes / 200 edges from the same file (`src/build/emitter.ts`).
 const JS_TS_PRESERVED_DIRS: &[&str] = &["build", "dist", "out", "bin", "obj"];
 
+/// A traversal error [`ProjectWalker::iter_results`] hands back instead of
+/// dropping: a folder or entry the walk could not read.
+#[derive(Debug, Clone)]
+pub struct WalkIssue {
+    /// The entry that could not be read, when the error names one.
+    pub path: Option<PathBuf>,
+    /// The underlying error, without the path.
+    pub detail: String,
+}
+
+impl WalkIssue {
+    fn from_ignore(err: &ignore::Error) -> Self {
+        // Peel the path/depth wrappers so the detail is the OS error alone.
+        let mut path = None;
+        let mut inner = err;
+        loop {
+            match inner {
+                ignore::Error::WithPath { path: p, err } => {
+                    path.get_or_insert_with(|| p.clone());
+                    inner = err;
+                }
+                ignore::Error::WithDepth { err, .. } => inner = err,
+                _ => break,
+            }
+        }
+        WalkIssue {
+            path,
+            detail: inner.to_string(),
+        }
+    }
+}
+
+impl std::fmt::Display for WalkIssue {
+    /// The warning line the commands print: `Skipped <path>: could not be read (<why>)`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match &self.path {
+            Some(p) => write!(
+                f,
+                "Skipped {}: could not be read ({})",
+                p.display(),
+                self.detail
+            ),
+            None => write!(f, "Skipped an entry: could not be read ({})", self.detail),
+        }
+    }
+}
+
 /// Builder for project walks.
 ///
 /// Produces an iterator of [`ignore::DirEntry`]s after applying:
@@ -204,8 +251,18 @@ impl ProjectWalker {
     /// Iterate yielded entries.
     ///
     /// Errors during traversal (permission denied, broken symlinks, etc.)
-    /// are silently skipped — the caller gets only successful `DirEntry`s.
+    /// are silently skipped — the caller gets only successful `DirEntry`s. A
+    /// caller that must not report a scan as complete when a folder could not
+    /// be opened uses [`ProjectWalker::iter_results`] instead.
     pub fn iter(self) -> impl Iterator<Item = DirEntry> {
+        self.iter_results().filter_map(Result::ok)
+    }
+
+    /// Like [`ProjectWalker::iter`], but a traversal error (an unreadable
+    /// folder, a failed read) is yielded as `Err(WalkIssue)` in place of being
+    /// dropped, so the caller can count it and warn (TRDD-9LWUVMOU). The
+    /// `Ok` items are exactly what `iter` yields.
+    pub fn iter_results(self) -> impl Iterator<Item = Result<DirEntry, WalkIssue>> {
         let default_ignore = self.default_ignore;
         let extensions = self.extensions.clone();
         // residual-bugs-v1 (P15.AGG14-7-cascade): when the caller passes
@@ -298,7 +355,10 @@ impl ProjectWalker {
         }
 
         builder.build().filter_map(move |res| {
-            let entry = res.ok()?;
+            let entry = match res {
+                Ok(entry) => entry,
+                Err(err) => return Some(Err(WalkIssue::from_ignore(&err))),
+            };
             if let Some(ref allowed) = extensions {
                 // Only apply extension filter to files; directories must
                 // still pass through so we can descend into them.
@@ -306,14 +366,14 @@ impl ProjectWalker {
                 if is_file {
                     let ext = entry.path().extension().and_then(|s| s.to_str());
                     match ext {
-                        Some(e) if allowed.contains(&e) => Some(entry),
+                        Some(e) if allowed.contains(&e) => Some(Ok(entry)),
                         _ => None,
                     }
                 } else {
-                    Some(entry)
+                    Some(Ok(entry))
                 }
             } else {
-                Some(entry)
+                Some(Ok(entry))
             }
         })
     }
@@ -576,5 +636,41 @@ mod tests {
             !files.contains(&"a/b/deep.rs".to_string()),
             "max_depth=1 should have excluded deep file: {files:?}"
         );
+    }
+
+    /// A subfolder the walk cannot open used to vanish: `iter` drops the error.
+    /// `iter_results` hands it back (TRDD-9LWUVMOU), and `iter` is unchanged.
+    #[cfg(unix)]
+    #[test]
+    fn test_iter_results_reports_an_unreadable_directory() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempdir().unwrap();
+        let root = tmp.path();
+        write_file(&root.join("good.rs"), "fn good() {}");
+        write_file(&root.join("locked/hidden.rs"), "fn hidden() {}");
+        let locked = root.join("locked");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = fs::read_dir(&locked).is_ok();
+
+        let mut files = Vec::new();
+        let mut issues = Vec::new();
+        for item in ProjectWalker::new(root).iter_results() {
+            match item {
+                Ok(e) if e.file_type().is_some_and(|ft| ft.is_file()) => files.push(e),
+                Ok(_) => {}
+                Err(issue) => issues.push(issue),
+            }
+        }
+        let plain = collect_rel_files(root, ProjectWalker::new(root).iter());
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o755)).unwrap();
+        if readable {
+            return; // running as root: nothing is unreadable
+        }
+
+        assert_eq!(files.len(), 1, "{files:?}");
+        assert_eq!(issues.len(), 1, "{issues:?}");
+        assert!(issues[0].to_string().contains("locked"), "{}", issues[0]);
+        assert_eq!(issues[0].path.as_deref(), Some(locked.as_path()));
+        assert_eq!(plain, vec!["good.rs".to_string()]);
     }
 }

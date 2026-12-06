@@ -107,6 +107,19 @@ pub struct SecretsReport {
     pub patterns_checked: usize,
     /// Summary statistics
     pub summary: SecretsSummary,
+    /// Files the scan could not read (unreadable file or folder, text that is
+    /// not UTF-8), each named in `warnings`. Absent when nothing was skipped.
+    /// Binary files and files of an unscanned type are deliberate skips and are
+    /// not counted (TRDD-9LWUVMOU).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files_skipped: usize,
+    /// One line per skipped file or folder. Absent when empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // =============================================================================
@@ -214,8 +227,10 @@ lazy_static::lazy_static! {
 /// * `severity_filter` - Optional minimum severity to report
 ///
 /// # Returns
-/// * `Ok(SecretsReport)` - Report with all findings
-/// * `Err(TldrError)` - On file system errors
+/// * `Ok(SecretsReport)` - Report with all findings. Files it could not read
+///   (unreadable file or folder, non-UTF-8 text) are counted in `files_skipped`
+///   and named in `warnings`; binary files are skipped silently.
+/// * `Err(TldrError)` - Never today: read and walk errors become skips.
 ///
 /// # Example
 /// ```ignore
@@ -235,6 +250,8 @@ pub fn scan_secrets(
 ) -> TldrResult<SecretsReport> {
     let mut findings = Vec::new();
     let mut files_scanned = 0;
+    // What the scan could not read, one line each (TRDD-9LWUVMOU).
+    let mut warnings: Vec<String> = Vec::new();
 
     // Collect files to scan
     // walk-determinism-v2 (T5 ripple of 1491e826): sort by full path so the
@@ -244,55 +261,73 @@ pub fn scan_secrets(
     let files: Vec<PathBuf> = if path.is_file() {
         vec![path.to_path_buf()]
     } else {
-        WalkDir::new(path)
-            .sort_by(|a, b| a.path().cmp(b.path()))
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .filter(|e| e.file_type().is_file())
-            .filter(|e| {
-                // Filter by extension (only scan text files)
-                let ext = e.path().extension().and_then(|e| e.to_str()).unwrap_or("");
-                matches!(
-                    ext,
-                    "py" | "js"
-                        | "ts"
-                        | "jsx"
-                        | "tsx"
-                        | "go"
-                        | "rs"
-                        | "java"
-                        | "rb"
-                        | "php"
-                        | "yaml"
-                        | "yml"
-                        | "json"
-                        | "toml"
-                        | "xml"
-                        | "env"
-                        | "sh"
-                        | "bash"
-                        | "zsh"
-                        | "config"
-                        | "cfg"
-                        | "conf"
-                        | "properties"
-                )
-            })
-            .filter(|e| {
-                // Skip test files unless requested
-                include_test || !TEST_FILE_PATTERNS.is_match(&e.path().to_string_lossy())
-            })
-            .map(|e| e.path().to_path_buf())
-            .collect()
+        let mut found = Vec::new();
+        for entry in WalkDir::new(path).sort_by(|a, b| a.path().cmp(b.path())) {
+            // An entry the walk cannot read (an unreadable subfolder) is a skip,
+            // not a silent drop: its files were never looked at.
+            let e = match entry {
+                Ok(e) => e,
+                Err(err) => {
+                    let shown = err.path().unwrap_or(path).display().to_string();
+                    warnings.push(format!("Skipped {shown}: could not be read ({err})"));
+                    continue;
+                }
+            };
+            if !e.file_type().is_file() {
+                continue;
+            }
+            // Filter by extension (only scan text files)
+            let ext = e.path().extension().and_then(|e| e.to_str()).unwrap_or("");
+            let scanned_type = matches!(
+                ext,
+                "py" | "js"
+                    | "ts"
+                    | "jsx"
+                    | "tsx"
+                    | "go"
+                    | "rs"
+                    | "java"
+                    | "rb"
+                    | "php"
+                    | "yaml"
+                    | "yml"
+                    | "json"
+                    | "toml"
+                    | "xml"
+                    | "env"
+                    | "sh"
+                    | "bash"
+                    | "zsh"
+                    | "config"
+                    | "cfg"
+                    | "conf"
+                    | "properties"
+            );
+            // Skip test files unless requested
+            if scanned_type
+                && (include_test || !TEST_FILE_PATTERNS.is_match(&e.path().to_string_lossy()))
+            {
+                found.push(e.path().to_path_buf());
+            }
+        }
+        found
     };
 
     // Scan each file
     for file_path in &files {
-        if let Ok(file_findings) = scan_file(file_path, entropy_threshold) {
-            findings.extend(file_findings);
-            files_scanned += 1;
+        match scan_file_outcome(file_path, entropy_threshold) {
+            FileOutcome::Scanned(file_findings) => {
+                findings.extend(file_findings);
+                files_scanned += 1;
+            }
+            // Binary content: a deliberate skip, not a failure.
+            FileOutcome::Binary => {}
+            FileOutcome::Skipped(why) => {
+                warnings.push(format!("Skipped {}: {why}", file_path.display()));
+            }
         }
     }
+    let files_skipped = warnings.len();
 
     // Apply severity filter
     if let Some(min_severity) = severity_filter {
@@ -318,6 +353,8 @@ pub fn scan_secrets(
         files_scanned,
         patterns_checked: SECRET_PATTERNS.len(),
         summary,
+        files_skipped,
+        warnings,
     })
 }
 
@@ -325,9 +362,45 @@ pub fn scan_secrets(
 // Internal Implementation
 // =============================================================================
 
+/// What scanning one file produced.
+enum FileOutcome {
+    Scanned(Vec<SecretFinding>),
+    /// Binary content (a NUL byte in the first 8 KiB, no UTF-16 mark, not valid UTF-8): a
+    /// deliberate skip, not a failure.
+    Binary,
+    /// Could not be scanned; the text says why (listed in the report).
+    Skipped(String),
+}
+
+/// Read `path` and scan it, classifying why it could not be scanned.
+fn scan_file_outcome(path: &Path, entropy_threshold: f64) -> FileOutcome {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(e) => return FileOutcome::Skipped(format!("could not be read ({e})")),
+    };
+    match String::from_utf8(bytes) {
+        Ok(content) => FileOutcome::Scanned(scan_content(path, &content, entropy_threshold)),
+        // UTF-16 text is full of NUL bytes: its byte-order mark tells it from binary.
+        Err(e)
+            if !e.as_bytes().starts_with(&[0xFF, 0xFE])
+                && !e.as_bytes().starts_with(&[0xFE, 0xFF])
+                && e.as_bytes().iter().take(8192).any(|b| *b == 0) =>
+        {
+            FileOutcome::Binary
+        }
+        Err(_) => FileOutcome::Skipped("not valid UTF-8 text, so it was not scanned".to_string()),
+    }
+}
+
 /// Scan a single file for secrets
+#[cfg(test)]
 fn scan_file(path: &Path, entropy_threshold: f64) -> TldrResult<Vec<SecretFinding>> {
     let content = std::fs::read_to_string(path)?;
+    Ok(scan_content(path, &content, entropy_threshold))
+}
+
+/// Scan the text of one file for secrets.
+fn scan_content(path: &Path, content: &str, entropy_threshold: f64) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
 
     for (line_num, line) in content.lines().enumerate() {
@@ -376,7 +449,7 @@ fn scan_file(path: &Path, entropy_threshold: f64) -> TldrResult<Vec<SecretFindin
         }
     }
 
-    Ok(findings)
+    findings
 }
 
 /// Extract quoted strings from a line

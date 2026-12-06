@@ -155,6 +155,8 @@ fn cli_secrets_text_does_not_panic_on_cjk_file_path() {
             by_severity: HashMap::new(),
             by_pattern: HashMap::new(),
         },
+        files_skipped: 0,
+        warnings: Vec::new(),
     };
 
     let out = format_secrets_text(&report);

@@ -173,7 +173,7 @@ impl CacheStatsArgs {
 
         match format {
             OutputFormat::Json | OutputFormat::Compact => {
-                println!("{}", serde_json::to_string_pretty(output)?);
+                println!("{}", crate::output::json_string(format, output)?);
             }
             OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                 if let Some(ref msg) = output.message {

@@ -15,7 +15,7 @@ use std::path::Path;
 use serde_json::{json, Value};
 use tempfile::TempDir;
 use tldr_mcp::protocol::ToolsCallResult;
-use tldr_mcp::tools::security::{handle_api_check, handle_secure, handle_vuln};
+use tldr_mcp::tools::security::{handle_api_check, handle_secrets, handle_secure, handle_vuln};
 
 const PY_VULN: &str = "import os\n\ndef f(x):\n    os.system(input())\n";
 
@@ -194,6 +194,47 @@ fn secure_with_a_clean_covered_file_keeps_its_score() {
     let report = report_of(&handle_secure(json!({"path": path_arg(tmp.path())})));
     assert_eq!(report["security_score"], "excellent", "{report}");
     assert!(!has_nothing_scanned(&report), "{report}");
+}
+
+/// TRDD-9LWUVMOU: a file the secrets scan could not read (here text that is not
+/// UTF-8) is counted and named by `tldr_secrets`, and `tldr_secure` does not
+/// score the folder better than "incomplete" with no issue found.
+#[test]
+fn secrets_scan_that_skipped_files_says_so() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "ok.py", "def f(x):\n    return x + 1\n");
+    std::fs::write(tmp.path().join("latin1.json"), b"{\"name\": \"caf\xe9\"}\n").expect("write");
+    let args = json!({"path": path_arg(tmp.path())});
+
+    let secrets = report_of(&handle_secrets(args.clone()));
+    assert_eq!(secrets["files_scanned"], 1, "{secrets}");
+    assert_eq!(secrets["files_skipped"], 1, "{secrets}");
+    assert!(
+        secrets["warnings"][0]
+            .as_str()
+            .is_some_and(|w| w.contains("latin1.json")),
+        "{secrets}"
+    );
+
+    let secure = report_of(&handle_secure(args));
+    assert_eq!(secure["secrets"]["files_skipped"], 1, "{secure}");
+    assert_eq!(secure["security_score"], "incomplete", "{secure}");
+    assert!(
+        secure["warnings"].as_array().is_some_and(|w| w
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.contains("latin1.json")))),
+        "{secure}"
+    );
+}
+
+/// Control: a complete secrets scan carries no skip keys.
+#[test]
+fn complete_secrets_scan_has_no_skip_keys() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "ok.py", "def f(x):\n    return x + 1\n");
+    let secrets = report_of(&handle_secrets(json!({"path": path_arg(tmp.path())})));
+    assert!(secrets.get("files_skipped").is_none(), "{secrets}");
+    assert!(secrets.get("warnings").is_none(), "{secrets}");
 }
 
 /// TRDD-0C8BNHQV gap 2 on the MCP path: a folder or file whose only covered

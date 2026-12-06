@@ -12,7 +12,8 @@ use clap::Args;
 
 use tldr_core::dfg::{
     build_reaching_defs_report, filter_reaching_defs_by_variable, format_reaching_defs_json,
-    format_reaching_defs_text_with_options, ReachingDefsFormatOptions, ReachingDefsReport,
+    format_reaching_defs_json_compact, format_reaching_defs_text_with_options,
+    ReachingDefsFormatOptions, ReachingDefsReport,
 };
 use tldr_core::{get_cfg_context, get_dfg_context, Language};
 
@@ -132,8 +133,13 @@ impl ReachingDefsArgs {
                 let text = format_reaching_defs_text_with_options(&report, &format_options);
                 writer.write_text(&text)?;
             }
-            OutputFormat::Json | OutputFormat::Compact => {
+            OutputFormat::Json => {
                 let json = format_reaching_defs_json(&report)
+                    .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
+                writer.write_text(&json)?;
+            }
+            OutputFormat::Compact => {
+                let json = format_reaching_defs_json_compact(&report)
                     .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
                 writer.write_text(&json)?;
             }

@@ -215,12 +215,14 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     // scanners are Rust-only (a data-format folder holding Python and Rust
     // constructs gave no finding from any of them).
     let mut left_out = super::vuln::LeftOut::new();
+    let mut walk_issues: Vec<String> = Vec::new();
     let candidate_files = match effective_lang {
         Some(l) if args.path.is_dir() && !super::vuln::is_natively_analyzed(l) => Vec::new(),
         _ => collect_files(
             &args.path,
             effective_lang,
             args.no_default_ignore,
+            &mut walk_issues,
             // The tally is only used for an autodetected folder language.
             if args.lang.is_none() && args.path.is_dir() {
                 Some(&mut left_out)
@@ -264,6 +266,9 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     if args.lang.is_none() && args.path.is_dir() {
         warnings.extend(super::vuln::left_out_warnings(effective_lang, &left_out));
     }
+    // An entry the walk could not read counts as skipped and is named.
+    let files_skipped = files_skipped + walk_issues.len() as u32;
+    warnings.extend(walk_issues);
 
     // Run sub-analyses and collect findings
     let mut all_findings = Vec::new();
@@ -350,6 +355,7 @@ fn collect_files(
     path: &Path,
     lang: Option<Language>,
     no_default_ignore: bool,
+    walk_issues: &mut Vec<String>,
     mut left_out: Option<&mut super::vuln::LeftOut>,
 ) -> RemainingResult<Vec<PathBuf>> {
     let mut files = Vec::new();
@@ -364,7 +370,16 @@ fn collect_files(
         if no_default_ignore {
             walker = walker.no_default_ignore();
         }
-        for entry in walker.iter() {
+        for item in walker.iter_results() {
+            // An entry the walk cannot read (an unreadable subfolder) is a skip,
+            // not a silent drop (TRDD-9LWUVMOU).
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(issue) => {
+                    walk_issues.push(issue.to_string());
+                    continue;
+                }
+            };
             let p = entry.path();
             if !p.is_file() {
                 continue;
@@ -1534,7 +1549,7 @@ def read_file():
         create_test_file(&temp, "lib.rs", "fn main() {}");
         create_test_file(&temp, "notes.txt", "ignore");
 
-        let files = collect_files(temp.path(), None, false, None).unwrap();
+        let files = collect_files(temp.path(), None, false, &mut Vec::new(), None).unwrap();
         assert!(files.iter().any(|f| f.ends_with("sample.py")));
         assert!(files.iter().any(|f| f.ends_with("lib.rs")));
         assert!(!files.iter().any(|f| f.ends_with("notes.txt")));

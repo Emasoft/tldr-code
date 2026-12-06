@@ -148,6 +148,7 @@ impl VulnArgs {
         // has nothing the engine can analyze: collect nothing, so
         // `files_scanned` stays 0 instead of counting no-op scans.
         let mut oversized: Vec<(PathBuf, u64)> = Vec::new();
+        let mut walk_issues: Vec<String> = Vec::new();
         let mut left_out = LeftOut::new();
         let files = match effective_lang {
             Some(l) if self.path.is_dir() && !is_natively_analyzed(l) => Vec::new(),
@@ -156,6 +157,7 @@ impl VulnArgs {
                 effective_lang,
                 self.no_default_ignore,
                 &mut oversized,
+                &mut walk_issues,
                 // The tally is only used for an autodetected folder language.
                 if self.lang.is_none() && self.path.is_dir() {
                     Some(&mut left_out)
@@ -180,6 +182,11 @@ impl VulnArgs {
         // languages it left out, with counts. The scan is not widened.
         if self.lang.is_none() && self.path.is_dir() {
             warnings.extend(left_out_warnings(effective_lang, &left_out));
+        }
+        // An entry the walk could not read counts as skipped and is named.
+        for issue in walk_issues {
+            files_skipped += 1;
+            warnings.push(issue);
         }
         // A folder walk drops a file over the size cap; say so, as `secure`
         // does, instead of leaving it out of the report silently.
@@ -352,7 +359,7 @@ impl VulnArgs {
                 serde_json::to_string_pretty(&sarif)?
             }
             OutputFormat::Text => format_vuln_text(&report),
-            _ => serde_json::to_string_pretty(&report)?,
+            _ => crate::output::json_string(format, &report)?,
         };
 
         if let Some(ref output_path) = self.output {
@@ -519,6 +526,7 @@ fn collect_files(
     lang: Option<Language>,
     no_default_ignore: bool,
     oversized: &mut Vec<(PathBuf, u64)>,
+    walk_issues: &mut Vec<String>,
     mut left_out: Option<&mut LeftOut>,
 ) -> Result<Vec<PathBuf>, RemainingError> {
     let mut files = Vec::new();
@@ -540,7 +548,16 @@ fn collect_files(
         if no_default_ignore {
             walker = walker.no_default_ignore();
         }
-        for entry in walker.iter() {
+        for item in walker.iter_results() {
+            // An entry the walk cannot read (an unreadable subfolder) is a skip,
+            // not a silent drop (TRDD-9LWUVMOU).
+            let entry = match item {
+                Ok(entry) => entry,
+                Err(issue) => {
+                    walk_issues.push(issue.to_string());
+                    continue;
+                }
+            };
             let entry_path = entry.path();
             if !entry_path.is_file() {
                 continue;
@@ -1767,7 +1784,15 @@ mod tests {
         std::fs::write(temp.path().join("b.rs"), "fn main() {}").unwrap();
         std::fs::write(temp.path().join("c.txt"), "ignore").unwrap();
 
-        let files = collect_files(temp.path(), None, false, &mut Vec::new(), None).unwrap();
+        let files = collect_files(
+            temp.path(),
+            None,
+            false,
+            &mut Vec::new(),
+            &mut Vec::new(),
+            None,
+        )
+        .unwrap();
         assert!(files.iter().any(|f| f.ends_with("a.py")));
         assert!(files.iter().any(|f| f.ends_with("b.rs")));
         assert!(!files.iter().any(|f| f.ends_with("c.txt")));

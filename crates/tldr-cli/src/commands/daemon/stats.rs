@@ -160,7 +160,7 @@ impl StatsArgs {
 
                 match output_format {
                     OutputFormat::Json | OutputFormat::Compact => {
-                        println!("{}", serde_json::to_string_pretty(&output)?);
+                        println!("{}", crate::output::json_string(format, &output)?);
                     }
                     OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                         if !quiet {
@@ -173,7 +173,7 @@ impl StatsArgs {
                 let empty = EmptyStatsOutput::empty();
                 match output_format {
                     OutputFormat::Json | OutputFormat::Compact => {
-                        println!("{}", serde_json::to_string_pretty(&empty)?);
+                        println!("{}", crate::output::json_string(format, &empty)?);
                     }
                     OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                         if !quiet {

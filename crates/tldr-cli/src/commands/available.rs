@@ -111,15 +111,15 @@ impl AvailableArgs {
 
         // Handle specific queries
         if let Some(ref expr) = self.check {
-            return self.handle_check_query(&result, expr, &writer);
+            return self.handle_check_query(&result, expr, &writer, format);
         }
 
         if let Some(line) = self.at_line {
-            return self.handle_at_line_query(&result, line, &writer);
+            return self.handle_at_line_query(&result, line, &writer, format);
         }
 
         if let Some(ref expr) = self.killed_by {
-            return self.handle_killed_by_query(&result, expr, &writer);
+            return self.handle_killed_by_query(&result, expr, &writer, format);
         }
 
         // Default: output full result
@@ -153,6 +153,7 @@ impl AvailableArgs {
         result: &AvailableExprsInfo,
         expr: &str,
         writer: &crate::output::OutputWriter,
+        format: OutputFormat,
     ) -> Result<()> {
         // Find blocks where this expression is available
         let mut available_in_blocks = Vec::new();
@@ -169,7 +170,7 @@ impl AvailableArgs {
             "is_redundant": result.redundant_computations().iter().any(|(text, _, _)| text == expr),
         });
 
-        let json = serde_json::to_string_pretty(&output)
+        let json = crate::output::json_string(format, &output)
             .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
         writer.write_text(&json)?;
         Ok(())
@@ -180,6 +181,7 @@ impl AvailableArgs {
         result: &AvailableExprsInfo,
         line: usize,
         writer: &crate::output::OutputWriter,
+        format: OutputFormat,
     ) -> Result<()> {
         // Find expressions available at the given line
         let mut available_exprs = Vec::new();
@@ -206,7 +208,7 @@ impl AvailableArgs {
             "available_expressions": available_exprs,
         });
 
-        let json = serde_json::to_string_pretty(&output)
+        let json = crate::output::json_string(format, &output)
             .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
         writer.write_text(&json)?;
         Ok(())
@@ -217,6 +219,7 @@ impl AvailableArgs {
         result: &AvailableExprsInfo,
         expr: &str,
         writer: &crate::output::OutputWriter,
+        format: OutputFormat,
     ) -> Result<()> {
         // Find what variables kill this expression
         let mut killers = Vec::new();
@@ -250,7 +253,7 @@ impl AvailableArgs {
             "killed_by_redefinition_of": killers,
         });
 
-        let json = serde_json::to_string_pretty(&output)
+        let json = crate::output::json_string(format, &output)
             .map_err(|e| anyhow::anyhow!("JSON serialization failed: {}", e))?;
         writer.write_text(&json)?;
         Ok(())

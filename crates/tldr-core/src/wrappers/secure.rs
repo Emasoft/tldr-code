@@ -101,7 +101,10 @@ pub struct SecureReport {
 ///   reads as a clean scan when it was not: a single file taint analysis cannot
 ///   handle, a folder with nothing it covers, skipped files and an unknown
 ///   language all appear in `warnings`, and `summary` carries
-///   `vulnerabilities_files_scanned` / `vulnerabilities_files_skipped`.
+///   `vulnerabilities_files_scanned` / `vulnerabilities_files_skipped`. The
+///   secrets half is the same: files it could not read (unreadable file or
+///   folder, non-UTF-8 text) appear in `warnings` and in `secrets_files_scanned`
+///   / `secrets_files_skipped` (binary files are skipped silently).
 /// * `Err(TldrError)` - On critical failure
 ///
 /// # Example
@@ -230,6 +233,8 @@ pub(super) fn collect_warnings(report: &SecureReport) -> Vec<String> {
         if !secrets_result.success {
             let why = secrets_result.error.as_deref().unwrap_or("it failed");
             warnings.push(format!("secrets scan did not run: {why}"));
+        } else if let Some(secrets_report) = secrets_report_of(report) {
+            warnings.extend(secrets_report.warnings);
         }
     }
     if let Some(vuln_result) = report.sub_results.get("vulnerabilities") {
@@ -244,7 +249,20 @@ pub(super) fn collect_warnings(report: &SecureReport) -> Vec<String> {
             }
         }
     }
+    // Both halves word an unreadable folder the same way: name it once.
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone()));
     warnings
+}
+
+/// The secrets half's report, `None` when it failed.
+fn secrets_report_of(report: &SecureReport) -> Option<SecretsReport> {
+    report
+        .sub_results
+        .get("secrets")
+        .filter(|r| r.success)
+        .and_then(|r| r.data.clone())
+        .and_then(|data| serde_json::from_value::<SecretsReport>(data).ok())
 }
 
 /// `(files_scanned, files_skipped)` of the vulnerability half; zeros when it
@@ -307,6 +325,16 @@ fn build_summary(report: &SecureReport) -> HashMap<String, serde_json::Value> {
     summary.insert(
         "vulnerabilities_files_skipped".to_string(),
         serde_json::json!(vuln_skipped),
+    );
+    let (secrets_scanned, secrets_skipped) =
+        secrets_report_of(report).map_or((0, 0), |s| (s.files_scanned, s.files_skipped));
+    summary.insert(
+        "secrets_files_scanned".to_string(),
+        serde_json::json!(secrets_scanned),
+    );
+    summary.insert(
+        "secrets_files_skipped".to_string(),
+        serde_json::json!(secrets_skipped),
     );
 
     summary

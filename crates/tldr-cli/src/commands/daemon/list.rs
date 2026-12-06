@@ -39,7 +39,7 @@ impl DaemonListArgs {
         match format {
             OutputFormat::Json | OutputFormat::Compact => {
                 let out = DaemonListOutput { daemons: &entries };
-                println!("{}", serde_json::to_string_pretty(&out)?);
+                println!("{}", crate::output::json_string(format, &out)?);
             }
             OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                 if entries.is_empty() {

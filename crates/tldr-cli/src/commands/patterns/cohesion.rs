@@ -177,7 +177,7 @@ impl CohesionArgs {
             let text = format_cohesion_text(&report);
             println!("{}", text);
         } else {
-            let json = serde_json::to_string_pretty(&report)?;
+            let json = crate::output::json_string(global_format, &report)?;
             println!("{}", json);
         }
 

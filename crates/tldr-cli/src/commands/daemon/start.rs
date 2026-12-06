@@ -163,7 +163,7 @@ impl DaemonStartArgs {
         if !quiet {
             match format {
                 OutputFormat::Json | OutputFormat::Compact => {
-                    println!("{}", serde_json::to_string_pretty(&output)?);
+                    println!("{}", crate::output::json_string(format, &output)?);
                 }
                 OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                     println!("Daemon started with PID {}", our_pid);
@@ -224,7 +224,7 @@ impl DaemonStartArgs {
         if !quiet {
             match format {
                 OutputFormat::Json | OutputFormat::Compact => {
-                    println!("{}", serde_json::to_string_pretty(&output)?);
+                    println!("{}", crate::output::json_string(format, &output)?);
                 }
                 OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                     println!("Daemon started with PID {}", pid);

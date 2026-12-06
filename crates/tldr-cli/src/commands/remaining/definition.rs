@@ -512,7 +512,7 @@ impl DefinitionArgs {
                 let text = format_definition_text(&result);
                 fs::write(output_path, text)?;
             } else {
-                let json = serde_json::to_string_pretty(&result)?;
+                let json = crate::output::json_string(format, &result)?;
                 fs::write(output_path, json)?;
             }
         } else if use_text {
@@ -631,7 +631,7 @@ fn lookup_by_name(
 ///    symbol text, return that binding's location.
 /// 2. **File scope**: scan the file for top-level definitions
 ///    (functions, classes, Python module-level assignments). Reuses the
-///    existing [`find_symbol_in_file`] helper.
+///    existing `find_symbol_in_file` helper.
 /// 3. **Import scope**: if the symbol matches an `import` / `use`
 ///    alias, return the import line (so `click` in `click.echo(...)`
 ///    resolves to `import click`).
@@ -3759,7 +3759,7 @@ fn find_symbol_in_file(
     find_symbol_in_file_with(symbol, file, source, language, true)
 }
 
-/// [`find_symbol_in_file`] with the switch for JS/TS module-level
+/// `find_symbol_in_file` with the switch for JS/TS module-level
 /// `const`/`let`/`var` bindings. The project walk passes `false`: a same-named
 /// variable in whichever unrelated file sorts first must not beat the real
 /// function or class in a later one (TRDD-S2A9VOEG).
@@ -4248,7 +4248,7 @@ fn is_inside_function(node: Node) -> bool {
 /// Python uses an import-based resolver (parses `from X import Y` /
 /// `import X` and follows them); other languages do a project-wide walk
 /// of files matching the language's extensions and run
-/// [`find_symbol_in_file`] on each. The walk-based approach is correct
+/// `find_symbol_in_file` on each. The walk-based approach is correct
 /// for the canonical small fixture and large enough to be useful in
 /// practice. For projects whose import topology is essential (large TS
 /// monorepos, etc.), the daemon-backed `ModuleIndex` already handles

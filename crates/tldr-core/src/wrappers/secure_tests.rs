@@ -65,6 +65,84 @@ fn test_failed_secrets_scan_is_a_warning() {
     );
 }
 
+/// Files the secrets scan skipped are named in the report `warnings` (TRDD-9LWUVMOU).
+#[test]
+fn test_skipped_secrets_files_are_warnings() {
+    use crate::wrappers::SubAnalysisResult;
+    let mut report = SecureReport {
+        wrapper: "secure".to_string(),
+        path: "x".to_string(),
+        findings: Vec::new(),
+        sub_results: HashMap::new(),
+        summary: HashMap::new(),
+        total_elapsed_ms: 0.0,
+        warnings: Vec::new(),
+    };
+    report.sub_results.insert(
+        "secrets".to_string(),
+        SubAnalysisResult {
+            name: "secrets".to_string(),
+            success: true,
+            data: Some(serde_json::json!({
+                "findings": [],
+                "files_scanned": 1,
+                "patterns_checked": 1,
+                "summary": {"total_findings": 0, "by_severity": {}, "by_pattern": {}},
+                "files_skipped": 1,
+                "warnings": ["Skipped /x/locked: could not be read (denied)"]
+            })),
+            error: None,
+            elapsed_ms: 0.0,
+        },
+    );
+    let warnings = collect_warnings(&report);
+    assert!(
+        warnings.iter().any(|w| w.contains("/x/locked")),
+        "{warnings:?}"
+    );
+}
+
+/// End to end: an unreadable subfolder is counted by BOTH halves in the summary
+/// and named once in `warnings` (the two halves word it the same way).
+#[cfg(unix)]
+#[test]
+fn test_unreadable_subfolder_reaches_the_secure_report() {
+    use std::os::unix::fs::PermissionsExt;
+    let tmp = TempDir::new().unwrap();
+    fs::write(tmp.path().join("good.py"), "x = 1\n").unwrap();
+    let sub = tmp.path().join("locked");
+    fs::create_dir(&sub).unwrap();
+    fs::write(sub.join("hidden.py"), "y = 2\n").unwrap();
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = fs::read_dir(&sub).is_ok();
+    let report = run_secure(tmp.path().to_str().unwrap(), None, false);
+    fs::set_permissions(&sub, fs::Permissions::from_mode(0o755)).unwrap();
+    if readable {
+        return; // running as root: nothing to skip
+    }
+    let report = report.unwrap();
+    assert_eq!(
+        report.summary["secrets_files_skipped"], 1,
+        "{:?}",
+        report.summary
+    );
+    assert_eq!(
+        report.summary["vulnerabilities_files_skipped"], 1,
+        "{:?}",
+        report.summary
+    );
+    let named = report
+        .warnings
+        .iter()
+        .filter(|w| w.contains("locked"))
+        .count();
+    assert_eq!(
+        named, 1,
+        "named once, not once per half: {:?}",
+        report.warnings
+    );
+}
+
 #[test]
 fn test_secure_finding_deserialization() {
     let json = serde_json::json!({

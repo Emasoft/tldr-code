@@ -141,7 +141,7 @@ and in fact with the current MCP handler, which passes no embedding client
 |------|-------------|-----------|
 | `tldr_health` | Health dashboard combining complexity, smells, maintainability | `path`, `language?` |
 | `tldr_todo` | Action items from analysis (high complexity, dead code, security issues) | `path`, `language?` |
-| `tldr_secure` | Security summary combining secrets scan and vulnerability detection. `security_score` is `incomplete` when the secrets scan failed, when the taint scan analyzed nothing, or when it skipped files and no issue was found; `warnings` says why. An unknown `language` is an error | `path`, `language?` |
+| `tldr_secure` | Security summary combining secrets scan and vulnerability detection. `security_score` is `incomplete` when the secrets scan failed, when the taint scan analyzed nothing, or when either scan skipped files and no issue was found; `warnings` says why. An unknown `language` is an error | `path`, `language?` |
 
 ## Tool Definitions
 

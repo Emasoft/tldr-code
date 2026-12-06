@@ -94,6 +94,20 @@ impl OutputFormat {
     }
 }
 
+/// Serialize `value` as JSON for `format`: one line for `Compact`, indented
+/// otherwise. Commands that print or write their own JSON (instead of going
+/// through `OutputWriter`) call this so `-f compact` is never indented
+/// (TRDD-F6EFGFTG: `to_string_pretty` was called for the `Json | Compact` arm).
+pub fn json_string<T: Serialize + ?Sized>(
+    format: OutputFormat,
+    value: &T,
+) -> serde_json::Result<String> {
+    match format {
+        OutputFormat::Compact => serde_json::to_string(value),
+        _ => serde_json::to_string_pretty(value),
+    }
+}
+
 /// Validate that a `--format` is supported by a given subcommand.
 ///
 /// Implements **format-flag-strictness-v1**: many commands previously silently
@@ -1362,6 +1376,19 @@ pub fn format_smells_text(report: &tldr_core::SmellsReport) -> String {
     output
 }
 
+/// The part of the secrets text output that names the files the scan could not
+/// read (empty when none), so a partial scan does not read as complete.
+fn secrets_skip_section(report: &tldr_core::SecretsReport) -> String {
+    if report.files_skipped == 0 {
+        return String::new();
+    }
+    let mut out = format!("\nSkipped {} file(s):\n", report.files_skipped);
+    for warning in &report.warnings {
+        out.push_str(&format!("  {warning}\n"));
+    }
+    out
+}
+
 /// Format secrets report for text output
 pub fn format_secrets_text(report: &tldr_core::SecretsReport) -> String {
     let mut output = String::new();
@@ -1374,6 +1401,7 @@ pub fn format_secrets_text(report: &tldr_core::SecretsReport) -> String {
 
     if report.findings.is_empty() {
         output.push_str("  No secrets detected.\n");
+        output.push_str(&secrets_skip_section(report));
         return output;
     }
 
@@ -1452,6 +1480,7 @@ pub fn format_secrets_text(report: &tldr_core::SecretsReport) -> String {
     }
     output.push_str(&format!("Summary: {}\n", parts.join(", ")));
 
+    output.push_str(&secrets_skip_section(report));
     output
 }
 

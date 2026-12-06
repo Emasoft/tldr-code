@@ -88,7 +88,7 @@ impl DaemonQueryArgs {
                             // Pretty-print JSON
                             if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&response)
                             {
-                                println!("{}", serde_json::to_string_pretty(&parsed)?);
+                                println!("{}", crate::output::json_string(format, &parsed)?);
                             } else {
                                 println!("{}", response);
                             }
@@ -119,7 +119,7 @@ impl DaemonQueryArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             eprintln!("Error: Daemon not running");
@@ -138,7 +138,7 @@ impl DaemonQueryArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             eprintln!("Error: Invalid JSON parameters: {}", msg);
@@ -157,7 +157,7 @@ impl DaemonQueryArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             eprintln!("Error: {}", e);

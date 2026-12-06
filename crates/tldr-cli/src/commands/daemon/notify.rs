@@ -113,7 +113,7 @@ impl DaemonNotifyArgs {
             if !quiet {
                 match format {
                     OutputFormat::Json | OutputFormat::Compact => {
-                        println!("{}", serde_json::to_string_pretty(&output)?);
+                        println!("{}", crate::output::json_string(format, &output)?);
                     }
                     OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                         eprintln!("Error: File '{}' is outside project root", file.display());
@@ -146,7 +146,7 @@ impl DaemonNotifyArgs {
                                     "Daemon not running (notification ignored)".to_string(),
                                 ),
                             };
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             // Silent - don't interrupt editor workflow
@@ -169,7 +169,7 @@ impl DaemonNotifyArgs {
                                 reindex_triggered: false,
                                 message: Some(format!("Notification failed: {} (ignored)", e)),
                             };
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             // Silent - don't interrupt editor workflow
@@ -206,7 +206,7 @@ impl DaemonNotifyArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             if reindex_triggered {
@@ -234,7 +234,7 @@ impl DaemonNotifyArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             println!("Status: {}", status);
@@ -253,7 +253,7 @@ impl DaemonNotifyArgs {
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
-                            println!("{}", serde_json::to_string_pretty(&output)?);
+                            println!("{}", crate::output::json_string(format, &output)?);
                         }
                         OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
                             eprintln!("Error: {}", error);

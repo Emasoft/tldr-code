@@ -188,15 +188,16 @@ pub fn handle_api_check(args: Value) -> ToolsCallResult {
 
 /// The `tldr_secure` `security_score`. "incomplete" whenever a half did not run
 /// to the end: the secrets scan failed, or the taint scan analyzed nothing (even
-/// with issues found, the picture is partial), or it skipped files and found no
-/// issue (so "excellent" would read as a clean full scan).
+/// with issues found, the picture is partial), or either half skipped files and
+/// found no issue (so "excellent" would read as a clean full scan). `skipped` is
+/// the files skipped by both halves together.
 fn overall_score(
     total_issues: usize,
     secrets_ok: bool,
     vuln_analyzed: bool,
-    vuln_skipped: usize,
+    skipped: usize,
 ) -> &'static str {
-    if !secrets_ok || !vuln_analyzed || (total_issues == 0 && vuln_skipped > 0) {
+    if !secrets_ok || !vuln_analyzed || (total_issues == 0 && skipped > 0) {
         "incomplete"
     } else if total_issues == 0 {
         "excellent"
@@ -254,15 +255,30 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
     // A failed secrets scan is named too, never silent.
     warnings.extend(secrets_failure_warning(&secrets_result));
 
+    // What the secrets scan could not read is named too (TRDD-9LWUVMOU).
+    let secrets_skipped = secrets_result.as_ref().map_or(0, |r| r.files_skipped);
+    if let Ok(report) = &secrets_result {
+        warnings.extend(report.warnings.iter().cloned());
+    }
+    // Both halves word an unreadable folder the same way: name it once.
+    let mut seen = std::collections::HashSet::new();
+    warnings.retain(|w| seen.insert(w.clone()));
+
     let secrets_summary = match &secrets_result {
-        Ok(report) => serde_json::json!({
-            "total_findings": report.findings.len(),
-            "files_scanned": report.files_scanned,
-            "critical": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Critical).count(),
-            "high": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::High).count(),
-            "medium": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Medium).count(),
-            "low": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Low).count(),
-        }),
+        Ok(report) => {
+            let mut summary = serde_json::json!({
+                "total_findings": report.findings.len(),
+                "files_scanned": report.files_scanned,
+                "critical": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Critical).count(),
+                "high": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::High).count(),
+                "medium": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Medium).count(),
+                "low": report.findings.iter().filter(|f| f.severity == tldr_core::Severity::Low).count(),
+            });
+            if report.files_skipped > 0 {
+                summary["files_skipped"] = serde_json::json!(report.files_skipped);
+            }
+            summary
+        }
         Err(e) => serde_json::json!({"error": e.to_string()}),
     };
 
@@ -294,7 +310,7 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
         total_issues,
         secrets_result.is_ok(),
         vuln_analyzed,
-        vuln_skipped,
+        vuln_skipped + secrets_skipped,
     );
 
     let mut value = serde_json::json!({

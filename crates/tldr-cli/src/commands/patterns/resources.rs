@@ -3833,7 +3833,7 @@ pub fn run(args: ResourcesArgs, global_format: GlobalOutputFormat) -> anyhow::Re
     let output = if use_text {
         format_resources_text(&report)
     } else {
-        serde_json::to_string_pretty(&report)?
+        crate::output::json_string(global_format, &report)?
     };
 
     println!("{}", output);

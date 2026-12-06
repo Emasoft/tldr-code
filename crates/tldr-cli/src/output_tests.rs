@@ -1438,6 +1438,8 @@ fn make_secrets_report(findings: Vec<SecretFinding>, files_scanned: usize) -> Se
             by_severity,
             by_pattern,
         },
+        files_skipped: 0,
+        warnings: Vec::new(),
     }
 }
 
@@ -1458,6 +1460,62 @@ fn make_finding(
         description: String::new(),
         line_content: None,
     }
+}
+
+/// `json_string` is one line for `Compact` and indented for every other format
+/// (TRDD-F6EFGFTG): the helper every self-printing command and the daemon
+/// subcommands use.
+#[test]
+fn test_json_string_is_one_line_only_for_compact() {
+    use crate::output::{json_string, OutputFormat};
+    let value = serde_json::json!({"a": 1, "b": [1, 2]});
+    let compact = json_string(OutputFormat::Compact, &value).expect("serializes");
+    assert_eq!(compact, "{\"a\":1,\"b\":[1,2]}");
+    for format in [
+        OutputFormat::Json,
+        OutputFormat::Text,
+        OutputFormat::Sarif,
+        OutputFormat::Dot,
+    ] {
+        let out = json_string(format, &value).expect("serializes");
+        assert!(out.lines().count() > 1, "{format:?}: {out}");
+    }
+}
+
+/// A secrets scan that skipped files says so in the text output too, with or
+/// without findings (TRDD-9LWUVMOU).
+#[test]
+fn test_format_secrets_text_lists_skipped_files() {
+    let mut report = make_secrets_report(vec![], 3);
+    report.files_skipped = 1;
+    report.warnings = vec!["Skipped /x/locked: could not be read (denied)".to_string()];
+    let text = format_secrets_text(&report);
+    assert!(text.contains("No secrets detected"), "{text}");
+    assert!(text.contains("Skipped 1 file(s)"), "{text}");
+    assert!(text.contains("/x/locked"), "{text}");
+
+    let mut with_finding = make_secrets_report(
+        vec![make_finding(
+            SecretSeverity::High,
+            "AWS Access Key",
+            "/x/a.py",
+            1,
+            "AKIA****",
+        )],
+        3,
+    );
+    with_finding.files_skipped = 1;
+    with_finding.warnings = report.warnings.clone();
+    let text = format_secrets_text(&with_finding);
+    assert!(text.contains("Summary:"), "{text}");
+    assert!(text.contains("Skipped 1 file(s)"), "{text}");
+}
+
+/// A complete scan prints no skip section.
+#[test]
+fn test_format_secrets_text_has_no_skip_section_when_complete() {
+    let text = format_secrets_text(&make_secrets_report(vec![], 3));
+    assert!(!text.contains("Skipped"), "{text}");
 }
 
 /// Test: Empty findings shows "No secrets detected"

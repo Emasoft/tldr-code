@@ -118,7 +118,7 @@ impl DaemonLogArgs {
 
         let read = read_daemon_log(&log_path, &query);
         if use_json {
-            println!("{}", serde_json::to_string_pretty(&read.entries)?);
+            println!("{}", crate::output::json_string(format, &read.entries)?);
             return Ok(());
         }
 

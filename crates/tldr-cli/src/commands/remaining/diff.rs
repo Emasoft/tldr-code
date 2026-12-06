@@ -880,7 +880,7 @@ impl DiffArgs {
         // Output
         match format {
             OutputFormat::Json => {
-                let json = report_json(&report, unlisted)?;
+                let json = report_json(&report, unlisted, format)?;
                 if let Some(ref output_path) = self.output {
                     fs::write(output_path, &json)?;
                 } else {
@@ -897,7 +897,7 @@ impl DiffArgs {
             }
             OutputFormat::Sarif | OutputFormat::Compact | OutputFormat::Dot => {
                 // Other formats not supported for diff, fall back to JSON
-                let json = report_json(&report, unlisted)?;
+                let json = report_json(&report, unlisted, format)?;
                 println!("{}", json);
             }
         }
@@ -1867,14 +1867,14 @@ fn format_diff_text(report: &DiffReport) -> String {
 /// (TRDD-7QZZLAG8): the other files that differ but that the folder level does not
 /// list. It is not a `DiffReport` field, so the report type and its other users stay
 /// as they are.
-fn report_json(report: &DiffReport, unlisted: usize) -> Result<String> {
+fn report_json(report: &DiffReport, unlisted: usize, format: OutputFormat) -> Result<String> {
     let mut value = serde_json::to_value(report)?;
     if unlisted > 0 {
         if let Some(object) = value.as_object_mut() {
             object.insert("unlisted_changed_files".to_string(), unlisted.into());
         }
     }
-    Ok(serde_json::to_string_pretty(&value)?)
+    Ok(crate::output::json_string(format, &value)?)
 }
 
 /// `format_diff_text`, plus a line counting the changed files the report does not list.
