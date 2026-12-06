@@ -216,9 +216,20 @@ whitespace or line endings differ is one `format` change reported, with
 `fallback_granularity: "bytes"`. `--semantic-only` keeps differences in comments,
 blank lines or trailing whitespace only reported as identical (indentation and
 in-line spacing count as content). The directory forms (`-g class|file|module|architecture`)
-compare every file: source files at the chosen level and, when that finds no change, the
-remaining files by path, size and bytes (`fallback_granularity: "files"`, one entry per added,
-removed or changed file). Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
+compare in two steps, and the second runs only when the first finds no change at all:
+(1) the chosen level; (2) the remaining files by path, size and bytes
+(`fallback_granularity: "files"`, one entry per added, removed or changed file; non-source
+files at `class`, `file` and `module`, every file at `architecture`). Once one change is
+found at the chosen level, the remaining files are not compared, so the report lists only
+that level's changes. `architecture` compares layers first: each top-level directory is
+classified into a layer (`api`, `core`, `utility`, `middleware`, `service`, `test`, `config`,
+`data`, `entry` or `other`, by its name, else by its import flow); an added or removed
+directory, or a directory that moved to another layer, is reported in `arch_changes`, and the
+files are compared only when there is none. `identical: false` with an empty `arch_changes`
+and `fallback_granularity: "files"` therefore means a file differs inside an unchanged
+layout. A file directly in the root folder belongs to no layer.
+
+Version-control data and tool caches (`.git`, `.hg`, `.svn`, `.jj`,
 `.tldr`, `__pycache__`, `.DS_Store`) are ignored; broken symlinks, and non-source files inside
 symlinked folders, are not compared.
 

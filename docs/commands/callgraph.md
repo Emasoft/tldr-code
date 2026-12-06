@@ -244,7 +244,8 @@ tldr hubs src/ --threshold 0.6
   usage error: exit code 2, message on stderr, nothing on stdout. Pass a PATH
   that contains the file, or omit PATH. An explicit `.` counts as given.
   PATH only checks containment: a project marker above PATH still sets the
-  scanned root (PATH is not necessarily the folder that is walked).
+  scanned root (PATH is not necessarily the folder that is walked), so importers
+  outside PATH are still found.
 - Refused roots, for any target: when the FINAL scan root (the current
   directory, the file's folder or a marker folder) is the filesystem root, the
   home folder or a system temp folder (`/tmp`, `/private/tmp`, `/var/tmp`,
@@ -260,6 +261,7 @@ tldr hubs src/ --threshold 0.6
 
 **Example:**
 ```bash
+# A file target: the file's project root is scanned (slow in a large repository)
 tldr whatbreaks src/utils.py
 
 # File outside the current directory: its own project root is analyzed

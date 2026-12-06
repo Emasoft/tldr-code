@@ -209,7 +209,7 @@ tldr health src/
 | `embed` | Generate embeddings for code chunks * |
 | `dice` | Similarity between two code fragments |
 | `context` | LLM-ready context from entry point |
-| `definition` | Go-to-definition |
+| `definition` | Go-to-definition: `--symbol X --file F` or `FILE LINE COLUMN`; follows relative imports |
 | `explain` | Comprehensive function analysis |
 
 \* Requires the `semantic` feature: `cargo install tldr-cli --features semantic` (or `--path crates/tldr-cli` from a checkout)

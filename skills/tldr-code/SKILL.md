@@ -46,7 +46,7 @@ function that does Y" — the table below maps each to the command that answers 
 |---|---|---|
 | Understand a module | Read the whole file | `tldr structure <path>` |
 | Navigate a huge XML/HTML/SVG document without drowning | Read the whole file | `tldr structure <file> --max-depth 2` — depth-narrowed, tree-indented node tree; inline `<script>`/`<style>` bodies and SVG foreignObject HTML are navigable virtual documents (`page.html#script-1`, `page.html#fo-1#style-1`) |
-| Find where X is defined | Grep + read | `tldr definition --symbol X --file <f>` (`--symbol` needs `--file`) |
+| Find where X is defined | Grep + read | `tldr definition --symbol X --file <f> --project <dir>` (`--symbol` needs `--file`; keep `--project` small; fallback `tldr references X <path>`, which prints the definition first) |
 | See every caller of X | Grep the name | `tldr references X <path>` / `tldr impact X <path>` |
 | Know what breaks if you change X | Guess | `tldr whatbreaks X <path>` |
 | Get only the code that affects line N | Read the file | `tldr slice <file> <fn> <N>` — default output is NOT contiguous source (banner-warned); add `--contiguous` for a gapless view, or `tldr body` for byte-faithful source |
@@ -63,8 +63,8 @@ have open.** Read the actual file only once `tldr` has pinned the exact lines.
 
 ```bash
 # BEFORE EDITING a symbol — get its definition, its callers, and blast radius:
-tldr definition --symbol parse_config --file src/config.py --project .   # by NAME: --symbol REQUIRES --file
-                                          # (positional form is `tldr definition <FILE> <LINE> <COLUMN>`)
+tldr definition --symbol parse_config --file src/config.py --project src/   # by NAME: --symbol REQUIRES --file;
+                                          # keep --project small (positional form: `tldr definition <FILE> <LINE> <COLUMN>`)
 tldr impact parse_config src/             # who calls it (reverse call graph; also non-call
                                           # reference sites, e.g. "reference (not a call) at line N")
 tldr whatbreaks parse_config src/         # what breaks if its behavior changes
@@ -97,7 +97,7 @@ tldr calls src/                           # cross-file call graph
 
 # FIND code without an exact name — `tldr search` works in every build:
 tldr search 'retry.*backoff' src/         # BM25 + structure + call-graph context cards
-tldr search --regex 'NEEDLE-42' .         # exact text in EVERY language/format under . (no --lang needed)
+tldr search --regex 'NEEDLE-42' . --no-callgraph   # exact text in EVERY language/format under . (no --lang needed); without --no-callgraph it ran past 120 s from a large repo root (re-timed)
 # every match: default -k 10 cuts the list and says "showing N of M"; -k 0 over a large tree is slow
 # with the call graph on (search builds one whole-project call graph; the default search too), so add --no-callgraph
 tldr search --regex 'NEEDLE-42' . -k 0 --no-callgraph
@@ -127,7 +127,7 @@ Most commands take `<PATH>`. These do NOT — getting them wrong yields a confus
 
 | Command | Real shape | Trap |
 |---|---|---|
-| `definition` | `--symbol X --file <f>` (or positional `<FILE> <LINE> <COLUMN>`) | `--symbol` **requires** `--file`; `tldr definition X src/` reads `X` as the FILE |
+| `definition` | `--symbol X --file <f> --project <dir>` (or positional `<FILE> <LINE> <COLUMN>`) | `--symbol` **requires** `--file` (`--symbol X --project <dir>` alone exits 1 "--file is required with --symbol"); `tldr definition X src/` reads `src/` as LINE and exits 2 with a hint naming the `--symbol` form; keep `--project` small, and use `tldr references X <path>` (definition first) as the fallback |
 | `explain`, `taint`, `complexity`, `contracts`, `reaching-defs`, `available`, `dead-stores` | `<FILE> <FUNCTION>` | file FIRST, function second; not a directory |
 | `slice` | `<FILE> <FUNCTION> <LINE>` | — |
 | `chop` | `<FILE> <FUNCTION> <FROM> <TO>` | needs **two** line numbers |
@@ -211,8 +211,9 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   function\|file\|module`, `--depth`, `--quick` skips change-impact, `--lang`). A file target
   outside the current directory (no PATH) is analyzed in its own project root, one `note:` on
   stderr; with an explicit PATH it must lie inside PATH or the command exits 2. PATH only checks
-  containment: a project marker above PATH still sets the scanned root. When the final root is
-  the filesystem root, the home folder or a system temp folder, it exits 2 (unless PATH names it)
+  containment: a project marker above PATH still sets the scanned root (so PATH does not narrow
+  a file target's scan, which is slow in a large repository; function/module targets walk PATH).
+  When the final root is the filesystem root, the home folder or a system temp folder, it exits 2 (unless PATH names it)
 - `references` `[refs]` — all references to a symbol (`--include-definition`,
   `-t/--kinds call,read,write,import,type`, `-s/--scope local\|file\|workspace`,
   `-n/--limit` (default 20; text mode prints `showing N of M references` when it cuts the list;
@@ -333,15 +334,25 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `context` — LLM-ready context from an entry point (`--depth`, `--include-docstrings`,
   `--file` to disambiguate; positional PATH, `--project` deprecated)
 - `definition` `[def]` — go-to-definition: where a symbol is defined (`--symbol`
-  needs `--file`; `--project`, `--workspace=true\|false`)
+  needs `--file`; `--project`, `--workspace=true\|false`). Follows relative imports (JS/TS and
+  `export ... from` chains; Python relative imports); the position form `FILE LINE COLUMN` on a name
+  imported from outside the project (an npm package) answers with the import line only,
+  `"import_only": true` and the source in `symbol.module`, while `--symbol` on the same name exits 20 (not found).
+  Without `--project` the root is auto-detected (never `/`, the home folder or a system temp folder)
+  and searched only when the name is not found in the file or its imports
 - `explain` `[exp]` — full function analysis (signature, purity, complexity,
   callers, callees) (`--scope DIR`, `--no-callers`, `--depth N`; see Performance)
 
 **Aggregated / change**
 - `todo` — aggregate improvement suggestions (dead code, complexity, cohesion,
   similar) (`--detail`, `--quick`, `--max-items`)
-- `diff` `[df]` — AST-aware structural diff between two files
-  (`-g/--granularity token…architecture`, `--semantic-only`)
+- `diff` `[df]` — AST-aware structural diff between two files or two folders
+  (`-g/--granularity token…architecture`, `--semantic-only`). Without `--semantic-only`,
+  `identical` is true only for equal bytes. Folder forms (`class|file|module|architecture`) compare in two steps and the
+  second (the remaining files) runs only when the first finds no change: once one change is
+  found, the other files are not compared. `architecture` compares layers (top-level
+  directories) first, and compares files only when no directory was added, removed or moved
+  to another layer (details: `references/tools.md`)
 - `fix` `[fx]` — diagnose & auto-fix errors from compiler/runtime output
   (subcommands `diagnose` / `apply` / `check`; error text via `--error`,
   `--error-file`, or stdin)

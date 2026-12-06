@@ -69,8 +69,11 @@ tldr search "error handling" src/ -k 0 --no-callgraph
 tldr search "validate" src/ --no-callgraph
 
 # Regex mode: every supported language/format under src/ (code, Markdown,
-# YAML, JSON, ...); the report lists them in `languages_searched`
+# YAML, JSON, ...); the report lists them in `languages_searched`. Without -k the
+# list stops at 10 cards and says "showing N of M results"; for every match add
+# `-k 0` (and `--no-callgraph`, which is faster on a large tree)
 tldr search "get.*user" src/ --regex
+tldr search "get.*user" src/ --regex -k 0 --no-callgraph
 
 # Regex mode restricted to one language (repeat the command for another)
 tldr search "get.*user" src/ --regex --lang python

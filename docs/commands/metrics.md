@@ -108,8 +108,8 @@ tldr similar src/utils.py -n 10
 ```bash
 tldr definition src/main.py 10 5
 
-# By symbol name
-tldr definition --symbol process_data --file src/main.py
+# By symbol name: --symbol needs --file; keep --project to a small folder
+tldr definition --symbol process_data --file src/main.py --project src/
 ```
 
 ---

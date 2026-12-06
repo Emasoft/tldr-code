@@ -283,15 +283,19 @@ tldr logs app.log --grep "connection refused"
 3. JavaScript/TypeScript: follows relative imports and `export ... from` chains, with or without a project root. Python: follows relative imports without a root
 4. Searches the project root: `--project`, else the nearest folder above the file with a project marker (`.git`, `Cargo.toml`, `package.json`, ...). An auto-detected root that is `/`, the home folder or a system temp folder is not walked; `--workspace=false` turns auto-detection off
 
-An answer that is only the import line has `"import_only": true` and its source in `symbol.module`. A symbol that is not found exits 20.
+The position form (`FILE LINE COLUMN`) on a name imported from outside the project (for example an npm package) answers with only the import line: `"import_only": true` and its source in `symbol.module`. The `--symbol` form on the same name exits 20 (not found), as does any symbol that is not found.
 
 **Example:**
 ```bash
 # By position
 tldr definition src/main.py 10 5
 
-# By symbol name
-tldr definition --symbol process_data --file src/main.py
+# By symbol name: --symbol needs --file; keep --project to a small folder
+# (--symbol alone, or --symbol with only --project, is a usage error)
+tldr definition --symbol process_data --file src/main.py --project src/
+
+# Fallback: every reference, definition first
+tldr references process_data src/
 ```
 
 ---
