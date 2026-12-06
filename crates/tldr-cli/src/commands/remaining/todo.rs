@@ -218,11 +218,20 @@ impl TodoArgs {
                     // MUST stay BEFORE the `sub_results.insert(..)` below, which
                     // MOVES `result_value`. Moving it after stops compiling.
                     //
-                    // ponytail: no dedupe. On the surveyed run only `dead_code`
-                    // emitted a top-level `warnings` key, so nothing can collide
-                    // yet. Add one when a second producer warns about the same
-                    // file.
+                    // ponytail: no dedupe. `dead_code` (its own skipped-file list)
+                    // and, since TRDD-Q7VXK3M2, `complexity` and `cohesion` emit a
+                    // top-level `warnings` key. Their entries are prefixed with
+                    // the analysis name below, so they cannot collide with each
+                    // other; dead's are lifted verbatim, as before. Add a
+                    // dedupe when a producer warns about the same file twice
+                    // under the same prefix.
+                    let lifted_from = warnings.len();
                     lift_warnings(&result_value, &mut warnings);
+                    if matches!(*analysis, SubAnalysis::Complexity | SubAnalysis::Cohesion) {
+                        for warning in &mut warnings[lifted_from..] {
+                            *warning = prefix_analysis_warning(analysis.category(), warning);
+                        }
+                    }
 
                     // Store raw results if detail requested (match by parsing the detail arg)
                     if let Some(ref detail) = self.detail {
@@ -390,6 +399,22 @@ fn lift_warnings(result_value: &Value, out: &mut Vec<String>) {
         Some(s) => s.to_string(),
         None => w.to_string(),
     }));
+}
+
+/// Name the analysis a lifted warning came from.
+///
+/// TRDD-Q7VXK3M2: a `complexity`/`cohesion` report's warnings are per-file
+/// entries ("skipped <path>: <error>", "and N more files skipped") that say
+/// nothing about their origin once merged into `TodoReport.warnings`, so they
+/// get the `<analysis>: ` prefix. The "all N files failed" entry already
+/// starts with it and is returned unchanged, not prefixed twice.
+fn prefix_analysis_warning(analysis: &str, warning: &str) -> String {
+    let prefix = format!("{analysis}: ");
+    if warning.starts_with(&prefix) {
+        warning.to_string()
+    } else {
+        format!("{prefix}{warning}")
+    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,7 @@ trdd-id: Q7VXK3M2
 title: Sub-analyses swallow per-file errors so a wholly failed run returns Ok(empty)
 column: dev
 created: 2026-09-10T14:20:12+0200
-updated: 2026-12-06T19:54:36+0100
+updated: 2026-12-06T20:09:58+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -127,3 +127,7 @@ reason recorded. Do not decide it by picking the smaller diff.
 ## Decisions
 
 2026-12-06: a run where every file failed stays Ok, because an Err would hide the other sub-analyses; both core reports gain an additive warnings list (per failed file, sorted, at most 20 plus a count) and todo lifts it into TodoReport.warnings.
+
+## Findings
+
+2026-12-06: a run captured on a folder of UTF-16 .py files (reports_dev/swallowed-errors) showed no complexity or cohesion warning before the fix. dead_code_analysis_refcount cannot return Err: its only exit is the final Ok. Still open: tldr cohesion drops the warnings when it converts the core report.

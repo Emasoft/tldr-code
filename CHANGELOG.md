@@ -838,6 +838,14 @@
   text mode prints `showing N of M references (raise -n)` when `--limit` (default 20) cut the
   list (its JSON already had `total_references`, `shown_references` and `truncated`).
 
+- **`tldr todo -f json` says when complexity or cohesion skipped files** (todo-warnings-v1,
+  TRDD-Q7VXK3M2, `crates/tldr-core/src/quality/{complexity,cohesion}.rs`,
+  `crates/tldr-cli/src/commands/remaining/todo.rs`). A run in which every file failed looked like a
+  clean one. Both reports gain an additive `warnings` list (`skipped <path>: <error>`, sorted, at
+  most 20 plus `and N more files skipped`, and `<analysis>: all N files failed; the empty result is
+  not a clean result`); `todo` lifts them into its own `warnings` with the analysis name in front.
+  The run still exits 0. `tldr cohesion` does not show them yet.
+
 - **`tldr diff` on folders no longer says `identical: true` when other files differ**
   (diff-directories-v1, TRDD-ETIAOVBO, `crates/tldr-cli/src/commands/remaining/diff.rs`). `-g class`,
   `file` and `module` looked only at source files, and `-g architecture` only at layers. When the

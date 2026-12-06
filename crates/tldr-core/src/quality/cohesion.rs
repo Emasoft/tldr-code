@@ -45,6 +45,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::ast::parser::parse;
 use crate::error::TldrError;
+use crate::quality::complexity::skipped_file_warnings;
 use crate::types::Language;
 use crate::TldrResult;
 
@@ -126,6 +127,13 @@ pub struct CohesionReport {
     pub classes: Vec<ClassCohesion>,
     /// Summary statistics
     pub summary: CohesionSummary,
+    /// One entry per file that failed to analyse ("skipped <path>: <error>",
+    /// sorted by path, capped like `ComplexityReport::warnings`), preceded by
+    /// an "all N files failed" entry when none succeeded. TRDD-Q7VXK3M2:
+    /// without it an empty report cannot be told from a run where every file
+    /// failed. Files skipped on purpose (unsupported language) get no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 /// Options for cohesion analysis
@@ -308,13 +316,22 @@ pub fn analyze_cohesion_with_options(
 
     // Analyze each file and collect class cohesion data
     let mut all_classes: Vec<ClassCohesion> = Vec::new();
+    let mut failures: Vec<(PathBuf, String)> = Vec::new();
+    let mut purposely_skipped = 0usize;
 
     for file_path in &file_paths {
-        if let Ok(classes) = analyze_file_cohesion(file_path, &options) {
-            all_classes.extend(classes);
+        match analyze_file_cohesion(file_path, &options) {
+            Ok(classes) => all_classes.extend(classes),
+            // An unsupported language is a deliberate skip, not a failure.
+            Err(TldrError::UnsupportedLanguage(_)) => purposely_skipped += 1,
+            // Graceful degradation: one bad file does not abort the run, but
+            // it is recorded in the report (TRDD-Q7VXK3M2) so an empty result
+            // can be told from a run where every file failed.
+            Err(e) => failures.push((file_path.clone(), e.to_string())),
         }
-        // Skip files that fail to parse (graceful degradation)
     }
+    let warnings =
+        skipped_file_warnings("cohesion", file_paths.len() - purposely_skipped, failures);
 
     // Sort by LCOM4 descending (worst cohesion first)
     all_classes.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
@@ -349,6 +366,7 @@ pub fn analyze_cohesion_with_options(
         low_cohesion_count,
         classes: all_classes,
         summary,
+        warnings,
     })
 }
 

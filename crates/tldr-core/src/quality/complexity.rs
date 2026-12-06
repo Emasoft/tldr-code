@@ -123,6 +123,14 @@ pub struct ComplexityReport {
     pub functions: Vec<FunctionComplexity>,
     /// Summary statistics
     pub summary: ComplexitySummary,
+    /// One entry per file that failed to analyse ("skipped <path>: <error>",
+    /// sorted by path, at most [`MAX_SKIP_WARNINGS`] plus an "and N more"
+    /// entry), preceded by an "all N files failed" entry when none succeeded.
+    /// TRDD-Q7VXK3M2: without it an empty report cannot be told from a run
+    /// where every file failed. Files skipped on purpose (unsupported
+    /// language) are not failures and get no entry.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 impl Default for ComplexityReport {
@@ -135,6 +143,7 @@ impl Default for ComplexityReport {
             hotspots: Vec::new(),
             functions: Vec::new(),
             summary: ComplexitySummary::default(),
+            warnings: Vec::new(),
         }
     }
 }
@@ -180,7 +189,8 @@ impl Default for ComplexityOptions {
 ///
 /// # Behavior
 /// - Empty files return success with zero metrics
-/// - Parse errors in individual files are skipped (logged)
+/// - Parse errors in individual files are skipped (logged to stderr and
+///   listed in `ComplexityReport::warnings`; see `skipped_file_warnings`)
 /// - Functions sorted by cyclomatic complexity descending
 /// - Hotspots filtered by CC > threshold
 ///
@@ -225,25 +235,44 @@ pub fn analyze_complexity(
     // file just vanished from the report with no trace of why. Log each
     // failure to stderr before discarding it, matching the documented
     // contract and this crate's existing eprintln!-based warning style.
-    let all_functions_nested: Vec<Vec<FunctionComplexity>> = file_paths
+    //
+    // TRDD-Q7VXK3M2: stderr is absent from a redirected `-f json` payload, so
+    // each failure is ALSO recorded in `ComplexityReport::warnings`. Results
+    // are collected first and split sequentially, so the stderr lines follow
+    // the walk order instead of rayon completion order.
+    let outcomes: Vec<(&PathBuf, TldrResult<Vec<FunctionComplexity>>)> = file_paths
         .par_iter()
-        .filter_map(
-            |file_path| match analyze_file_complexity(file_path, opts.include_cognitive) {
-                Ok(functions) => Some(functions),
-                Err(e) => {
-                    eprintln!(
-                        "Warning: skipping {} due to parse error: {}",
-                        file_path.display(),
-                        e
-                    );
-                    None
-                }
-            },
-        )
+        .map(|file_path| {
+            (
+                file_path,
+                analyze_file_complexity(file_path, opts.include_cognitive),
+            )
+        })
         .collect();
 
-    let mut all_functions: Vec<FunctionComplexity> =
-        all_functions_nested.into_iter().flatten().collect();
+    let mut all_functions: Vec<FunctionComplexity> = Vec::new();
+    let mut failures: Vec<(PathBuf, String)> = Vec::new();
+    let mut purposely_skipped = 0usize;
+    for (file_path, outcome) in outcomes {
+        match outcome {
+            Ok(functions) => all_functions.extend(functions),
+            Err(e) => {
+                eprintln!(
+                    "Warning: skipping {} due to parse error: {}",
+                    file_path.display(),
+                    e
+                );
+                // An unsupported language is a deliberate skip, not a failure.
+                if matches!(e, TldrError::UnsupportedLanguage(_)) {
+                    purposely_skipped += 1;
+                } else {
+                    failures.push((file_path.clone(), e.to_string()));
+                }
+            }
+        }
+    }
+    let warnings =
+        skipped_file_warnings("complexity", file_paths.len() - purposely_skipped, failures);
 
     // Sort by cyclomatic complexity descending
     all_functions.sort_by_key(|b| std::cmp::Reverse(b.cyclomatic));
@@ -321,7 +350,58 @@ pub fn analyze_complexity(
         hotspots,
         functions: all_functions,
         summary,
+        warnings,
     })
+}
+
+/// Most failed files a report lists one by one in `warnings`; the rest are
+/// summarised by one "and N more files skipped" entry.
+pub(crate) const MAX_SKIP_WARNINGS: usize = 20;
+
+/// Build the `warnings` of an analysis that degrades per file.
+///
+/// TRDD-Q7VXK3M2. A failed file must not abort a whole-project run, but the
+/// degradation has to be visible in the payload: an `Ok` report with no
+/// functions (or classes) is otherwise the same as a run where every file
+/// failed. `failures` holds one `(path, error text)` per failed file;
+/// `attempted` counts the files the analysis tried to read, WITHOUT the ones
+/// skipped on purpose (unsupported language), which are not failures and must
+/// be absent from both arguments.
+///
+/// Entries: when every attempted file failed, first
+/// "<analysis>: all <N> files failed; the empty result is not a clean result";
+/// then "skipped <path>: <error>" for the first [`MAX_SKIP_WARNINGS`] failures
+/// sorted by path (so the output is deterministic whatever order the files
+/// were analysed in); then "and <N> more files skipped" for the rest. The
+/// first and last entries sit outside the cap.
+pub(crate) fn skipped_file_warnings(
+    analysis: &str,
+    attempted: usize,
+    mut failures: Vec<(PathBuf, String)>,
+) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if failures.is_empty() {
+        return warnings;
+    }
+    failures.sort_by(|a, b| a.0.cmp(&b.0));
+    if failures.len() == attempted {
+        warnings.push(format!(
+            "{analysis}: all {attempted} files failed; the empty result is not a clean result"
+        ));
+    }
+    warnings.extend(
+        failures
+            .iter()
+            .take(MAX_SKIP_WARNINGS)
+            .map(|(path, error)| format!("skipped {}: {}", path.display(), error)),
+    );
+    if failures.len() > MAX_SKIP_WARNINGS {
+        warnings.push(format!(
+            "and {} more files skipped",
+            failures.len() - MAX_SKIP_WARNINGS
+        ));
+    }
+    warnings
 }
 
 /// Analyze complexity of all functions in a single file
@@ -831,5 +911,48 @@ class MyClass:
             report.functions.len()
         );
         assert_eq!(report.functions[0].name, "MyClass.process");
+    }
+
+    /// TRDD-Q7VXK3M2: a file skipped on purpose (unsupported language) is not
+    /// a failure, so it adds no warning and cannot trigger "all files failed".
+    #[test]
+    fn test_unsupported_language_file_is_not_a_failure() {
+        let dir = create_test_dir();
+        let path = write_file(&dir, "notes.txt", "not source code\n");
+
+        let report = analyze_complexity(&path, None, None).unwrap();
+
+        assert!(report.warnings.is_empty(), "{:?}", report.warnings);
+    }
+
+    /// TRDD-Q7VXK3M2: the entries are sorted by path, capped at
+    /// `MAX_SKIP_WARNINGS`, and the cap is reported, not silent.
+    #[test]
+    fn test_skipped_file_warnings_sorted_capped_and_counted() {
+        let failures: Vec<(PathBuf, String)> = (0..MAX_SKIP_WARNINGS + 3)
+            .rev()
+            .map(|i| (PathBuf::from(format!("f{i:02}.py")), "boom".to_string()))
+            .collect();
+        let total = failures.len();
+
+        let warnings = skipped_file_warnings("complexity", total, failures);
+
+        assert_eq!(
+            warnings.first().map(String::as_str),
+            Some("complexity: all 23 files failed; the empty result is not a clean result")
+        );
+        assert_eq!(warnings[1], "skipped f00.py: boom");
+        assert_eq!(warnings[MAX_SKIP_WARNINGS], "skipped f19.py: boom");
+        assert_eq!(
+            warnings.last().map(String::as_str),
+            Some("and 3 more files skipped")
+        );
+        assert_eq!(warnings.len(), MAX_SKIP_WARNINGS + 2);
+
+        // Some files succeeded: no "all failed" entry; no failures: no entries.
+        let some =
+            skipped_file_warnings("complexity", 5, vec![(PathBuf::from("a.py"), "x".into())]);
+        assert_eq!(some, ["skipped a.py: x"]);
+        assert!(skipped_file_warnings("complexity", 5, Vec::new()).is_empty());
     }
 }
