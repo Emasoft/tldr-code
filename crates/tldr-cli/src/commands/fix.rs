@@ -66,7 +66,9 @@ pub enum FixCommand {
 #[derive(Debug, Args)]
 pub struct FixCheckArgs {
     /// Source file to fix
-    #[arg(long, short = 'f')]
+    // No short option: `-f` is the global `--format`, and the clash panicked in
+    // debug builds (TRDD-0F951YC1).
+    #[arg(long)]
     pub file: PathBuf,
 
     /// Test command to run (e.g., "pytest tests/test_app.py")
@@ -117,7 +119,7 @@ pub struct FixApplyArgs {
     #[arg(long, conflicts_with = "error")]
     pub error_file: Option<PathBuf>,
 
-    /// Output file for the patched source (stdout if not specified)
+    /// Output file for the patched source, or for the diff with --diff (stdout if not specified)
     #[arg(long, short = 'o')]
     pub output: Option<PathBuf>,
 
@@ -282,21 +284,28 @@ fn run_apply(args: &FixApplyArgs, format: OutputFormat, lang: Option<&str>) -> R
             let patched = fix::apply_fix(&source, fix_data);
 
             if args.diff {
-                // Show unified diff instead of full patched source
-                match format {
-                    OutputFormat::Json | OutputFormat::Compact => {
-                        let diff_text = compute_line_diff(&source, &patched);
-                        let result = serde_json::json!({
-                            "diagnosis": diagnosis,
-                            "diff": diff_text,
-                        });
-                        let writer = OutputWriter::new(format, false);
-                        writer.write(&result)?;
-                    }
-                    _ => {
-                        let diff_text = compute_line_diff(&source, &patched);
-                        print!("{}", diff_text);
-                    }
+                // Show unified diff instead of full patched source. `-o` is
+                // honored here too (TRDD-J3RNWLAP: this branch used to print and
+                // skip the file, for every format).
+                let diff_text = compute_line_diff(&source, &patched);
+                let is_json = matches!(format, OutputFormat::Json | OutputFormat::Compact);
+                let body = if is_json {
+                    let result = serde_json::json!({
+                        "diagnosis": diagnosis,
+                        "diff": diff_text,
+                    });
+                    format!("{}\n", crate::output::json_string(format, &result)?)
+                } else {
+                    diff_text
+                };
+                if let Some(output_path) = &args.output {
+                    std::fs::write(output_path, &body).map_err(|e| {
+                        anyhow!("Failed to write diff to '{}': {}", output_path.display(), e)
+                    })?;
+                } else {
+                    // Not `print!`: it panics when the reader closed the pipe.
+                    use std::io::Write;
+                    std::io::stdout().write_all(body.as_bytes())?;
                 }
                 Ok(())
             } else if args.in_place {

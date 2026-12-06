@@ -964,6 +964,12 @@
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
+- **An output file is written under every format** (output-file-honored-v1, TRDD-J3RNWLAP).
+  `tldr diff -O FILE -f compact` and `tldr fix apply --diff -o FILE` printed their report and wrote
+  no file.
+- **`tldr fix check` takes its file only as `--file`** (fix-check-short-flag-v1, TRDD-0F951YC1). The
+  short `-f` clashed with the global `--format`: it panicked in debug builds and was ambiguous in
+  release builds. **Changed:** `-f` now always means the format.
 - **`bugbot` applies the `.tldrignore` of a project subfolder** (bugbot-tldrignore-v1, TRDD-RUN1K583,
   `crates/tldr-cli/src/commands/bugbot/changes.rs`). Before, only the one at the repository root was
   read, so a crate's own file was ignored without a word. For files under the subfolder its patterns

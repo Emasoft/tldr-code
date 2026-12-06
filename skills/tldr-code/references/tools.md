@@ -118,7 +118,7 @@ tldr fix diagnose --source src/main.ts -e "src/main.ts(3,10): error TS2339: Prop
 
 ### fix apply
 
-Apply fix edits to source code and write the patched result. `--source <SOURCE>` is **required**; the error text is passed via `-e/--error`, `--error-file`, or `--stdin` (same contract as `fix diagnose` — stdin carries error text, never a fixes JSON, and the error text must be the full compiler line, see `fix diagnose`). The patched source goes to **stdout** by default; write it with `-o/--output <FILE>` or `-i/--in-place`, and preview with `-d/--diff` (unified diff instead of the full patched source). Where no deterministic fix exists (for example a TS2339 diagnosis with `Low` confidence) it prints the diagnosis, then `Error: No deterministic fix available for this error. Escalate to a model.` and exits 1.
+Apply fix edits to source code and write the patched result. `--source <SOURCE>` is **required**; the error text is passed via `-e/--error`, `--error-file`, or `--stdin` (same contract as `fix diagnose` — stdin carries error text, never a fixes JSON, and the error text must be the full compiler line, see `fix diagnose`). The patched source goes to **stdout** by default; write it with `-o/--output <FILE>` or `-i/--in-place`, and preview with `-d/--diff` (unified diff instead of the full patched source; with `-o` the diff goes to the file). Where no deterministic fix exists (for example a TS2339 diagnosis with `Low` confidence) it prints the diagnosis, then `Error: No deterministic fix available for this error. Escalate to a model.` and exits 1.
 
 ```bash
 # Patched source to stdout
@@ -139,7 +139,7 @@ tldr fix apply --source src/main.ts -e "src/main.ts(3,10): error TS2339: Propert
 
 ### fix check
 
-Run test command, diagnose failures, apply fixes, and re-run in a loop. Requires `--file <FILE>` (the source file to fix) and `--test-cmd <TEST_CMD>` (the test command as a single quoted string); `--max-attempts` caps the loop (default: 5).
+Run test command, diagnose failures, apply fixes, and re-run in a loop. Requires `--file <FILE>` (the source file to fix; it has no short form, `-f` is the global `--format`) and `--test-cmd <TEST_CMD>` (the test command as a single quoted string); `--max-attempts` caps the loop (default: 5).
 
 ```bash
 tldr fix check --file src/app.py --test-cmd "pytest tests/test_app.py"

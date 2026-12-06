@@ -877,29 +877,18 @@ impl DiffArgs {
     pub fn run(&self, format: OutputFormat) -> Result<()> {
         let (report, unlisted) = self.run_to_report_counted()?;
 
-        // Output
-        match format {
-            OutputFormat::Json => {
-                let json = report_json(&report, unlisted, format)?;
-                if let Some(ref output_path) = self.output {
-                    fs::write(output_path, &json)?;
-                } else {
-                    println!("{}", json);
-                }
-            }
-            OutputFormat::Text => {
-                let text = format_diff_text_with_unlisted(&report, unlisted);
-                if let Some(ref output_path) = self.output {
-                    fs::write(output_path, &text)?;
-                } else {
-                    println!("{}", text);
-                }
-            }
-            OutputFormat::Sarif | OutputFormat::Compact | OutputFormat::Dot => {
-                // Other formats not supported for diff, fall back to JSON
-                let json = report_json(&report, unlisted, format)?;
-                println!("{}", json);
-            }
+        // Output. The text form is human text; every other format is the JSON
+        // report (`diff` has no SARIF or DOT form, so those fall back to JSON),
+        // and `Compact` is one line. `-O` is honored for all of them
+        // (TRDD-J3RNWLAP: the fallback arm used to print and skip the file).
+        let body = match format {
+            OutputFormat::Text => format_diff_text_with_unlisted(&report, unlisted),
+            _ => report_json(&report, unlisted, format)?,
+        };
+        if let Some(ref output_path) = self.output {
+            fs::write(output_path, &body)?;
+        } else {
+            println!("{}", body);
         }
 
         Ok(())
