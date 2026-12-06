@@ -26,7 +26,7 @@
 use assert_cmd::Command;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn tldr_cmd() -> Command {
@@ -84,7 +84,7 @@ fn write_fixture(dir: &TempDir) -> PathBuf {
 }
 
 /// Run `tldr logs` with `--format json` and return the parsed document.
-fn logs_json(file: &PathBuf, extra_args: &[&str]) -> Value {
+fn logs_json(file: &Path, extra_args: &[&str]) -> Value {
     let output = tldr_cmd()
         .args([
             "logs",

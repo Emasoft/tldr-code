@@ -5732,7 +5732,7 @@ interface IFace {
         // FIRST candidate: oversize auto-generated file (cap + 1 byte, sparse).
         let huge = dir.path().join("aaa.generated.d.ts");
         let mut f = File::create(&huge).unwrap();
-        write!(f, "export declare const seed: string;\n").unwrap();
+        writeln!(f, "export declare const seed: string;").unwrap();
         f.set_len(crate::fs::oversize::MAX_AUTOGEN_FILE_SIZE_BYTES + 1)
             .unwrap();
         drop(f);

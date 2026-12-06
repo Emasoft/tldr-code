@@ -114,6 +114,9 @@ fn make_oversize_dts_dir() -> tempfile::TempDir {
 /// the source cap, and `.jsonl`/`.ndjson` are uncapped (streamed
 /// row-by-row). The autogen cap stays strictly below the source cap —
 /// the whole reason the two classes exist.
+// The final assert prints both consts in its message, which a `const { assert!(..) }`
+// block cannot do, so the constant-assertion lint is allowed for this one test.
+#[allow(clippy::assertions_on_constants)]
 #[test]
 fn test_size_policy_routes_by_path_class() {
     assert_eq!(
@@ -196,7 +199,7 @@ fn test_dts_under_autogen_cap_is_analyzed() {
     let dts_analysed = files.iter().any(|f| {
         f.get("path")
             .and_then(|p| p.as_str())
-            .map_or(false, |p| p.ends_with("dom.generated.d.ts"))
+            .is_some_and(|p| p.ends_with("dom.generated.d.ts"))
     });
     assert!(
         dts_analysed,

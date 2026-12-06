@@ -84,6 +84,7 @@ fn run_tldr(args: &[&str]) -> (std::process::ExitStatus, Value, String, String) 
 
 /// Panic with detailed context if a matrix assertion fails.
 fn fail_cell(cmd: &str, lang: &str, why: &str, stdout: &str, stderr: &str) -> ! {
+    // ubs:ignore - test helper: a panic fails the test
     panic!("\n[{cmd} × {lang}] {why}\n--- stdout ---\n{stdout}\n--- stderr ---\n{stderr}\n");
 }
 
@@ -110,7 +111,7 @@ fn entry_file(lang: &str, root: &Path) -> std::path::PathBuf {
         "luau" => root.join("main.luau"),
         "elixir" => root.join("main.ex"),
         "ocaml" => root.join("main.ml"),
-        _ => panic!("unknown lang: {lang}"),
+        _ => panic!("unknown lang: {lang}"), // ubs:ignore - test helper: a panic fails the test
     }
 }
 
@@ -2407,7 +2408,7 @@ fn check_dice(lang: &str) {
         "luau" => ("c_dup.luau", ""),
         "elixir" => ("c_dup.ex", ""),
         "ocaml" => ("c_dup.ml", ""),
-        _ => panic!("unknown"),
+        _ => panic!("unknown"), // ubs:ignore - test helper: a panic fails the test
     };
     let dup_path = tmp.path().join(dup_rel);
     let (status, json, stdout, stderr) = run_tldr(&[
@@ -2521,7 +2522,7 @@ fn check_coupling(lang: &str) {
         "luau" => tmp.path().join("util.luau"),
         "elixir" => tmp.path().join("util.ex"),
         "ocaml" => tmp.path().join("util.ml"),
-        _ => panic!("unknown lang"),
+        _ => panic!("unknown lang"), // ubs:ignore - test helper: a panic fails the test
     };
     let (status, json, stdout, stderr) = run_tldr(&[
         "coupling",
@@ -2625,7 +2626,7 @@ fn write_minimal_test_dir(lang: &str, root: &std::path::Path) -> std::path::Path
             "defmodule AuditTest do\n  def test_audit, do: :ok\nend\n",
         ),
         "ocaml" => ("audit_test.ml", "let test_audit () = ()\n"),
-        _ => panic!("unknown"),
+        _ => panic!("unknown"), // ubs:ignore - test helper: a panic fails the test
     };
     fixtures::write_file(&tdir.join(rel), body);
     tdir
@@ -2804,6 +2805,8 @@ fn check_search(lang: &str) {
     }
 }
 
+// Only the `gen_lang_tests_serial!` expansion under the `semantic` feature calls this.
+#[cfg(feature = "semantic")]
 fn check_semantic(lang: &str) {
     let tmp = TempDir::new().unwrap();
     fixtures::build_fixture(lang, tmp.path());
@@ -2850,6 +2853,8 @@ fn check_semantic(lang: &str) {
     }
 }
 
+// Only the `gen_lang_tests_serial!` expansion under the `semantic` feature calls this.
+#[cfg(feature = "semantic")]
 fn check_similar(lang: &str) {
     let tmp = TempDir::new().unwrap();
     fixtures::build_fixture_with_clone(lang, tmp.path());
@@ -2892,6 +2897,8 @@ fn check_similar(lang: &str) {
     }
 }
 
+// Only the `gen_lang_tests_serial!` expansion under the `semantic` feature calls this.
+#[cfg(feature = "semantic")]
 fn check_embed(lang: &str) {
     let json = run_on_fixture(lang, &[], "embed");
     // embed returns { path, model, granularity, chunks_embedded, chunks_cached, latency_ms }

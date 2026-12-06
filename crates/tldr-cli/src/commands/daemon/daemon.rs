@@ -2222,7 +2222,7 @@ pub async fn start_daemon_background(project: &std::path::Path) -> DaemonResult<
         use std::os::unix::process::CommandExt;
 
         let child = unsafe {
-            Command::new(&exe_path)
+            Command::new(&exe_path) // ubs:ignore - the path is current_exe()
                 .args(["daemon", "start", "--project"])
                 .arg(project.as_os_str())
                 .arg("--foreground")
@@ -2248,7 +2248,7 @@ pub async fn start_daemon_background(project: &std::path::Path) -> DaemonResult<
         const DETACHED_PROCESS: u32 = 0x00000008;
         const CREATE_NO_WINDOW: u32 = 0x08000000;
 
-        let child = Command::new(&exe_path)
+        let child = Command::new(&exe_path) // ubs:ignore - the path is current_exe()
             .args(["daemon", "start", "--project"])
             .arg(project.as_os_str())
             .arg("--foreground")
@@ -2480,10 +2480,7 @@ mod tests {
         let response = daemon.handle_command(DaemonCommand::Notify { file }).await;
 
         match response {
-            DaemonResponse::NotifyResponse {
-                reindex_triggered: _,
-                ..
-            } => {
+            DaemonResponse::NotifyResponse { .. } => {
                 // After threshold is hit, dirty set is cleared
                 // So reindex_triggered would have been true, but dirty_count is now 1
             }

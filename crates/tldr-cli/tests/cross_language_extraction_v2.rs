@@ -203,7 +203,7 @@ fn swift_imports_extracted() {
         .collect();
 
     assert!(
-        modules.iter().any(|m| *m == "Foundation"),
+        modules.contains(&"Foundation"),
         "expected Foundation in Swift imports, got: {:?}",
         modules
     );
@@ -216,7 +216,7 @@ fn swift_imports_extracted() {
     );
     // @testable attribute prefix must be tolerated.
     assert!(
-        modules.iter().any(|m| *m == "MyMod"),
+        modules.contains(&"MyMod"),
         "expected MyMod in Swift imports (with @testable attribute), got: {:?}",
         modules
     );

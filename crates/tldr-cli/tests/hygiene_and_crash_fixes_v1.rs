@@ -81,7 +81,7 @@ fn assert_stdout_is_json(stdout: &[u8], stderr: &[u8], context: &str) {
         "{}: stdout must start with '{{' (JSON object). \
          got first chars: {:?} | stderr={}",
         context,
-        &s.chars().take(120).collect::<String>(),
+        s.chars().take(120).collect::<String>(),
         String::from_utf8_lossy(stderr)
             .chars()
             .take(200)
@@ -89,10 +89,11 @@ fn assert_stdout_is_json(stdout: &[u8], stderr: &[u8], context: &str) {
     );
     serde_json::from_slice::<serde_json::Value>(stdout).unwrap_or_else(|e| {
         panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "{}: stdout must parse as JSON: {} | head: {:?}",
             context,
             e,
-            &s.chars().take(200).collect::<String>()
+            s.chars().take(200).collect::<String>()
         )
     });
 }

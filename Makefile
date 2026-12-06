@@ -8,7 +8,7 @@ test:
 	cargo test -p tldr-cli --lib
 
 lint:
-	cargo clippy --workspace -- -D warnings
+	cargo clippy --workspace --all-targets -- -D warnings
 
 fmt:
 	cargo fmt --check

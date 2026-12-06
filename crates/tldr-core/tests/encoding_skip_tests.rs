@@ -201,7 +201,9 @@ fn the_utf8_control_and_the_utf16_file_hold_identical_source_text() {
     let control = std::fs::read_to_string(fixtures().join("control.py")).expect("control.py");
     let bad = std::fs::read(fixtures().join("bad.py")).expect("bad.py");
     let decoded: String = bad[2..]
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|p| u16::from_le_bytes([p[0], p[1]]))
         .collect::<Vec<u16>>()
         .iter()

@@ -1027,11 +1027,11 @@ mod tests {
         csv_definitions(&recs, max_cells)
     }
 
-    fn cells<'a>(defs: &'a [DefinitionInfo]) -> Vec<&'a DefinitionInfo> {
+    fn cells(defs: &[DefinitionInfo]) -> Vec<&DefinitionInfo> {
         defs.iter().filter(|d| d.kind == "cell").collect()
     }
 
-    fn records<'a>(defs: &'a [DefinitionInfo]) -> Vec<&'a DefinitionInfo> {
+    fn records(defs: &[DefinitionInfo]) -> Vec<&DefinitionInfo> {
         defs.iter().filter(|d| d.kind == "record").collect()
     }
 

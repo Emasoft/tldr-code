@@ -95,7 +95,7 @@ fn parsed_json_array(stdout: &str) -> Vec<serde_json::Value> {
         serde_json::from_str(stdout).expect("default output must be a JSON array");
     value
         .as_array()
-        .unwrap_or_else(|| panic!("expected a JSON array, got: {stdout}"))
+        .unwrap_or_else(|| panic!("expected a JSON array, got: {stdout}")) // ubs:ignore - test helper: a panic fails the test
         .clone()
 }
 
@@ -433,7 +433,7 @@ fn missing_log_file_is_graceful_with_exit_zero() {
         stdout.contains("No daemon log"),
         "clean human message, got: {stdout}"
     );
-    assert!(stdout.contains(&project.to_string_lossy().as_ref()));
+    assert!(stdout.contains(project.to_string_lossy().as_ref()));
 
     let stdout = stdout_of(daemon_log(&project, &[]).assert().success());
     assert_eq!(parsed_json_array(&stdout), Vec::<serde_json::Value>::new());

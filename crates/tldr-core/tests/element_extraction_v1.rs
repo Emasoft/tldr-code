@@ -41,7 +41,7 @@
 //!   grammar nests each section's content inside it, so the region spans to
 //!   the next sectioning command of equal-or-higher level or `\end{document}`)
 //!   + `environment` per `\begin{env}…\end{env}` block (nested environments
-//!   recurse; `\newenvironment`/`\newtheorem` and math zones never emit)
+//!     recurse; `\newenvironment`/`\newtheorem` and math zones never emit)
 //! - Log → `entry` per parsed log entry from the NATIVE scanner
 //!   (`ast::logs` — no tree-sitter grammar exists for logs), named after the
 //!   normalized level (`error`/`warn`/`info`/`debug`) or `"entry"` for
@@ -127,14 +127,15 @@ use tldr_core::{filter_structure_max_depth, get_code_structure, Language};
 /// takes (extractor.rs single-file mode honors the caller language).
 fn extract_elements(filename: &str, content: &str, language: Language) -> Vec<DefinitionInfo> {
     let dir =
-        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}"));
+        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}")); // ubs:ignore - test helper: a panic fails the test
     let path = dir.path().join(filename);
     fs::write(&path, content).unwrap_or_else(|e| {
         panic!("element-extraction-v1: failed to write fixture {filename}: {e}")
+        // ubs:ignore - test helper: a panic fails the test
     });
 
     let structure = get_code_structure(&path, language, 0, None)
-        .unwrap_or_else(|e| panic!("element-extraction-v1: extraction failed for {filename}: {e}"));
+        .unwrap_or_else(|e| panic!("element-extraction-v1: extraction failed for {filename}: {e}")); // ubs:ignore - test helper: a panic fails the test
 
     assert_eq!(
         structure.files.len(),
@@ -156,6 +157,7 @@ fn find_element<'a>(
         .find(|d| d.kind == kind && d.name == name)
         .unwrap_or_else(|| {
             panic!(
+                // ubs:ignore - test helper: a panic fails the test
                 "element-extraction-v1 [{file}]: element {kind}:`{name}` not found.\n\
                  Extracted definitions ({})=\n{defs:#?}",
                 defs.len()
@@ -182,6 +184,7 @@ fn assert_byte_slice(def: &DefinitionInfo, source: &str, file: &str, first_token
     let (start, end) = match (def.byte_start, def.byte_end) {
         (Some(s), Some(e)) => (s as usize, e as usize),
         other => panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "element-extraction-v1 [{file}] {}:`{}` must carry byte spans, got {other:?}",
             def.kind, def.name
         ),
@@ -829,6 +832,7 @@ fn find_virtual<'a>(
         .find(|d| d.kind == kind && d.name == name && d.container.as_deref() == Some(container))
         .unwrap_or_else(|| {
             panic!(
+                // ubs:ignore - test helper: a panic fails the test
                 "element-extraction-v1 [{file}]: virtual definition {kind}:`{name}` \
                  (container {container}) not found.\nExtracted definitions ({})=\n{defs:#?}",
                 defs.len()
@@ -2422,12 +2426,14 @@ fn structure_of(
     language: Language,
 ) -> tldr_core::types::CodeStructure {
     let dir =
-        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}"));
+        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}")); // ubs:ignore - test helper: a panic fails the test
     let path = dir.path().join(filename);
     fs::write(&path, content).unwrap_or_else(|e| {
         panic!("element-extraction-v1: failed to write fixture {filename}: {e}")
+        // ubs:ignore - test helper: a panic fails the test
     });
     get_code_structure(&path, language, 0, None)
+        // ubs:ignore - test helper: a panic fails the test
         .unwrap_or_else(|e| panic!("element-extraction-v1: extraction failed for {filename}: {e}"))
 }
 
@@ -3146,12 +3152,12 @@ fn extract_with_warnings(
     language: Language,
 ) -> (Vec<DefinitionInfo>, Vec<String>) {
     let dir =
-        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}"));
+        TempDir::new().unwrap_or_else(|e| panic!("element-extraction-v1: tempdir failed: {e}")); // ubs:ignore - test helper: a panic fails the test
     let path = dir.path().join(filename);
     fs::write(&path, content)
-        .unwrap_or_else(|e| panic!("element-extraction-v1: failed to write {filename}: {e}"));
+        .unwrap_or_else(|e| panic!("element-extraction-v1: failed to write {filename}: {e}")); // ubs:ignore - test helper: a panic fails the test
     let structure = get_code_structure(&path, language, 0, None)
-        .unwrap_or_else(|e| panic!("element-extraction-v1 [{filename}]: extraction failed: {e}"));
+        .unwrap_or_else(|e| panic!("element-extraction-v1 [{filename}]: extraction failed: {e}")); // ubs:ignore - test helper: a panic fails the test
     assert_eq!(
         structure.files.len(),
         1,

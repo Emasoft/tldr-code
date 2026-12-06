@@ -25,7 +25,6 @@
 //!   exit 0 + empty results + a `warnings` field, and `calls` reports
 //!   `language: null` rather than silently defaulting to Python.
 
-use assert_cmd::prelude::*;
 use serde_json::Value;
 use std::fs;
 use std::process::Command;

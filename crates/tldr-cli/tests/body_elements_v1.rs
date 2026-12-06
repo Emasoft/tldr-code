@@ -28,7 +28,7 @@
 use assert_cmd::Command;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn tldr_cmd() -> Command {
@@ -41,7 +41,7 @@ fn write(dir: &TempDir, name: &str, contents: &str) -> PathBuf {
     path
 }
 
-fn body_json(file: &PathBuf, name: &str) -> Value {
+fn body_json(file: &Path, name: &str) -> Value {
     let output = tldr_cmd()
         .args([
             "body",

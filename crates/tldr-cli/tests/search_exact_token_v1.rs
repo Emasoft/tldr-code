@@ -52,7 +52,7 @@ fn build_fixture_lines() -> Vec<String> {
 
     // Filler functions until just before the real occurrences.
     let mut i = 0usize;
-    while lines.len() + 4 <= DRES_LINE_1 - 1 {
+    while lines.len() + 4 < DRES_LINE_1 {
         lines.push(format!("function filler_{}(alpha, beta) {{", i));
         lines.push(format!("  const sum_{} = alpha + beta + {};", i, i));
         lines.push(format!("  return sum_{};", i));
@@ -167,7 +167,7 @@ fn run_search(file: &std::path::Path, top_k: &str) -> (std::process::Output, ser
         .expect("Failed to execute tldr search");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let report: serde_json::Value = serde_json::from_str(stdout.trim())
-        .unwrap_or_else(|e| panic!("stdout must be a JSON report ({e}): {stdout}"));
+        .unwrap_or_else(|e| panic!("stdout must be a JSON report ({e}): {stdout}")); // ubs:ignore - test helper: a panic fails the test
     (output, report)
 }
 
@@ -260,7 +260,7 @@ fn disjoint_exact_occurrences_are_each_surfaced() {
         results
             .iter()
             .any(|r| r["line_range"][0].as_u64().unwrap() <= retry_line
-                && r["line_range"][1].as_u64().unwrap() >= retry_line + 1),
+                && r["line_range"][1].as_u64().unwrap() > retry_line),
         "cluster 2 (lines 304-305) must be covered; got: {results:?}"
     );
     for result in results {

@@ -2580,7 +2580,7 @@ def parse_json(text):
         lines.push("// rescanClicks state: addresses stale UI flags after a rescan.".to_string());
         lines.push("// See the rescan scheduler for details.".to_string());
         let mut i = 0usize;
-        while lines.len() + 4 <= REAL_LINE - 1 {
+        while lines.len() + 4 < REAL_LINE {
             lines.push(format!("function filler_{}(alpha, beta) {{", i));
             lines.push(format!("  const sum_{} = alpha + beta;", i));
             lines.push(format!("  return sum_{};", i));

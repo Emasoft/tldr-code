@@ -75,11 +75,11 @@ fn fixture() -> String {
 fn unit_def_names(i: usize) -> [String; 6] {
     [
         format!("unit-{i:06}"),
-        format!("id"),
-        format!("inner"),
-        format!("deep"),
-        format!("deeper"),
-        format!("leaf"),
+        "id".to_string(),
+        "inner".to_string(),
+        "deep".to_string(),
+        "deeper".to_string(),
+        "leaf".to_string(),
     ]
 }
 

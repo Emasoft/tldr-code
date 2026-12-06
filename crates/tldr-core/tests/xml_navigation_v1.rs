@@ -188,7 +188,7 @@ fn extract_and_pin(
 ) -> Extracted {
     let started = Instant::now();
     let structure = get_code_structure(&fx.path, language, 0, None)
-        .unwrap_or_else(|e| panic!("get_code_structure failed — {tag}: {e:?}"));
+        .unwrap_or_else(|e| panic!("get_code_structure failed — {tag}: {e:?}")); // ubs:ignore - test helper: a panic fails the test
     let elapsed = started.elapsed();
 
     assert_eq!(
@@ -245,7 +245,7 @@ fn depth_histogram(defs: &[DefinitionInfo], tag: &str) -> HashMap<u32, usize> {
         );
         let depth = def
             .depth
-            .unwrap_or_else(|| panic!("element {:?} carries no depth — {tag}", def.name));
+            .unwrap_or_else(|| panic!("element {:?} carries no depth — {tag}", def.name)); // ubs:ignore - test helper: a panic fails the test
         *histogram.entry(depth).or_insert(0) += 1;
     }
     histogram
@@ -318,6 +318,7 @@ fn assert_probe(source: &str, defs: &[DefinitionInfo], probe: &NavProbe, tag: &s
     }
     let def = hit.unwrap_or_else(|| {
         panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "probe {:?} (occurrence {}) not found — {} name matches, first 10 defs: {:#?} — {tag}",
             probe.name,
             probe.occurrence,
@@ -339,6 +340,7 @@ fn assert_probe(source: &str, defs: &[DefinitionInfo], probe: &NavProbe, tag: &s
     let (bs, be) = match (def.byte_start, def.byte_end) {
         (Some(s), Some(e)) => (s as usize, e as usize),
         other => panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "probe {:?} must carry byte spans, got {other:?} — {tag}",
             probe.name
         ),
@@ -438,7 +440,7 @@ fn xml_100mib_navigation_depth_filtered_views() {
 
     // Per-level counts + the level-sum invariant: 2,000 elements at EVERY
     // depth 0..=11.
-    let histogram = depth_histogram(&defs, tag);
+    let histogram = depth_histogram(defs, tag);
     let expected: Vec<(u32, usize)> = (0..LEVELS as u32).map(|d| (d, UNITS)).collect();
     assert_level_table(&histogram, &expected, defs.len(), tag);
 
@@ -539,7 +541,7 @@ fn xhtml_100mib_navigation_depth_filtered_views() {
 
     // Wrapper rows + the shifted chain: depth 0 → html; 1 → head,body;
     // 2 → title + div0; 3..=13 → one div level per unit.
-    let histogram = depth_histogram(&defs, tag);
+    let histogram = depth_histogram(defs, tag);
     let mut expected: Vec<(u32, usize)> = vec![(0, 1), (1, 2), (2, 1 + UNITS)];
     for d in 3..=(LEVELS as u32 + 1) {
         expected.push((d, UNITS));
@@ -654,7 +656,7 @@ fn svg_100mib_navigation_depth_filtered_views() {
     );
 
     // 0 → svg; 1 → g0; 2..=12 → path_{d-2} + g_{d-1}; 13 → path_11.
-    let histogram = depth_histogram(&defs, tag);
+    let histogram = depth_histogram(defs, tag);
     let mut expected: Vec<(u32, usize)> = vec![(0, 1), (1, UNITS)];
     for d in 2..=(LEVELS as u32) {
         expected.push((d, 2 * UNITS));
@@ -864,7 +866,7 @@ fn docx_100mib_container_navigation() {
     // the one analyzed part (the 2 extra parts never emit).
     assert!(
         defs.iter()
-            .all(|d| d.kind == "element" && d.signature == "word/document.xml"),
+            .all(|d| d.kind == "element" && d.signature == "word/document.xml"), // ubs:ignore - an XML part name, not a secret
         "every definition must be a document.xml element — {tag}"
     );
 

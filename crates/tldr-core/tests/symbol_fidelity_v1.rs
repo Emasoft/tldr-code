@@ -33,8 +33,8 @@
 //!     node (their `modifiers`/`attribute_list`/`annotation` kinds are not in the
 //!     `extract_def_signature` skip list, extractor.rs:3204-3221),
 //!   - C/C++/Go/Ruby/Lua/Luau/OCaml/Elixir doc comments are siblings (clipped).
-//! In-repo precedent for unwrapping wrapper nodes: tldr-cli contracts/specs.rs:317-348
-//! (`decorated_definition` → `child_by_field_name("definition")`).
+//!     In-repo precedent for unwrapping wrapper nodes: tldr-cli contracts/specs.rs:317-348
+//!     (`decorated_definition` → `child_by_field_name("definition")`).
 //!
 //! GRAMMAR FACTS PINNED FOR THE FIX (verified against node-types.json / grammar.json in the
 //! cargo registry, `~/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/`):
@@ -92,13 +92,13 @@ use tldr_core::{get_code_structure, Language};
 /// `get_code_structure(path, language, 0, None)` (extractor.rs:32-37, re-exported at the
 /// crate root, lib.rs:102; single-file mode honors the caller language, extractor.rs:255).
 fn extract_definitions(filename: &str, content: &str, language: Language) -> Vec<DefinitionInfo> {
-    let dir = TempDir::new().unwrap_or_else(|e| panic!("symbol-fidelity-v1: tempdir failed: {e}"));
+    let dir = TempDir::new().unwrap_or_else(|e| panic!("symbol-fidelity-v1: tempdir failed: {e}")); // ubs:ignore - test helper: a panic fails the test
     let path = dir.path().join(filename);
     fs::write(&path, content)
-        .unwrap_or_else(|e| panic!("symbol-fidelity-v1: failed to write fixture {filename}: {e}"));
+        .unwrap_or_else(|e| panic!("symbol-fidelity-v1: failed to write fixture {filename}: {e}")); // ubs:ignore - test helper: a panic fails the test
 
     let structure = get_code_structure(&path, language, 0, None)
-        .unwrap_or_else(|e| panic!("symbol-fidelity-v1: extraction failed for {filename}: {e}"));
+        .unwrap_or_else(|e| panic!("symbol-fidelity-v1: extraction failed for {filename}: {e}")); // ubs:ignore - test helper: a panic fails the test
 
     assert_eq!(
         structure.files.len(),
@@ -114,6 +114,7 @@ fn extract_definitions(filename: &str, content: &str, language: Language) -> Vec
 fn find_def<'a>(defs: &'a [DefinitionInfo], file: &str, name: &str) -> &'a DefinitionInfo {
     defs.iter().find(|d| d.name == name).unwrap_or_else(|| {
         panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "symbol-fidelity-v1 [{file}]: symbol `{name}` not found in definitions.\n\
              Extracted definitions ({})=\n{defs:#?}",
             defs.len()

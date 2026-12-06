@@ -11,7 +11,7 @@
 use assert_cmd::Command;
 use serde_json::Value;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 fn tldr_cmd() -> Command {
@@ -32,7 +32,7 @@ fn write_log(dir: &TempDir, name: &str, bytes: &[u8]) -> PathBuf {
     path
 }
 
-fn run_logs(file: &PathBuf, format: &str, extra: &[&str]) -> Vec<u8> {
+fn run_logs(file: &Path, format: &str, extra: &[&str]) -> Vec<u8> {
     let output = tldr_cmd()
         .args([
             "logs",
@@ -52,7 +52,7 @@ fn run_logs(file: &PathBuf, format: &str, extra: &[&str]) -> Vec<u8> {
     output.stdout
 }
 
-fn logs_json(file: &PathBuf, extra: &[&str]) -> Value {
+fn logs_json(file: &Path, extra: &[&str]) -> Value {
     serde_json::from_slice(&run_logs(file, "json", extra)).expect("parse logs JSON")
 }
 

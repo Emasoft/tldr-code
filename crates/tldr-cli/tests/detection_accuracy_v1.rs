@@ -162,7 +162,7 @@ fn rust_test_attribute_excluded_from_dead() {
     // The genuinely-unused private helper SHOULD appear in dead_functions
     // (sanity check that the analyzer is actually running over the fixture).
     assert!(
-        names.iter().any(|n| *n == "_truly_unused_helper"),
+        names.contains(&"_truly_unused_helper"),
         "expected `_truly_unused_helper` in dead_functions or possibly_dead; got: {names:?}"
     );
 

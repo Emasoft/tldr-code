@@ -308,11 +308,11 @@ fn run_json(args: &[&str], cwd: &Path) -> (Option<i32>, Value) {
         .args(args)
         .current_dir(cwd)
         .output()
-        .unwrap_or_else(|e| panic!("run tldr {:?}: {e}", args));
+        .unwrap_or_else(|e| panic!("run tldr {:?}: {e}", args)); // ubs:ignore - test helper: a panic fails the test
     let code = output.status.code();
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let json: Value = serde_json::from_str(&stdout)
-        .unwrap_or_else(|e| panic!("stdout of {args:?} is not JSON ({e}): {stdout:?}"));
+        .unwrap_or_else(|e| panic!("stdout of {args:?} is not JSON ({e}): {stdout:?}")); // ubs:ignore - test helper: a panic fails the test
     (code, json)
 }
 
@@ -686,7 +686,7 @@ fn impact_document_via_path_slot() {
         .values()
         .next()
         .unwrap();
-    assert!(tree["callers"].as_array().unwrap().len() >= 1);
+    assert!(!tree["callers"].as_array().unwrap().is_empty());
 }
 
 /// A document nobody links to succeeds with an empty closure (honest entry

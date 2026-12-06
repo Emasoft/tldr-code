@@ -234,7 +234,7 @@ fn format_help_matches_runtime_structure() {
             .failure();
         let stderr = String::from_utf8_lossy(&assert.get_output().stderr).to_string();
         assert!(
-            stderr.contains(&format!("not supported by structure")),
+            stderr.contains("not supported by structure"),
             "structure --format {} should be rejected; got:\n{}",
             fmt,
             stderr

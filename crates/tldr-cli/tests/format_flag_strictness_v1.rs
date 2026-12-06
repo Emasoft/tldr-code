@@ -123,7 +123,7 @@ fn vuln_format_sarif_still_works() {
     assert!(
         stdout.contains("$schema") || stdout.contains("\"version\""),
         "vuln --format sarif should emit SARIF; got stdout prefix: {}",
-        &stdout.chars().take(200).collect::<String>()
+        stdout.chars().take(200).collect::<String>()
     );
 }
 

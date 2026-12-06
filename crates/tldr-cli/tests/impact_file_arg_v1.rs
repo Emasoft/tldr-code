@@ -23,7 +23,6 @@
 //! own file, so scoping targets to a.py would lose the b.py target and
 //! report FunctionNotFound.
 
-use assert_cmd::prelude::*;
 use serde_json::Value;
 use std::fs;
 use std::process::Command;

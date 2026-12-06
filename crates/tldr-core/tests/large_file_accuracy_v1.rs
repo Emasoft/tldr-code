@@ -219,7 +219,7 @@ fn assemble(
         if probe.line != UNANCHORED_LINE {
             probe.line += lines + 1;
         }
-        if units < KEEP_HEAD || units % keep_stride == 0 {
+        if units < KEEP_HEAD || units.is_multiple_of(keep_stride) {
             probes.push(probe);
         } else {
             // Keep only the most recent non-kept probe as the EOF candidate —
@@ -282,7 +282,7 @@ struct Verified {
 fn verify_fixture(fx: &Fixture, language: Language) -> Verified {
     let started = Instant::now();
     let structure = get_code_structure(&fx.path, language, 0, None)
-        .unwrap_or_else(|e| panic!("get_code_structure failed — {}: {e:?}", fx.summary()));
+        .unwrap_or_else(|e| panic!("get_code_structure failed — {}: {e:?}", fx.summary())); // ubs:ignore - test helper: a panic fails the test
     println!(
         "{:>8}: extracted {} definitions from {} in {:?}",
         language_tag(language),
@@ -391,7 +391,7 @@ fn assert_byte_exact(fx: &Fixture, verified: &Verified, probe: &Probe) {
         }
     }
     let def = hit.unwrap_or_else(|| {
-        panic!(
+        panic!( // ubs:ignore - test helper: a panic fails the test
             "definition {:?} (occurrence {}) not found — {} name matches, first 10 defs: {:#?} — {}",
             probe.name,
             probe.occurrence,
@@ -418,6 +418,7 @@ fn assert_byte_exact(fx: &Fixture, verified: &Verified, probe: &Probe) {
         let (bs, be) = match (def.byte_start, def.byte_end) {
             (Some(s), Some(e)) => (s as usize, e as usize),
             other => panic!(
+                // ubs:ignore - test helper: a panic fails the test
                 "definition {:?} must carry byte spans, got {other:?} — {}",
                 probe.name,
                 fx.summary()
@@ -550,7 +551,6 @@ fn language_tag(language: Language) -> &'static str {
         Language::Luau => "luau",
         Language::Elixir => "elixir",
         Language::Ocaml => "ocaml",
-        _ => "other",
     }
 }
 
@@ -717,18 +717,18 @@ const MEDIA_EVERY: usize = 10;
 
 fn css_unit(i: usize) -> (String, Probe) {
     let mut unit = format!(".unit-{i} {{ color: red; background: url(img/unit-{i}.png); }}\n");
-    if i % MEDIA_EVERY == 0 {
+    if i.is_multiple_of(MEDIA_EVERY) {
         unit.push_str(&format!(
             "@media (min-width: 1px) {{ .inner-{i} {{ color: blue }} }}\n"
         ));
     }
-    let probe = if i % MEDIA_EVERY != 0 {
+    let probe = if !i.is_multiple_of(MEDIA_EVERY) {
         Probe::byte(
             format!(".unit-{i}"),
             format!(".unit-{i} {{ color: red; background: url(img/unit-{i}.png); }}"),
             0,
         )
-    } else if (i / MEDIA_EVERY) % 2 == 0 {
+    } else if (i / MEDIA_EVERY).is_multiple_of(2) {
         Probe::byte(
             "@media",
             format!("@media (min-width: 1px) {{ .inner-{i} {{ color: blue }} }}"),
@@ -952,19 +952,19 @@ const LOG_CONT_EVERY: usize = 20;
 
 fn log_unit(i: usize) -> (String, Probe) {
     let entry = format!("2026-09-14T08:00:00Z INFO unit-{i} service ok");
-    if i % LOG_CONT_EVERY == 0 {
+    if i.is_multiple_of(LOG_CONT_EVERY) {
         let continuation = format!(
             "\tat com.example.Service.run(Service.java:{i})\nCaused by: wrapped unit-{i}\n\tat com.example.Service.check(Service.java:{i})"
         );
         let body = format!("{entry}\n{continuation}");
         let probe = Probe {
-            byte_span: (i / LOG_CONT_EVERY) % 2 == 0,
+            byte_span: (i / LOG_CONT_EVERY).is_multiple_of(2),
             ..Probe::byte("info", body.clone(), 0).at(i)
         };
         (format!("{body}\n"), probe)
     } else {
         let probe = Probe {
-            byte_span: i % 2 == 0,
+            byte_span: i.is_multiple_of(2),
             ..Probe::byte("info", entry.clone(), 0).at(i)
         };
         (format!("{entry}\n"), probe)
@@ -987,7 +987,7 @@ fn text_unit(i: usize) -> (String, Probe) {
     let heading = format!("{i}.1 Heading unit-{i}");
     let prose = format!("prose paragraph unit-{i} with ordinary words.");
     let probe = Probe {
-        byte_span: i % 2 == 0,
+        byte_span: i.is_multiple_of(2),
         ..Probe::byte(heading.clone(), heading.clone(), 0)
     };
     (format!("{heading}\n{prose}\n"), probe)
@@ -1140,7 +1140,7 @@ fn run_code_case(
 
 fn python_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("@deco_{i}\n")
     } else {
         String::new()
@@ -1166,7 +1166,7 @@ fn python_100mib_byte_exact() {
 
 fn rust_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let (head, decl) = if i % CODE_TRIVIA_EVERY == 0 {
+    let (head, decl) = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         (
             String::from("#[derive(Clone)]\n"),
             format!("pub struct Unit{i} {{ a: u32 }}\n"),
@@ -1183,7 +1183,7 @@ fn rust_unit(i: usize) -> (String, Probe) {
         )
     };
     let unit = format!("{head}{decl}");
-    let name = if i % CODE_TRIVIA_EVERY == 0 {
+    let name = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("Unit{i}")
     } else {
         format!("unit_{i}")
@@ -1205,7 +1205,7 @@ fn rust_100mib_byte_exact() {
 
 fn typescript_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let (head, decl) = if i % CODE_TRIVIA_EVERY == 0 {
+    let (head, decl) = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         (
             String::from("@dec\n"),
             format!("export class Unit{i} {{ a: number }}\n"),
@@ -1217,7 +1217,7 @@ fn typescript_unit(i: usize) -> (String, Probe) {
         )
     };
     let unit = format!("{head}{decl}");
-    let name = if i % CODE_TRIVIA_EVERY == 0 {
+    let name = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("Unit{i}")
     } else {
         format!("unit_{i}")
@@ -1245,7 +1245,7 @@ fn typescript_100mib_byte_exact() {
 
 fn javascript_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/** jsdoc for unit_{i} */\n")
     } else {
         String::new()
@@ -1278,7 +1278,7 @@ fn javascript_100mib_byte_exact() {
 
 fn java_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("    /** doc for unit_{i} */\n    @Override\n")
     } else {
         String::new()
@@ -1309,7 +1309,7 @@ fn java_100mib_byte_exact() {
 
 fn go_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("// doc for unit_{i}\n")
     } else {
         String::new()
@@ -1331,7 +1331,7 @@ fn go_100mib_byte_exact() {
 
 fn ruby_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("# doc for unit_{i}\n")
     } else {
         String::new()
@@ -1353,7 +1353,7 @@ fn ruby_100mib_byte_exact() {
 
 fn lua_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("-- doc for unit_{i}\n")
     } else {
         String::new()
@@ -1383,7 +1383,7 @@ fn luau_100mib_byte_exact() {
 
 fn kotlin_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/** doc for unit_{i} */\n")
     } else {
         String::new()
@@ -1407,7 +1407,7 @@ fn kotlin_100mib_byte_exact() {
 
 fn swift_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/// doc for unit_{i}\n")
     } else {
         String::new()
@@ -1437,7 +1437,7 @@ fn swift_100mib_byte_exact() {
 
 fn csharp_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("    /// <doc>unit_{i}</doc>\n")
     } else {
         String::new()
@@ -1468,7 +1468,7 @@ fn csharp_100mib_byte_exact() {
 
 fn scala_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/** doc for unit_{i} */\n")
     } else {
         String::new()
@@ -1497,7 +1497,7 @@ fn scala_100mib_byte_exact() {
 
 fn php_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/** doc for unit_{i} */\n")
     } else {
         String::new()
@@ -1542,7 +1542,7 @@ fn c_unit(i: usize) -> (String, Probe) {
 fn cpp_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
     let chain = c_string_chain(&body);
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("/// doc for unit_{i}\n")
     } else {
         String::new()
@@ -1572,7 +1572,7 @@ fn cpp_100mib_byte_exact() {
 
 fn elixir_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("  @doc \"doc for unit_{i}\"\n")
     } else {
         String::new()
@@ -1602,7 +1602,7 @@ fn elixir_100mib_byte_exact() {
 
 fn ocaml_unit(i: usize) -> (String, Probe) {
     let body = code_body_block();
-    let head = if i % CODE_TRIVIA_EVERY == 0 {
+    let head = if i.is_multiple_of(CODE_TRIVIA_EVERY) {
         format!("(* doc for unit_{i} *)\n")
     } else {
         String::new()

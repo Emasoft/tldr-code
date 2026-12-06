@@ -24,9 +24,9 @@
 //!      `.c++`, `.hh`, `.hxx`, `.h++`;
 //!   2. flags `UnsupportedLanguage` as recoverable so directory walks
 //!      skip-and-continue rather than aborting on a stray `.zzz` file.
-//!   Per-file commands (`tldr extract somefile.zzz`) still surface
-//!   `UnsupportedLanguage` as a hard error because they consult the error
-//!   directly, not via `is_recoverable`.
+//!      Per-file commands (`tldr extract somefile.zzz`) still surface
+//!      `UnsupportedLanguage` as a hard error because they consult the error
+//!      directly, not via `is_recoverable`.
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -51,7 +51,7 @@ fn run_json(args: &[&str]) -> Value {
         .args(args)
         .args(["--format", "json", "-q"])
         .output()
-        .unwrap_or_else(|e| panic!("spawn {:?}: {}", args, e));
+        .unwrap_or_else(|e| panic!("spawn {:?}: {}", args, e)); // ubs:ignore - test helper: a panic fails the test
     assert!(
         out.status.success(),
         "tldr {:?} failed: stderr={}",
@@ -60,6 +60,7 @@ fn run_json(args: &[&str]) -> Value {
     );
     serde_json::from_slice(&out.stdout).unwrap_or_else(|e| {
         panic!(
+            // ubs:ignore - test helper: a panic fails the test
             "tldr {:?} JSON parse failed: {}\nstdout={}",
             args,
             e,
@@ -74,7 +75,7 @@ fn run_raw(args: &[&str]) -> (bool, String, String) {
         .args(args)
         .args(["--format", "json", "-q"])
         .output()
-        .unwrap_or_else(|e| panic!("spawn {:?}: {}", args, e));
+        .unwrap_or_else(|e| panic!("spawn {:?}: {}", args, e)); // ubs:ignore - test helper: a panic fails the test
     (
         out.status.success(),
         String::from_utf8_lossy(&out.stdout).to_string(),

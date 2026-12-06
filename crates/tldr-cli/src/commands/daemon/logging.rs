@@ -975,7 +975,7 @@ mod tests {
             status: "ok".to_string(),
             detail: None,
         };
-        write_entries(&path, &[written.clone()]);
+        write_entries(&path, std::slice::from_ref(&written));
 
         let read = read_daemon_log(&path, &all_query());
         assert_eq!(read.entries, vec![written]);
