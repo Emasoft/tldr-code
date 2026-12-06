@@ -284,20 +284,22 @@ fn json_only_folder_warns_while_mixed_folder_does_not() {
 // TRDD-0C8BNHQV gap 1: a single file with no recognised extension.
 // -----------------------------------------------------------------------------
 
-/// The engine reads the language from the file extension, so a Makefile, an
-/// `.xyz` file or a shebang script cannot be analyzed: exit 2, never clean.
+/// An `.xyz` file (an unknown extension is never sniffed) and an extensionless
+/// file that sniffs to text (a Makefile) cannot be analyzed: exit 2, never
+/// clean. An extensionless script whose shebang names a covered language is
+/// scanned instead (see the shebang tests).
 #[test]
 fn single_file_without_recognised_extension_exits_2() {
     let dir = tempdir().expect("tempdir");
     let cases = [
-        ("Makefile", "all:\n\techo hi\n"),
-        ("notes.xyz", "just some notes\n"),
+        ("Makefile", "all:\n\techo hi\n", "does not cover text files"),
         (
-            "runme",
-            "#!/usr/bin/env python3\nimport os\nos.system(input())\n",
+            "notes.xyz",
+            "#!/usr/bin/env python3\nprint(1)\n",
+            "no recognised source extension",
         ),
     ];
-    for (name, body) in cases {
+    for (name, body, needle) in cases {
         let file = dir.path().join(name);
         write_file(&file, body);
         for cmd in ["vuln", "secure"] {
@@ -309,13 +311,117 @@ fn single_file_without_recognised_extension_exits_2() {
                     r.code, r.stdout, r.stderr
                 );
                 assert!(
-                    r.stderr.contains("no recognised source extension") && r.stderr.contains(name),
-                    "{cmd} {name}: stderr must say the extension is not recognised; got:\n{}",
+                    r.stderr.contains(needle),
+                    "{cmd} {name}: stderr must contain {needle:?}; got:\n{}",
                     r.stderr
                 );
             }
         }
     }
+}
+
+// -----------------------------------------------------------------------------
+// TRDD-78RN8MQH: shebang scripts are scanned, SARIF carries the warning.
+// -----------------------------------------------------------------------------
+
+fn shebang_python() -> String {
+    format!("#!/usr/bin/env python3\n{PY_VULN}")
+}
+
+/// An extensionless script whose shebang names a covered language is
+/// analyzed by `vuln` and `secure`, as a single file and inside a folder.
+#[test]
+fn shebang_script_is_scanned() {
+    let dir = tempdir().expect("tempdir");
+    let script = dir.path().join("runme");
+    write_file(&script, &shebang_python());
+
+    for target in [script.as_path(), dir.path()] {
+        let v = run(&["vuln"], target, &[]);
+        assert_eq!(v.code, 0, "{target:?} vuln: {}", v.stderr);
+        let vr = json_of(&v);
+        assert_eq!(vr["files_scanned"], 1, "{target:?} vuln: {vr}");
+        assert!(
+            vr["findings"].as_array().is_some_and(|f| !f.is_empty()),
+            "{target:?} vuln: the script must be analyzed: {vr}"
+        );
+
+        let s = run(&["secure"], target, &[]);
+        assert_eq!(s.code, 0, "{target:?} secure: {}", s.stderr);
+        let sr = json_of(&s);
+        assert!(
+            sr["summary"]["taint_count"]
+                .as_u64()
+                .is_some_and(|n| n >= 1),
+            "{target:?} secure: the script must be analyzed: {sr}"
+        );
+    }
+}
+
+/// A shebang for a language taint analysis does not cover is refused.
+#[test]
+fn uncovered_shebang_script_exits_2() {
+    let dir = tempdir().expect("tempdir");
+    let script = dir.path().join("runme");
+    write_file(&script, "#!/bin/bash\necho hi\n");
+    for cmd in ["vuln", "secure"] {
+        let r = run(&[cmd], &script, &[]);
+        assert_eq!(r.code, 2, "{cmd}: {}{}", r.stdout, r.stderr);
+        assert!(
+            r.stderr.contains("does not cover bash files"),
+            "{cmd}: {}",
+            r.stderr
+        );
+    }
+}
+
+/// A folder walk takes a shebang script of ANY covered language when no
+/// `--lang` narrows it, the same rule as a single file: a node script alone in
+/// a folder is scanned, not dropped.
+#[test]
+fn folder_with_only_a_node_shebang_script_scans_it() {
+    let dir = tempdir().expect("tempdir");
+    write_file(
+        &dir.path().join("runme"),
+        "#!/usr/bin/env node\nconst cp = require(\"child_process\");\nfunction f(req) { cp.exec(req.query.cmd); }\n",
+    );
+    let v = run(&["vuln"], dir.path(), &[]);
+    assert_eq!(v.code, 0, "{}", v.stderr);
+    let vr = json_of(&v);
+    assert_eq!(vr["files_scanned"], 1, "{vr}");
+    assert!(!has_nothing_scanned_warning(&vr), "{vr}");
+
+    let s = run(&["secure"], dir.path(), &[]);
+    assert_eq!(s.code, 0, "{}", s.stderr);
+    assert!(!has_nothing_scanned_warning(&json_of(&s)), "{}", s.stdout);
+}
+
+/// SARIF of a scan that analyzed nothing carries the warning as an invocation
+/// toolExecutionNotification (SARIF 2.1.0); a normal scan has no invocations.
+#[test]
+fn sarif_of_a_zero_file_scan_carries_a_notification() {
+    let only = json_only_dir();
+    let r = run(&["vuln"], only.path(), &["--format", "sarif"]);
+    assert_eq!(r.code, 0, "{}", r.stderr);
+    let sarif = json_of(&r);
+    assert_eq!(sarif["version"], "2.1.0", "{sarif}");
+    let invocation = &sarif["runs"][0]["invocations"][0];
+    assert_eq!(invocation["executionSuccessful"], true, "{sarif}");
+    let notification = &invocation["toolExecutionNotifications"][0];
+    assert_eq!(notification["level"], "warning", "{sarif}");
+    assert!(
+        notification["message"]["text"]
+            .as_str()
+            .is_some_and(|t| t.contains("nothing was scanned")),
+        "{sarif}"
+    );
+
+    let mixed = mixed_dir();
+    let m = json_of(&run(&["vuln"], mixed.path(), &["--format", "sarif"]));
+    assert!(
+        m["runs"][0].get("invocations").is_none(),
+        "a normal scan adds nothing: {m}"
+    );
 }
 
 // -----------------------------------------------------------------------------

@@ -163,10 +163,23 @@ pub struct VulnSummary {
 pub struct VulnReport {
     /// All vulnerability findings
     pub findings: Vec<VulnFinding>,
-    /// Number of files scanned
+    /// Number of files actually analyzed (readable, of a covered language)
     pub files_scanned: usize,
+    /// Number of files that were skipped (unreadable, not UTF-8, could not be
+    /// parsed, not analyzable). Absent from JSON when zero.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub files_skipped: usize,
+    /// What the scan skipped or could not do, one line each (TRDD-78RN8MQH).
+    /// Absent from JSON when empty. A report with a warning is not a clean
+    /// full scan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
     /// Summary statistics
     pub summary: VulnSummary,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // =============================================================================
@@ -439,20 +452,34 @@ pub fn taint_covers(lang: Language) -> bool {
     !crate::security::taint::fastpath_pattern_strings(lang).is_empty()
 }
 
+/// The language taint analysis uses for `path`: the one its extension names; for a
+/// file with NO extension, the one its content names (a shebang naming the
+/// interpreter, see `fs::sniff`). A file with an unrecognised extension is never
+/// sniffed.
+pub fn taint_file_language(path: &Path) -> Option<Language> {
+    Language::from_path(path).or_else(|| {
+        if path.extension().is_none() {
+            crate::fs::sniff::sniff_language(path)
+        } else {
+            None
+        }
+    })
+}
+
 /// Reject a single file the taint engine cannot analyze, with a message that starts
-/// with `tool`. The engine reads the language from the file extension and ignores
-/// `lang`, so both must be covered, and a file with no recognised extension cannot
-/// be analyzed at all. A folder is always accepted.
+/// with `tool`. The engine uses `taint_file_language` and ignores `lang`, so both
+/// must be covered, and a file whose language cannot be told cannot be analyzed at
+/// all. A folder is always accepted.
 pub fn check_taint_input(tool: &str, path: &Path, lang: Option<Language>) -> Result<(), String> {
     if !path.is_file() {
         return Ok(());
     }
-    let file_lang = Language::from_path(path);
+    let file_lang = taint_file_language(path);
     if file_lang.is_none() {
         return Err(format!(
-            "{tool}: cannot tell the language of {}: it has no recognised source extension, \
-             and taint analysis reads the language from the extension; give the file one \
-             (for example .py) or pass a source file or folder",
+            "{tool}: cannot tell the language of {}: it has no recognised source extension \
+             and no shebang naming a covered language; give the file an extension (for \
+             example .py), start it with a shebang, or pass a source file or folder",
             path.display()
         ));
     }
@@ -476,6 +503,47 @@ pub fn nothing_scanned_warning(path: &Path) -> String {
     )
 }
 
+/// One file's outcome in a scan: analyzed (with its findings) or skipped (with
+/// the warning line that says why).
+enum FileScan {
+    Analyzed(Vec<VulnFinding>),
+    Skipped(String),
+}
+
+fn scan_one_file(path: &Path, vuln_type: Option<VulnType>) -> FileScan {
+    let shown = path.display();
+    let Some(lang) = taint_file_language(path) else {
+        return FileScan::Skipped(format!(
+            "Skipped {shown}: no recognised source extension and no shebang naming a covered language"
+        ));
+    };
+    if !taint_covers(lang) {
+        return FileScan::Skipped(format!(
+            "Skipped {shown}: taint analysis does not cover {} files",
+            lang.as_str()
+        ));
+    }
+    file_scan_from_outcome(path, lang, scan_file_vulns_outcome(path, vuln_type))
+}
+
+/// Map the outcome of analyzing one covered file: analyzed, not parseable
+/// (`Ok(None)`) or not readable (`Err`).
+fn file_scan_from_outcome(
+    path: &Path,
+    lang: Language,
+    outcome: TldrResult<Option<Vec<VulnFinding>>>,
+) -> FileScan {
+    let shown = path.display();
+    match outcome {
+        Ok(Some(findings)) => FileScan::Analyzed(findings),
+        Ok(None) => FileScan::Skipped(format!(
+            "Skipped {shown}: could not be parsed as {}",
+            lang.as_str()
+        )),
+        Err(e) => FileScan::Skipped(format!("Skipped {shown}: could not be read ({e})")),
+    }
+}
+
 /// Scan for security vulnerabilities using taint analysis
 ///
 /// # Arguments
@@ -484,8 +552,13 @@ pub fn nothing_scanned_warning(path: &Path) -> String {
 /// * `vuln_type` - Optional filter for specific vulnerability type
 ///
 /// # Returns
-/// * `Ok(VulnReport)` - Report with all findings
-/// * `Err(TldrError)` - On file system or parse errors
+/// * `Ok(VulnReport)` - Report with all findings. `files_scanned` counts the files
+///   actually analyzed; every file skipped (unreadable, not UTF-8, not parseable,
+///   not analyzable) is counted in `files_skipped` and named in `warnings`, and a
+///   scan that analyzed nothing says so. A folder walk only considers files of a
+///   covered language (`taint_covers`), by extension or, for a file with no
+///   extension, by shebang.
+/// * `Err(TldrError)` - Reserved; per-file failures are reported, not returned
 ///
 /// # Example
 /// ```ignore
@@ -514,6 +587,8 @@ pub fn scan_vulnerabilities(
     // `par_iter().map().collect()` below preserves input order, and
     // `format_vuln_text` renders findings unsorted, so the report row order
     // was filesystem-dependent before this sort.
+    // A named file is always a candidate (it is analyzed or reported skipped);
+    // a folder walk only takes files of a covered language.
     let files: Vec<PathBuf> = if path.is_file() {
         vec![path.to_path_buf()]
     } else {
@@ -523,12 +598,8 @@ pub fn scan_vulnerabilities(
             .filter_map(|e| e.ok())
             .filter(|e| e.file_type().is_file())
             .filter(|e| {
-                let detected = Language::from_path(e.path());
-                match (detected, language) {
-                    (Some(d), Some(l)) => d == l,
-                    (Some(_), None) => true,
-                    _ => false,
-                }
+                taint_file_language(e.path())
+                    .is_some_and(|d| taint_covers(d) && language.is_none_or(|l| l == d))
             })
             .map(|e| e.path().to_path_buf())
             .collect()
@@ -540,33 +611,37 @@ pub fn scan_vulnerabilities(
     // construction is the hot loop — distributing across cores keeps the
     // dir-level wall-clock under the 2x M1 baseline.
     use rayon::prelude::*;
-    let scan_results: Vec<(bool, Vec<VulnFinding>)> = files
+    let scan_results: Vec<FileScan> = files
         .par_iter()
-        .map(|file_path| {
-            // why: unwrap_or_default() used to swallow per-file I/O errors (permission
-            // denied, race with a deleted file) with zero trace, making a partial scan
-            // look identical to a clean one. Log so the drop is visible without failing
-            // the whole batch for one bad file.
-            match scan_file_vulns(file_path, vuln_type) {
-                Ok(file_findings) => (
-                    Language::from_path(file_path).is_some_and(taint_covers),
-                    file_findings,
-                ),
-                Err(e) => {
-                    eprintln!("tldr: skipping {}: {e}", file_path.display());
-                    (false, Vec::new())
-                }
-            }
-        })
+        .map(|file_path| scan_one_file(file_path, vuln_type))
         .collect();
-    // why: `files_scanned` counts the readable files of a covered language. It used to
-    // count every recognised file, data formats and unreadable ones included, so a
-    // scan of nothing read as a clean scan (TRDD-0C8BNHQV).
-    let files_scanned = scan_results
-        .iter()
-        .filter(|(analyzed, _)| *analyzed)
-        .count();
-    findings.extend(scan_results.into_iter().flat_map(|(_, found)| found));
+
+    // why: `files_scanned` counts the files actually analyzed. A skipped file used
+    // to be printed on stderr only (or counted as scanned when it failed to parse),
+    // so a partly skipped scan read as a clean full scan (TRDD-78RN8MQH,
+    // TRDD-0C8BNHQV).
+    let mut files_scanned = 0usize;
+    let mut warnings: Vec<String> = Vec::new();
+    for outcome in scan_results {
+        match outcome {
+            FileScan::Analyzed(found) => {
+                files_scanned += 1;
+                findings.extend(found);
+            }
+            FileScan::Skipped(warning) => warnings.push(warning),
+        }
+    }
+    let files_skipped = warnings.len();
+    if files_scanned == 0 {
+        if files.is_empty() {
+            warnings.push(nothing_scanned_warning(path));
+        } else {
+            warnings.push(format!(
+                "{NOTHING_SCANNED}: all {} candidate file(s) were skipped",
+                files.len()
+            ));
+        }
+    }
 
     // Calculate summary
     let mut by_type: HashMap<String, usize> = HashMap::new();
@@ -585,6 +660,8 @@ pub fn scan_vulnerabilities(
     Ok(VulnReport {
         findings,
         files_scanned,
+        files_skipped,
+        warnings,
         summary,
     })
 }
@@ -670,9 +747,16 @@ fn is_safe_subprocess_call(line: &str) -> bool {
 /// sanitizer-removal-v1). The pre-M3 substring scanner had no such filtering,
 /// which is why string-literal regression-guard fixtures FAILED on the 14
 /// fall-through languages — that class of FP is closed at M3.
-fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec<VulnFinding>> {
+///
+/// `Ok(None)` means the file could not be parsed (it is not
+/// analyzed, and the caller reports it as skipped); `Err` means it could not be
+/// read or has no analyzable language.
+fn scan_file_vulns_outcome(
+    path: &Path,
+    vuln_filter: Option<VulnType>,
+) -> TldrResult<Option<Vec<VulnFinding>>> {
     let content = std::fs::read_to_string(path)?;
-    let language = Language::from_path(path).ok_or_else(|| {
+    let language = taint_file_language(path).ok_or_else(|| {
         TldrError::UnsupportedLanguage(
             path.extension()
                 .and_then(|e| e.to_str())
@@ -684,7 +768,7 @@ fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec
     // Parse ONCE — reused across per-function CFG/DFG/taint passes.
     let tree = match parse(&content, language) {
         Ok(t) => t,
-        Err(_) => return Ok(Vec::new()), // graceful degradation on parse failure
+        Err(_) => return Ok(None), // not parseable: reported as skipped by the caller
     };
 
     // Enumerate function definitions (name + start line) using the canonical
@@ -713,7 +797,7 @@ fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec
     // skipping the loop and emitting nothing — preserving existing behavior
     // where files with no functions had no findings.
     if fn_infos.is_empty() {
-        return Ok(findings);
+        return Ok(Some(findings));
     }
 
     // VULN-MIGRATION-V1 M3 perf: parallelize the per-function CFG/DFG/taint
@@ -1002,7 +1086,14 @@ fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec
     // why: `path_str` was computed but never consumed by any caller — dead
     // code masquerading as "retained for future use". Removed rather than
     // kept alive with a `let _ =` suppression.
-    Ok(findings)
+    Ok(Some(findings))
+}
+
+/// Test-only convenience over `scan_file_vulns_outcome`: a file that failed to
+/// parse yields no findings.
+#[cfg(test)]
+fn scan_file_vulns(path: &Path, vuln_filter: Option<VulnType>) -> TldrResult<Vec<VulnFinding>> {
+    scan_file_vulns_outcome(path, vuln_filter).map(Option::unwrap_or_default)
 }
 
 #[cfg(test)]
@@ -1049,6 +1140,38 @@ mod tests {
         assert_eq!(get_cwe_id(VulnType::SqlInjection), "CWE-89");
         assert_eq!(get_cwe_id(VulnType::Xss), "CWE-79");
         assert_eq!(get_cwe_id(VulnType::CommandInjection), "CWE-78");
+    }
+
+    /// TRDD-78RN8MQH: a covered file that could not be parsed or read is
+    /// reported as skipped with its reason, never as analyzed. (No small input
+    /// makes `parse` fail, so the mapping is tested directly.)
+    #[test]
+    fn test_unparseable_or_unreadable_file_is_skipped_not_analyzed() {
+        let path = Path::new("a.py");
+        let skipped = |scan: FileScan| match scan {
+            FileScan::Skipped(w) => Some(w),
+            FileScan::Analyzed(_) => None,
+        };
+        let w = skipped(file_scan_from_outcome(path, Language::Python, Ok(None)))
+            .expect("an unparseable file must not count as analyzed");
+        assert!(w.starts_with("Skipped a.py"), "{w}");
+        assert!(w.contains("could not be parsed as python"), "{w}");
+
+        let io = std::io::Error::other("disk on fire");
+        let w = skipped(file_scan_from_outcome(
+            path,
+            Language::Python,
+            Err(io.into()),
+        ))
+        .expect("an unreadable file must not count as analyzed");
+        assert!(w.contains("could not be read"), "{w}");
+
+        assert!(skipped(file_scan_from_outcome(
+            path,
+            Language::Python,
+            Ok(Some(Vec::new()))
+        ))
+        .is_none());
     }
 
     #[test]

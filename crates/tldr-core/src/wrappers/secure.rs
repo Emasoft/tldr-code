@@ -18,6 +18,7 @@ use std::time::Instant;
 
 use serde::{Deserialize, Serialize};
 
+use crate::security::vuln::{check_taint_input, NOTHING_SCANNED};
 use crate::security::{scan_secrets, scan_vulnerabilities, SecretsReport, VulnReport};
 use crate::types::Language;
 use crate::wrappers::{progress, safe_call, SubAnalysisResult};
@@ -74,6 +75,12 @@ pub struct SecureReport {
     pub summary: HashMap<String, serde_json::Value>,
     /// Total elapsed time in milliseconds
     pub total_elapsed_ms: f64,
+    /// What a sub-analysis skipped or could not do (an unknown language, a
+    /// vulnerability scan that analyzed nothing or skipped files, one that
+    /// failed). Absent from JSON when empty. A report with a warning is not a
+    /// clean full scan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub warnings: Vec<String>,
 }
 
 // =============================================================================
@@ -84,11 +91,17 @@ pub struct SecureReport {
 ///
 /// # Arguments
 /// * `path` - File or directory to analyze
-/// * `lang` - Optional language filter (auto-detect if None)
+/// * `lang` - Optional language filter: a language name ("python") or an
+///   extension ("py"). An unknown value is reported in `warnings` and the
+///   vulnerability scan is not run (it used to be dropped silently).
 /// * `quick` - If true, skip expensive analyses
 ///
 /// # Returns
-/// * `Ok(SecureReport)` - Complete security report
+/// * `Ok(SecureReport)` - Complete security report. The vulnerability half never
+///   reads as a clean scan when it was not: a single file taint analysis cannot
+///   handle, a folder with nothing it covers, skipped files and an unknown
+///   language all appear in `warnings`, and `summary` carries
+///   `vulnerabilities_files_scanned` / `vulnerabilities_files_skipped`.
 /// * `Err(TldrError)` - On critical failure
 ///
 /// # Example
@@ -105,6 +118,7 @@ pub fn run_secure(path: &str, lang: Option<&str>, quick: bool) -> TldrResult<Sec
         sub_results: HashMap::new(),
         summary: HashMap::new(),
         total_elapsed_ms: 0.0,
+        warnings: Vec::new(),
     };
 
     let target_path = Path::new(path);
@@ -123,8 +137,21 @@ pub fn run_secure(path: &str, lang: Option<&str>, quick: bool) -> TldrResult<Sec
 
     // --- Step 2: Vulnerability scanning ---
     progress(2, total_steps, "vulnerabilities");
-    let language = lang.and_then(|l| Language::from_extension(&format!(".{}", l)));
+    // A language name ("python") or an extension ("py"); anything else is an
+    // error, not "no filter".
+    let language: Result<Option<Language>, String> = match lang {
+        None => Ok(None),
+        Some(l) => l
+            .parse::<Language>()
+            .ok()
+            .or_else(|| Language::from_extension(&format!(".{}", l)))
+            .map(Some)
+            .ok_or_else(|| format!("unknown language {l:?}")),
+    };
     let vuln_result = safe_call("vulnerabilities", || {
+        let language = language.clone().map_err(|e| anyhow::anyhow!("{}", e))?;
+        // The secrets scan works on any text file; the taint scan does not.
+        check_taint_input("secure", target_path, language).map_err(|e| anyhow::anyhow!("{}", e))?;
         scan_vulnerabilities(target_path, language, None).map_err(|e| anyhow::anyhow!("{}", e))
     });
     report
@@ -133,6 +160,7 @@ pub fn run_secure(path: &str, lang: Option<&str>, quick: bool) -> TldrResult<Sec
 
     // Extract findings from sub-results
     report.findings = extract_findings(&report);
+    report.warnings = collect_warnings(&report);
 
     // Sort findings by severity (critical first)
     report.findings.sort_by_key(|a| severity_rank(&a.severity));
@@ -193,6 +221,38 @@ fn extract_findings(report: &SecureReport) -> Vec<SecureFinding> {
     findings
 }
 
+/// Warnings of the vulnerability half: why it failed, or what it skipped or
+/// could not analyze. A vulnerability scan that analyzed nothing must not read as
+/// a clean one.
+fn collect_warnings(report: &SecureReport) -> Vec<String> {
+    let mut warnings = Vec::new();
+    if let Some(vuln_result) = report.sub_results.get("vulnerabilities") {
+        if !vuln_result.success {
+            let why = vuln_result.error.as_deref().unwrap_or("it failed");
+            warnings.push(format!(
+                "{NOTHING_SCANNED} by the vulnerability scan: {why}"
+            ));
+        } else if let Some(data) = &vuln_result.data {
+            if let Ok(vuln_report) = serde_json::from_value::<VulnReport>(data.clone()) {
+                warnings.extend(vuln_report.warnings);
+            }
+        }
+    }
+    warnings
+}
+
+/// `(files_scanned, files_skipped)` of the vulnerability half; zeros when it
+/// failed.
+fn vuln_file_counts(report: &SecureReport) -> (usize, usize) {
+    report
+        .sub_results
+        .get("vulnerabilities")
+        .filter(|r| r.success)
+        .and_then(|r| r.data.clone())
+        .and_then(|data| serde_json::from_value::<VulnReport>(data).ok())
+        .map_or((0, 0), |v| (v.files_scanned, v.files_skipped))
+}
+
 /// Build summary statistics
 fn build_summary(report: &SecureReport) -> HashMap<String, serde_json::Value> {
     let mut summary = HashMap::new();
@@ -233,6 +293,15 @@ fn build_summary(report: &SecureReport) -> HashMap<String, serde_json::Value> {
         serde_json::json!(critical_count),
     );
     summary.insert("high_count".to_string(), serde_json::json!(high_count));
+    let (vuln_scanned, vuln_skipped) = vuln_file_counts(report);
+    summary.insert(
+        "vulnerabilities_files_scanned".to_string(),
+        serde_json::json!(vuln_scanned),
+    );
+    summary.insert(
+        "vulnerabilities_files_skipped".to_string(),
+        serde_json::json!(vuln_skipped),
+    );
 
     summary
 }

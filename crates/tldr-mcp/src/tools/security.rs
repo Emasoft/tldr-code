@@ -4,7 +4,7 @@
 
 use crate::protocol::ToolsCallResult;
 use serde_json::Value;
-use tldr_core::security::vuln::{check_taint_input, nothing_scanned_warning, NOTHING_SCANNED};
+use tldr_core::security::vuln::{check_taint_input, NOTHING_SCANNED};
 
 use super::{get_optional_bool, get_optional_string, get_required_string, to_path};
 
@@ -44,6 +44,18 @@ pub fn handle_secrets(args: Value) -> ToolsCallResult {
     }
 }
 
+/// Parse the optional `language` argument. An unknown value is an error naming
+/// it, never silently dropped (TRDD-78RN8MQH).
+fn parse_language(tool: &str, args: &Value) -> Result<Option<tldr_core::Language>, String> {
+    match get_optional_string(args, "language") {
+        None => Ok(None),
+        Some(l) => l
+            .parse::<tldr_core::Language>()
+            .map(Some)
+            .map_err(|_| format!("{tool}: unknown language {l:?}")),
+    }
+}
+
 /// Handle tldr_vuln tool call
 pub fn handle_vuln(args: Value) -> ToolsCallResult {
     let path = match get_required_string(&args, "path") {
@@ -51,7 +63,6 @@ pub fn handle_vuln(args: Value) -> ToolsCallResult {
         Err(e) => return ToolsCallResult::error(e),
     };
 
-    let language = get_optional_string(&args, "language");
     let vuln_type_str = get_optional_string(&args, "vuln_type");
 
     let path = to_path(&path);
@@ -59,7 +70,10 @@ pub fn handle_vuln(args: Value) -> ToolsCallResult {
         return ToolsCallResult::error(format!("Path not found: {}", path.display()));
     }
 
-    let lang = language.and_then(|l| l.parse::<tldr_core::Language>().ok());
+    let lang = match parse_language("tldr_vuln", &args) {
+        Ok(l) => l,
+        Err(e) => return ToolsCallResult::error(e),
+    };
 
     // A single file the engine cannot analyze is an error, never a clean report.
     if let Err(e) = check_taint_input("tldr_vuln", &path, lang) {
@@ -76,21 +90,14 @@ pub fn handle_vuln(args: Value) -> ToolsCallResult {
         _ => None,
     });
 
+    // The report carries `files_scanned` (analyzed files only), and, when
+    // something was skipped or nothing was analyzed, `files_skipped` and
+    // `warnings`.
     match tldr_core::scan_vulnerabilities(&path, lang, vuln_type) {
-        Ok(report) => {
-            let mut value = match serde_json::to_value(&report) {
-                Ok(v) => v,
-                Err(e) => return ToolsCallResult::error(format!("Serialization error: {}", e)),
-            };
-            // No file analyzed: the empty report is not a clean scan.
-            if report.files_scanned == 0 {
-                value["warnings"] = serde_json::json!([nothing_scanned_warning(&path)]);
-            }
-            match serde_json::to_string_pretty(&value) {
-                Ok(json) => ToolsCallResult::text(json),
-                Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
-            }
-        }
+        Ok(report) => match serde_json::to_string_pretty(&report) {
+            Ok(json) => ToolsCallResult::text(json),
+            Err(e) => ToolsCallResult::error(format!("Serialization error: {}", e)),
+        },
         Err(e) => ToolsCallResult::error(format!("Error: {}", e)),
     }
 }
@@ -102,7 +109,10 @@ pub fn handle_api_check(args: Value) -> ToolsCallResult {
         Err(e) => return ToolsCallResult::error(e),
     };
 
-    let _language = get_optional_string(&args, "language");
+    let lang = match parse_language("tldr_api_check", &args) {
+        Ok(l) => l,
+        Err(e) => return ToolsCallResult::error(e),
+    };
 
     let path = to_path(&path);
     if !path.exists() {
@@ -110,13 +120,13 @@ pub fn handle_api_check(args: Value) -> ToolsCallResult {
     }
 
     // A single file the engine cannot analyze is an error, never a clean report.
-    if let Err(e) = check_taint_input("tldr_api_check", &path, None) {
+    if let Err(e) = check_taint_input("tldr_api_check", &path, lang) {
         return ToolsCallResult::error(e);
     }
 
     // API check looks for insecure API usage patterns
     // This is a simplified implementation that leverages the vuln scanner
-    match tldr_core::scan_vulnerabilities(&path, None, None) {
+    match tldr_core::scan_vulnerabilities(&path, lang, None) {
         Ok(report) => {
             // Filter for API-related issues
             let api_findings: Vec<_> = report
@@ -137,8 +147,13 @@ pub fn handle_api_check(args: Value) -> ToolsCallResult {
                 "api_issues_found": api_findings.len(),
                 "findings": api_findings
             });
-            if report.files_scanned == 0 {
-                value["warnings"] = serde_json::json!([nothing_scanned_warning(&path)]);
+            // Additive: present only when the scan skipped files or analyzed
+            // nothing.
+            if report.files_skipped > 0 {
+                value["files_skipped"] = serde_json::json!(report.files_skipped);
+            }
+            if !report.warnings.is_empty() {
+                value["warnings"] = serde_json::json!(report.warnings);
             }
             match serde_json::to_string_pretty(&value) {
                 Ok(json) => ToolsCallResult::text(json),
@@ -156,7 +171,10 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
         Err(e) => return ToolsCallResult::error(e),
     };
 
-    let _language = get_optional_string(&args, "language");
+    let lang = match parse_language("tldr_secure", &args) {
+        Ok(l) => l,
+        Err(e) => return ToolsCallResult::error(e),
+    };
 
     let path = to_path(&path);
     if !path.exists() {
@@ -166,17 +184,18 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
     // Combine secrets and vulnerability scanning
     let secrets_result = tldr_core::scan_secrets(&path, 4.5, false, None);
     // The secrets scan works on any text file, but the taint scan does not:
-    // a single file it cannot analyze, or a folder with no coverable file,
-    // must not read as a clean taint scan (TRDD-0C8BNHQV).
+    // a single file it cannot analyze must not read as a clean taint scan
+    // (TRDD-0C8BNHQV). What the scan skipped, or that it analyzed nothing,
+    // comes back in the report's `warnings` (TRDD-78RN8MQH).
     let mut warnings: Vec<String> = Vec::new();
-    let vuln_result = match check_taint_input("tldr_secure", &path, None) {
-        Ok(()) => tldr_core::scan_vulnerabilities(&path, None, None).map_err(|e| e.to_string()),
+    let vuln_result = match check_taint_input("tldr_secure", &path, lang) {
+        Ok(()) => tldr_core::scan_vulnerabilities(&path, lang, None).map_err(|e| e.to_string()),
         Err(msg) => Err(msg),
     };
     let vuln_analyzed = vuln_result.as_ref().is_ok_and(|r| r.files_scanned > 0);
+    let vuln_skipped = vuln_result.as_ref().map_or(0, |r| r.files_skipped);
     match &vuln_result {
-        Ok(report) if report.files_scanned == 0 => warnings.push(nothing_scanned_warning(&path)),
-        Ok(_) => {}
+        Ok(report) => warnings.extend(report.warnings.iter().cloned()),
         Err(msg) => warnings.push(format!("{NOTHING_SCANNED} by the taint analysis: {msg}")),
     }
 
@@ -193,12 +212,18 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
     };
 
     let vuln_summary = match &vuln_result {
-        Ok(report) => serde_json::json!({
-            "total_findings": report.findings.len(),
-            "files_scanned": report.files_scanned,
-            "by_type": report.summary.by_type,
-            "affected_files": report.summary.affected_files,
-        }),
+        Ok(report) => {
+            let mut summary = serde_json::json!({
+                "total_findings": report.findings.len(),
+                "files_scanned": report.files_scanned,
+                "by_type": report.summary.by_type,
+                "affected_files": report.summary.affected_files,
+            });
+            if report.files_skipped > 0 {
+                summary["files_skipped"] = serde_json::json!(report.files_skipped);
+            }
+            summary
+        }
         Err(e) => serde_json::json!({"error": e}),
     };
 
@@ -210,8 +235,12 @@ pub fn handle_secure(args: Value) -> ToolsCallResult {
     let vuln_issues = vuln_result.as_ref().map(|r| r.findings.len()).unwrap_or(0);
     let total_issues = secrets_issues + vuln_issues;
 
-    let security_score = if total_issues == 0 && !vuln_analyzed {
-        // No issue found, but the taint half analyzed nothing: not "excellent".
+    let security_score = if !vuln_analyzed {
+        // The taint half analyzed nothing: whatever the secrets half found, the
+        // overall picture is incomplete.
+        "incomplete"
+    } else if total_issues == 0 && vuln_skipped > 0 {
+        // No issue found, but some files were skipped: not "excellent".
         "incomplete"
     } else if total_issues == 0 {
         "excellent"

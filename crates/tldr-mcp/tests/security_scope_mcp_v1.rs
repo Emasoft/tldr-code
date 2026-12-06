@@ -59,7 +59,14 @@ fn single_file_the_engine_cannot_analyze_is_an_error() {
     let tmp = TempDir::new().expect("tempdir");
     let json = write(tmp.path(), "x.json", "{\"a\": 1}\n");
     let toml = write(tmp.path(), "x.toml", "[a]\nb = 1\n");
+    // Extensionless: its content sniffs to text. An unknown extension is never
+    // sniffed.
     let make = write(tmp.path(), "Makefile", "all:\n\techo hi\n");
+    let xyz = write(
+        tmp.path(),
+        "notes.xyz",
+        "#!/usr/bin/env python3\nprint(1)\n",
+    );
 
     for (tool, args, needle) in [
         (
@@ -80,7 +87,7 @@ fn single_file_the_engine_cannot_analyze_is_an_error() {
         (
             "vuln",
             json!({"path": path_arg(&make)}),
-            "no recognised source extension",
+            "does not cover text files",
         ),
         (
             "api_check",
@@ -89,7 +96,7 @@ fn single_file_the_engine_cannot_analyze_is_an_error() {
         ),
         (
             "api_check",
-            json!({"path": path_arg(&make)}),
+            json!({"path": path_arg(&xyz)}),
             "no recognised source extension",
         ),
     ] {
@@ -215,4 +222,143 @@ fn binary_only_covered_file_reads_as_nothing_scanned() {
         );
         assert!(has_nothing_scanned(&secure), "{target:?} secure: {secure}");
     }
+}
+
+// ---- TRDD-78RN8MQH ----
+
+const NOT_UTF8: &[u8] = b"\x80\x81\x82\x83 not text";
+
+/// An unknown `language` value is an error naming it, never silently ignored.
+#[test]
+fn invalid_language_is_an_error_naming_the_value() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "ok.py", PY_VULN);
+    let path = path_arg(tmp.path());
+    for (tool, result) in [
+        (
+            "vuln",
+            handle_vuln(json!({"path": path, "language": "cobol"})),
+        ),
+        (
+            "api_check",
+            handle_api_check(json!({"path": path, "language": "cobol"})),
+        ),
+        (
+            "secure",
+            handle_secure(json!({"path": path, "language": "cobol"})),
+        ),
+    ] {
+        assert_eq!(result.is_error, Some(true), "{tool}: {}", text_of(&result));
+        assert!(
+            text_of(&result).contains("cobol"),
+            "{tool}: the error must name the bad value: {}",
+            text_of(&result)
+        );
+    }
+    // A valid one still works.
+    let ok = report_of(&handle_vuln(json!({"path": path, "language": "python"})));
+    assert_eq!(ok["files_scanned"], 1, "{ok}");
+}
+
+/// A scan that skipped a file says so in `files_skipped` + `warnings`, and
+/// `tldr_secure` does not call a partly skipped, issue-free scan excellent.
+#[test]
+fn partly_skipped_scan_reports_the_skip() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "ok.py", "def f(x):\n    return x + 1\n");
+    std::fs::write(tmp.path().join("bad.py"), NOT_UTF8).expect("write");
+    let path = path_arg(tmp.path());
+
+    let vuln = report_of(&handle_vuln(json!({"path": path})));
+    assert_eq!(vuln["files_scanned"], 1, "vuln: {vuln}");
+    assert_eq!(vuln["files_skipped"], 1, "vuln: {vuln}");
+    assert!(
+        vuln["warnings"].as_array().is_some_and(|w| w
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.contains("bad.py")))),
+        "vuln: {vuln}"
+    );
+
+    let api = report_of(&handle_api_check(json!({"path": path})));
+    assert_eq!(api["files_skipped"], 1, "api_check: {api}");
+    assert!(
+        api["warnings"].as_array().is_some_and(|w| w
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.contains("bad.py")))),
+        "api_check: {api}"
+    );
+
+    let secure = report_of(&handle_secure(json!({"path": path})));
+    assert_eq!(secure["security_score"], "incomplete", "secure: {secure}");
+    assert_eq!(
+        secure["vulnerabilities"]["files_skipped"], 1,
+        "secure: {secure}"
+    );
+    assert!(
+        secure["warnings"].as_array().is_some_and(|w| w
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.contains("bad.py")))),
+        "secure: {secure}"
+    );
+}
+
+/// `security_score` is "incomplete" whenever the taint half analyzed nothing,
+/// also when the secrets half found issues.
+#[test]
+fn score_is_incomplete_when_the_taint_scan_analyzed_nothing_even_with_issues() {
+    let tmp = TempDir::new().expect("tempdir");
+    // Synthetic: the access-key prefix and a filler, so no key is stored in the repository.
+    let key = format!("AKIA{}", "Q7".repeat(8));
+    write(tmp.path(), "cfg.json", &format!("{{\"id\": \"{key}\"}}\n"));
+    let report = report_of(&handle_secure(json!({"path": path_arg(tmp.path())})));
+    assert!(
+        report["total_issues"].as_u64().is_some_and(|n| n > 0),
+        "precondition: the secrets half must find the key: {report}"
+    );
+    assert_eq!(report["security_score"], "incomplete", "{report}");
+}
+
+/// An extensionless script with a covered shebang is analyzed.
+#[test]
+fn shebang_script_is_analyzed() {
+    let tmp = TempDir::new().expect("tempdir");
+    let script = write(
+        tmp.path(),
+        "runme",
+        &format!("#!/usr/bin/env python3\n{PY_VULN}"),
+    );
+    for target in [script.as_path(), tmp.path()] {
+        let vuln = report_of(&handle_vuln(json!({"path": path_arg(target)})));
+        assert_eq!(vuln["files_scanned"], 1, "{target:?}: {vuln}");
+        assert!(
+            vuln["findings"].as_array().is_some_and(|f| !f.is_empty()),
+            "{target:?}: {vuln}"
+        );
+    }
+}
+
+/// A valid `language` argument narrows `tldr_secure` and `tldr_api_check`, as
+/// it does `tldr_vuln` (it was parsed and then ignored).
+#[test]
+fn language_argument_narrows_secure_and_api_check() {
+    let tmp = TempDir::new().expect("tempdir");
+    write(tmp.path(), "a.py", "def f(x):\n    return x\n");
+    write(
+        tmp.path(),
+        "b.js",
+        "function f(req) { eval(req.query.x); }\n",
+    );
+    let path = path_arg(tmp.path());
+
+    let all = report_of(&handle_secure(json!({"path": path})));
+    assert_eq!(all["vulnerabilities"]["files_scanned"], 2, "{all}");
+    let py = report_of(&handle_secure(json!({"path": path, "language": "python"})));
+    assert_eq!(py["vulnerabilities"]["files_scanned"], 1, "{py}");
+
+    let all = report_of(&handle_api_check(json!({"path": path})));
+    assert_eq!(all["files_scanned"], 2, "{all}");
+    let py = report_of(&handle_api_check(
+        json!({"path": path, "language": "python"}),
+    ));
+    assert_eq!(py["files_scanned"], 1, "{py}");
 }

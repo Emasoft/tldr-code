@@ -83,9 +83,9 @@ pub struct VulnArgs {
 
     /// Programming language to filter by (auto-detected if omitted). Taint
     /// analysis covers the code languages only: a single file in a data
-    /// format (json, toml, markdown, ...) or with no recognised extension is
-    /// rejected, and a folder asked for a data format reports that nothing
-    /// was scanned.
+    /// format (json, toml, markdown, ...), or with no recognised extension
+    /// and no shebang naming a covered language, is rejected, and a folder
+    /// asked for a data format reports that nothing was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -208,10 +208,17 @@ impl VulnArgs {
                     // below reports an unreadable file.
                 }
             }
-            match analyze_file(file_path) {
+            let mut core_skipped: Option<String> = None;
+            match analyze_file(file_path, &mut core_skipped) {
                 Ok(findings) => {
                     all_findings.extend(findings);
-                    files_scanned += 1;
+                    match core_skipped {
+                        None => files_scanned += 1,
+                        Some(warning) => {
+                            files_skipped += 1;
+                            warnings.push(warning);
+                        }
+                    }
                 }
                 Err(_) => {
                     files_skipped += 1;
@@ -571,9 +578,9 @@ pub(super) fn uncovered_language_error(cmd: &str, lang: Language) -> RemainingEr
 /// The error for a single file whose language the engine cannot tell.
 pub(super) fn unrecognised_extension_error(cmd: &str, path: &Path) -> RemainingError {
     RemainingError::autodetect_unsupported(format!(
-        "{cmd}: cannot tell the language of {}: it has no recognised source extension, and \
-         taint analysis reads the language from the extension; give the file one (for \
-         example .py) or pass a source file or folder",
+        "{cmd}: cannot tell the language of {}: it has no recognised source extension \
+         and no shebang naming a covered language; give the file an extension (for \
+         example .py), start it with a shebang, or pass a source file or folder",
         path.display()
     ))
 }
@@ -601,10 +608,12 @@ pub(super) fn resolve_taint_language(
     lang: Option<Language>,
 ) -> Result<Option<Language>, RemainingError> {
     if path.is_file() {
-        let file_lang = Language::from_path(path);
-        // No recognised extension (Makefile, notes.xyz, a shebang script):
-        // `scan_vulnerabilities` cannot tell the language, so a scan would
-        // read as clean (TRDD-0C8BNHQV).
+        // The engine uses the extension, or for an extensionless file its
+        // shebang (`taint_file_language`).
+        let file_lang = tldr_core::security::vuln::taint_file_language(path);
+        // Neither (Makefile, notes.xyz, a script with no usable shebang): the
+        // scan could not tell the language and would read as clean
+        // (TRDD-0C8BNHQV).
         if file_lang.is_none() {
             return Err(unrecognised_extension_error(cmd, path));
         }
@@ -612,6 +621,9 @@ pub(super) fn resolve_taint_language(
             if !is_natively_analyzed(l) {
                 return Err(uncovered_language_error(cmd, l));
             }
+        }
+        if lang.is_none() {
+            return Ok(file_lang);
         }
     }
     if lang.is_some() {
@@ -659,7 +671,18 @@ pub(super) fn nothing_scanned_warning(path: &Path, lang: Option<Language>) -> St
 fn is_supported_source_file(path: &Path, lang: Option<Language>) -> bool {
     let ext = match path.extension().and_then(|e| e.to_str()) {
         Some(e) => e,
-        None => return false,
+        // No extension: a script whose shebang names a covered language
+        // counts (TRDD-78RN8MQH). With no `--lang` any covered language does,
+        // the same rule as a single file (`resolve_taint_language`).
+        None => {
+            return match tldr_core::security::vuln::taint_file_language(path) {
+                Some(l) => match lang {
+                    Some(want) => want == l,
+                    None => is_natively_analyzed(l),
+                },
+                None => false,
+            }
+        }
     };
     match lang {
         Some(Language::TypeScript) => matches!(ext, "ts" | "tsx"),
@@ -732,91 +755,103 @@ fn is_supported_source_file(path: &Path, lang: Option<Language>) -> bool {
 /// `(line, VulnType)` tuples already covered by canonical —
 /// preserving smell-only findings unconditionally and keeping unique
 /// line-scanner emissions.
-fn analyze_file(path: &Path) -> Result<Vec<VulnFinding>, RemainingError> {
+/// `skipped` receives the warning when the core scanner skipped the file.
+fn analyze_file(
+    path: &Path,
+    skipped: &mut Option<String>,
+) -> Result<Vec<VulnFinding>, RemainingError> {
     let source = fs::read_to_string(path).map_err(|_| RemainingError::file_not_found(path))?;
     let is_rust = matches!(path.extension().and_then(|e| e.to_str()), Some("rs"));
 
     // Canonical per-language taint pipeline runs for ALL extensions, including .rs
     // (RUST-VULN-TAINT-PIPELINE-V1 M2 dispatch flip — closes Reframe C).
-    let mut findings: Vec<VulnFinding> =
-        match tldr_core::security::vuln::scan_vulnerabilities(path, None, None) {
-            Ok(report) => report
-                .findings
-                .into_iter()
-                .map(|f| {
-                    let vuln_type = map_core_vuln_type(f.vuln_type);
-                    let severity = match f.severity.to_uppercase().as_str() {
-                        "CRITICAL" => Severity::Critical,
-                        "HIGH" => Severity::High,
-                        "MEDIUM" => Severity::Medium,
-                        "LOW" => Severity::Low,
-                        _ => Severity::Medium,
-                    };
-                    let file_str = f.file.display().to_string();
-                    // M3 detection-accuracy-v1 BUG-17: when the source and
-                    // sink collapse to the same statement (same file + line
-                    // + expression text), emit a single-element taint_flow
-                    // tagged `direct_sink: true` rather than two duplicate
-                    // entries. Pre-fix consumers saw the SAME code snippet
-                    // twice with different "Source:" / "Sink:" labels, which
-                    // misrepresents the dataflow as a multi-step propagation
-                    // when in reality it's a single direct invocation
-                    // (e.g. `let file = File::open(path)?` — path is
-                    // tainted, File::open is the sink, no propagation).
-                    let is_degenerate = f.source.line == f.sink.line
-                        && f.source.expression == f.sink.expression
-                        && !f.source.expression.is_empty();
-                    let taint_flow: Vec<TaintFlow> = if is_degenerate {
-                        vec![TaintFlow {
+    let core_report = tldr_core::security::vuln::scan_vulnerabilities(path, None, None);
+    // Core skipped this file (not parseable): say so, do not count it as
+    // scanned (TRDD-78RN8MQH).
+    match &core_report {
+        Ok(report) if report.files_skipped > 0 => *skipped = report.warnings.first().cloned(),
+        Ok(_) => {}
+        // why: an error with no findings would otherwise count as a clean file.
+        Err(e) => *skipped = Some(format!("Skipped {}: {e}", path.display())),
+    }
+    let mut findings: Vec<VulnFinding> = match core_report {
+        Ok(report) => report
+            .findings
+            .into_iter()
+            .map(|f| {
+                let vuln_type = map_core_vuln_type(f.vuln_type);
+                let severity = match f.severity.to_uppercase().as_str() {
+                    "CRITICAL" => Severity::Critical,
+                    "HIGH" => Severity::High,
+                    "MEDIUM" => Severity::Medium,
+                    "LOW" => Severity::Low,
+                    _ => Severity::Medium,
+                };
+                let file_str = f.file.display().to_string();
+                // M3 detection-accuracy-v1 BUG-17: when the source and
+                // sink collapse to the same statement (same file + line
+                // + expression text), emit a single-element taint_flow
+                // tagged `direct_sink: true` rather than two duplicate
+                // entries. Pre-fix consumers saw the SAME code snippet
+                // twice with different "Source:" / "Sink:" labels, which
+                // misrepresents the dataflow as a multi-step propagation
+                // when in reality it's a single direct invocation
+                // (e.g. `let file = File::open(path)?` — path is
+                // tainted, File::open is the sink, no propagation).
+                let is_degenerate = f.source.line == f.sink.line
+                    && f.source.expression == f.sink.expression
+                    && !f.source.expression.is_empty();
+                let taint_flow: Vec<TaintFlow> = if is_degenerate {
+                    vec![TaintFlow {
+                        file: file_str.clone(),
+                        line: f.sink.line,
+                        column: 0,
+                        code_snippet: f.sink.expression.clone(),
+                        description: format!(
+                            "Direct sink: {} (source: {})",
+                            f.sink.sink_type, f.source.source_type
+                        ),
+                    }]
+                } else {
+                    vec![
+                        TaintFlow {
+                            file: file_str.clone(),
+                            line: f.source.line,
+                            column: 0,
+                            code_snippet: f.source.expression.clone(),
+                            description: format!("Source: {}", f.source.source_type),
+                        },
+                        TaintFlow {
                             file: file_str.clone(),
                             line: f.sink.line,
                             column: 0,
                             code_snippet: f.sink.expression.clone(),
-                            description: format!(
-                                "Direct sink: {} (source: {})",
-                                f.sink.sink_type, f.source.source_type
-                            ),
-                        }]
-                    } else {
-                        vec![
-                            TaintFlow {
-                                file: file_str.clone(),
-                                line: f.source.line,
-                                column: 0,
-                                code_snippet: f.source.expression.clone(),
-                                description: format!("Source: {}", f.source.source_type),
-                            },
-                            TaintFlow {
-                                file: file_str.clone(),
-                                line: f.sink.line,
-                                column: 0,
-                                code_snippet: f.sink.expression.clone(),
-                                description: format!("Sink: {}", f.sink.sink_type),
-                            },
-                        ]
-                    };
-                    VulnFinding {
-                        vuln_type,
-                        severity,
-                        cwe_id: f.cwe_id.unwrap_or_default(),
-                        title: format!("{:?}", f.vuln_type),
-                        description: format!("{} with unsanitized input", f.sink.sink_type),
-                        file: file_str,
-                        line: f.sink.line,
-                        column: 0,
-                        // schema-cleanup-v2 (P2.BUG-9): populated below in
-                        // `run` via a single `extract_file` pass per file —
-                        // see `enrich_with_enclosing_function`.
-                        function: None,
-                        taint_flow,
-                        remediation: f.remediation.clone(),
-                        confidence: 0.85,
-                        direct_sink: is_degenerate,
-                    }
-                })
-                .collect(),
-            Err(_) => Vec::new(),
-        };
+                            description: format!("Sink: {}", f.sink.sink_type),
+                        },
+                    ]
+                };
+                VulnFinding {
+                    vuln_type,
+                    severity,
+                    cwe_id: f.cwe_id.unwrap_or_default(),
+                    title: format!("{:?}", f.vuln_type),
+                    description: format!("{} with unsanitized input", f.sink.sink_type),
+                    file: file_str,
+                    line: f.sink.line,
+                    column: 0,
+                    // schema-cleanup-v2 (P2.BUG-9): populated below in
+                    // `run` via a single `extract_file` pass per file —
+                    // see `enrich_with_enclosing_function`.
+                    function: None,
+                    taint_flow,
+                    remediation: f.remediation.clone(),
+                    confidence: 0.85,
+                    direct_sink: is_degenerate,
+                }
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
 
     // For .rs additionally run the line scanner — emits the 3 Rust-specific
     // smell variants (UnsafeCode/MemorySafety/Panic) plus the 2 overlapping
@@ -1573,20 +1608,37 @@ fn generate_sarif(report: &VulnReport) -> Value {
         })
         .collect();
 
+    let mut run = json!({
+        "tool": {
+            "driver": {
+                "name": "tldr-vuln",
+                "version": env!("CARGO_PKG_VERSION"),
+                "informationUri": "https://github.com/tldr-code/tldr-rs",
+                "rules": rules
+            }
+        },
+        "results": results
+    });
+    // A scan that skipped files or analyzed nothing must not read as a clean
+    // full scan: carry each warning as an invocation toolExecutionNotification
+    // (SARIF 2.1.0 §3.20.21; `executionSuccessful` is required on an
+    // invocation). Absent when there is nothing to say (TRDD-78RN8MQH).
+    if !report.warnings.is_empty() {
+        let notifications: Vec<Value> = report
+            .warnings
+            .iter()
+            .map(|w| json!({"level": "warning", "message": {"text": w}}))
+            .collect();
+        run["invocations"] = json!([{
+            "executionSuccessful": true,
+            "toolExecutionNotifications": notifications
+        }]);
+    }
+
     json!({
         "$schema": "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/master/Schemata/sarif-schema-2.1.0.json",
         "version": "2.1.0",
-        "runs": [{
-            "tool": {
-                "driver": {
-                    "name": "tldr-vuln",
-                    "version": env!("CARGO_PKG_VERSION"),
-                    "informationUri": "https://github.com/tldr-code/tldr-rs",
-                    "rules": rules
-                }
-            },
-            "results": results
-        }]
+        "runs": [run]
     })
 }
 
@@ -1639,6 +1691,27 @@ mod tests {
         assert!(files.iter().any(|f| f.ends_with("a.py")));
         assert!(files.iter().any(|f| f.ends_with("b.rs")));
         assert!(!files.iter().any(|f| f.ends_with("c.txt")));
+    }
+
+    /// TRDD-78RN8MQH: a file the core scanner skips (here: a language it does
+    /// not cover) comes back as a skip warning from `analyze_file`, so `run`
+    /// counts it as skipped, not scanned. A control file stays unskipped.
+    #[test]
+    fn test_analyze_file_reports_a_file_core_skipped() {
+        let temp = TempDir::new().unwrap();
+        let json = temp.path().join("x.json");
+        fs::write(&json, "{\"a\": 1}\n").unwrap();
+        let mut skipped = None;
+        let findings = analyze_file(&json, &mut skipped).expect("readable");
+        assert!(findings.is_empty());
+        let warning = skipped.expect("the core skip must be reported");
+        assert!(warning.contains("does not cover json files"), "{warning}");
+
+        let py = temp.path().join("a.py");
+        fs::write(&py, "def f(x):\n    return x\n").unwrap();
+        let mut skipped = None;
+        analyze_file(&py, &mut skipped).expect("readable");
+        assert!(skipped.is_none(), "an analyzed file is not skipped");
     }
 
     /// `is_natively_analyzed` is the covered set `vuln` and `secure` gate on.

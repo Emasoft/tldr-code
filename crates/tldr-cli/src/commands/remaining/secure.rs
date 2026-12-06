@@ -113,9 +113,9 @@ pub struct SecureArgs {
 
     /// Programming language to filter by (auto-detected if omitted). Taint
     /// analysis covers the code languages only: a single file in a data
-    /// format (json, toml, markdown, ...) or with no recognised extension is
-    /// rejected, and a folder asked for a data format reports that nothing
-    /// was scanned.
+    /// format (json, toml, markdown, ...), or with no recognised extension
+    /// and no shebang naming a covered language, is rejected, and a folder
+    /// asked for a data format reports that nothing was scanned.
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
@@ -252,9 +252,11 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
     // Run sub-analyses and collect findings
     let mut all_findings = Vec::new();
     let mut sub_results: HashMap<String, Value> = HashMap::new();
+    let mut taint_skips: Vec<String> = Vec::new();
 
     for analysis in analyses {
-        let (findings, raw_result) = run_security_analysis(*analysis, &files, &mut cache)?;
+        let (findings, raw_result) =
+            run_security_analysis(*analysis, &files, &mut cache, &mut taint_skips)?;
 
         // Collect findings
         all_findings.extend(findings);
@@ -263,6 +265,18 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
         if args.detail.as_deref() == Some(analysis.name()) {
             sub_results.insert(analysis.name().to_string(), raw_result);
         }
+    }
+    // Files the core taint scan skipped (not parseable): report them, and if
+    // that was every file, nothing was scanned (TRDD-78RN8MQH).
+    let taint_skipped = taint_skips.len();
+    let files_skipped = files_skipped + taint_skipped as u32;
+    warnings.extend(taint_skips);
+    if taint_skipped > 0 && taint_skipped == files.len() {
+        warnings.push(format!(
+            "{}: all {} candidate file(s) were skipped",
+            super::vuln::NOTHING_SCANNED,
+            files.len()
+        ));
     }
 
     // SECURE-TEST-FILE-SUPPRESSION-V1 (M-Z10): mirror the test-file
@@ -354,7 +368,18 @@ fn collect_files(
 fn is_supported_secure_file(path: &std::path::Path, lang: Option<Language>) -> bool {
     let ext = match path.extension().and_then(|e| e.to_str()) {
         Some(e) => e,
-        None => return false,
+        // No extension: a script whose shebang names a covered language counts
+        // (TRDD-78RN8MQH). With no `--lang` any covered language does, the
+        // same rule as a single file (`resolve_taint_language`).
+        None => {
+            return match tldr_core::security::vuln::taint_file_language(path) {
+                Some(l) => match lang {
+                    Some(want) => want == l,
+                    None => super::vuln::is_natively_analyzed(l),
+                },
+                None => false,
+            }
+        }
     };
     match lang {
         Some(Language::TypeScript) => matches!(ext, "ts" | "tsx"),
@@ -516,10 +541,14 @@ fn partition_utf8_clean(
 }
 
 /// Run a specific security analysis on files
+///
+/// `taint_skips` collects the warning of every file the core taint scan skipped
+/// (not parseable); the caller reports them (TRDD-78RN8MQH).
 fn run_security_analysis(
     analysis: SecurityAnalysis,
     files: &[PathBuf],
     cache: &mut AstCache,
+    taint_skips: &mut Vec<String>,
 ) -> RemainingResult<(Vec<SecureFinding>, Value)> {
     let mut findings = Vec::new();
 
@@ -547,12 +576,30 @@ fn run_security_analysis(
             Err(_) => continue,
         };
 
-        // Get or parse the AST
-        let tree = cache.get_or_parse(file, &source)?;
+        // Get or parse the AST. An extensionless script (shebang) has no
+        // extension for the cache to pick a grammar from: parse it with the
+        // language its shebang names (TRDD-78RN8MQH).
+        let owned_tree;
+        let tree = match (
+            Language::from_path(file),
+            tldr_core::security::vuln::taint_file_language(file),
+        ) {
+            (None, Some(lang)) => {
+                owned_tree = tldr_core::ast::parser::parse_with_path(&source, lang, Some(file))
+                    .map_err(|e| RemainingError::parse_error(file, e.to_string()))?;
+                &owned_tree
+            }
+            _ => cache.get_or_parse(file, &source)?,
+        };
 
         // Run analysis
         let file_findings = match analysis {
-            SecurityAnalysis::Taint => analyze_taint(tree.root_node(), &source, file),
+            SecurityAnalysis::Taint => {
+                let mut skipped = None;
+                let found = analyze_taint_with_skip(tree.root_node(), &source, file, &mut skipped);
+                taint_skips.extend(skipped);
+                found
+            }
             SecurityAnalysis::Resources => analyze_resources(tree.root_node(), &source, file),
             SecurityAnalysis::Bounds => analyze_bounds(tree.root_node(), &source, file),
             SecurityAnalysis::Contracts => analyze_contracts(tree.root_node(), &source, file),
@@ -670,6 +717,12 @@ fn severity_order(severity: &str) -> u8 {
 // Taint Analysis
 // =============================================================================
 
+/// Test convenience over `analyze_taint_with_skip`: drops the skip warning.
+#[cfg(test)]
+fn analyze_taint(root: Node, source: &str, file: &Path) -> Vec<SecureFinding> {
+    analyze_taint_with_skip(root, source, file, &mut None)
+}
+
 /// Analyze taint flows in a file.
 ///
 /// SECURE-TAINT-AGGREGATOR-V1: For non-Rust files this routes through the
@@ -694,8 +747,15 @@ fn severity_order(severity: &str) -> u8 {
 /// The legacy substring-based `TAINT_SINKS` matcher (which produced 0
 /// findings on real flows because it could not see source-to-sink
 /// relationships) remains retired.
-fn analyze_taint(_root: Node, source: &str, file: &Path) -> Vec<SecureFinding> {
-    let (mut findings, canonical_lines) = canonical_taint_findings_with_index(file);
+///
+/// `skipped` receives the warning when the core taint scan skipped the file.
+fn analyze_taint_with_skip(
+    _root: Node,
+    source: &str,
+    file: &Path,
+    skipped: &mut Option<String>,
+) -> Vec<SecureFinding> {
+    let (mut findings, canonical_lines) = canonical_taint_findings_with_index(file, skipped);
     if is_rust_file(file) {
         findings.extend(rust_line_scanner_taint_findings(
             file,
@@ -784,15 +844,24 @@ fn rust_line_scanner_taint_findings(
 /// `rust-vuln-taint-pipeline-v1`).
 fn canonical_taint_findings_with_index(
     file: &Path,
+    skipped: &mut Option<String>,
 ) -> (
     Vec<SecureFinding>,
     Vec<(u32, tldr_core::security::vuln::VulnType)>,
 ) {
     let report = match tldr_core::security::vuln::scan_vulnerabilities(file, None, None) {
         Ok(r) => r,
-        Err(_) => return (Vec::new(), Vec::new()),
+        // why: an error with no findings would otherwise count as a clean file.
+        Err(e) => {
+            *skipped = Some(format!("Skipped {}: {e}", file.display()));
+            return (Vec::new(), Vec::new());
+        }
     };
-
+    // Core skipped this file (not parseable): say so, do not count it as
+    // analyzed (TRDD-78RN8MQH).
+    if report.files_skipped > 0 {
+        *skipped = report.warnings.first().cloned();
+    }
     let index: Vec<(u32, tldr_core::security::vuln::VulnType)> = report
         .findings
         .iter()
@@ -1670,6 +1739,23 @@ fn risky(user: &str) {
             "all-skipped scan must carry the nothing-scanned warning: {report}"
         );
         assert_eq!(report["files_skipped"], 1, "{report}");
+    }
+
+    /// TRDD-78RN8MQH: the taint pass of `secure` hands back the skip warning of
+    /// a file the core scanner skipped; an analyzed file gives none.
+    #[test]
+    fn test_canonical_taint_reports_a_file_core_skipped() {
+        let temp = TempDir::new().unwrap();
+        let json = create_test_file(&temp, "x.json", "{\"a\": 1}\n");
+        let mut skipped = None;
+        canonical_taint_findings_with_index(&json, &mut skipped);
+        let warning = skipped.expect("the core skip must be reported");
+        assert!(warning.contains("does not cover json files"), "{warning}");
+
+        let py = create_test_file(&temp, "a.py", "def f(x):\n    return x\n");
+        let mut skipped = None;
+        canonical_taint_findings_with_index(&py, &mut skipped);
+        assert!(skipped.is_none(), "an analyzed file is not skipped");
     }
 
     // =========================================================================

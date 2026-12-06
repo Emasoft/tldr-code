@@ -11,7 +11,7 @@ use serde::Deserialize;
 use crate::server::{DaemonResponse, HandlerError};
 use crate::state::DaemonState;
 
-use tldr_core::security::vuln::{check_taint_input, nothing_scanned_warning};
+use tldr_core::security::vuln::check_taint_input;
 use tldr_core::{
     scan_secrets, scan_vulnerabilities, validate_file_path, Language, SecretsReport, Severity,
     VulnReport, VulnType,
@@ -104,26 +104,17 @@ pub struct VulnRequest {
     pub vuln_type: Option<String>,
 }
 
-/// Vuln response: the core report plus an additive `warnings` list (absent
-/// when empty, so a normal scan keeps the old wire shape).
-#[derive(Debug, serde::Serialize)]
-pub struct VulnResponse {
-    #[serde(flatten)]
-    pub report: VulnReport,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub warnings: Vec<String>,
-}
-
 /// Vuln handler - detects vulnerabilities via taint analysis
 ///
 /// TRDD-0C8BNHQV: a single file the engine cannot analyze (a data format, a
 /// language it does not cover, no recognised extension) is a 400, never a clean
-/// report. A folder with nothing coverable answers `files_scanned: 0` and a
-/// `warnings` entry.
+/// report. An unknown `language` is a 400 naming it (TRDD-78RN8MQH). The core
+/// report carries `files_scanned` (analyzed files only) and, when something was
+/// skipped or nothing was analyzed, `files_skipped` and `warnings`.
 pub async fn vuln(
     State(state): State<Arc<DaemonState>>,
     Json(request): Json<VulnRequest>,
-) -> Result<Json<DaemonResponse<VulnResponse>>, HandlerError> {
+) -> Result<Json<DaemonResponse<VulnReport>>, HandlerError> {
     state.touch();
 
     let project = state.project().clone();
@@ -138,8 +129,16 @@ pub async fn vuln(
         project
     };
 
-    // Parse optional language
-    let language: Option<Language> = request.language.as_deref().and_then(|s| s.parse().ok());
+    // Parse optional language: an unknown value is an error, not "no filter".
+    let language: Option<Language> = match request.language.as_deref() {
+        None => None,
+        Some(s) => Some(s.parse::<Language>().map_err(|_| {
+            HandlerError(
+                axum::http::StatusCode::BAD_REQUEST,
+                format!("vuln: unknown language {s:?}"),
+            )
+        })?),
+    };
 
     check_taint_input("vuln", &path, language)
         .map_err(|msg| HandlerError(axum::http::StatusCode::BAD_REQUEST, msg))?;
@@ -162,23 +161,18 @@ pub async fn vuln(
             });
 
     // Run in blocking context (M10)
-    let result = tokio::task::spawn_blocking(move || {
-        let report = scan_vulnerabilities(&path, language, vuln_type)?;
-        let warnings = if report.files_scanned == 0 {
-            vec![nothing_scanned_warning(&path)]
-        } else {
-            Vec::new()
-        };
-        Ok::<_, tldr_core::TldrError>(VulnResponse { report, warnings })
-    })
-    .await
-    .map_err(|e| {
-        HandlerError(
-            axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-            format!("Task join error: {}", e),
-        )
-    })?
-    .map_err(|e| HandlerError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+    let result =
+        tokio::task::spawn_blocking(move || scan_vulnerabilities(&path, language, vuln_type))
+            .await
+            .map_err(|e| {
+                HandlerError(
+                    axum::http::StatusCode::INTERNAL_SERVER_ERROR,
+                    format!("Task join error: {}", e),
+                )
+            })?
+            .map_err(|e| {
+                HandlerError(axum::http::StatusCode::INTERNAL_SERVER_ERROR, e.to_string())
+            })?;
 
     Ok(Json(DaemonResponse::ok(result)))
 }

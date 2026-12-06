@@ -70,12 +70,17 @@ async fn single_file_the_engine_cannot_analyze_is_rejected() {
     std::fs::write(&toml, "[a]\nb = 1\n").expect("write");
     let make = tmp.path().join("Makefile");
     std::fs::write(&make, "all:\n\techo hi\n").expect("write");
+    let xyz = tmp.path().join("notes.xyz");
+    std::fs::write(&xyz, "#!/usr/bin/env python3\nprint(1)\n").expect("write");
 
     for (target, language, needle) in [
         (&json, None, "does not cover json files"),
         (&json, Some("json"), "does not cover json files"),
         (&toml, Some("python"), "does not cover toml files"),
-        (&make, None, "no recognised source extension"),
+        // Extensionless: its content sniffs to text.
+        (&make, None, "does not cover text files"),
+        // An unknown extension is never sniffed.
+        (&xyz, None, "no recognised source extension"),
     ] {
         match run_vuln(tmp.path(), target, language).await {
             Ok(body) => panic!("{target:?} {language:?}: must be rejected, got: {body}"),
@@ -142,5 +147,67 @@ async fn binary_only_covered_file_reads_as_nothing_scanned() {
         let report = &body["result"];
         assert_eq!(report["files_scanned"], 0, "{target:?}: {body}");
         assert!(has_nothing_scanned(report), "{target:?}: {body}");
+    }
+}
+
+// ---- TRDD-78RN8MQH ----
+
+/// An unknown `language` value is a 400 naming it, never silently ignored.
+#[tokio::test]
+async fn invalid_language_is_a_400_naming_the_value() {
+    let tmp = TempDir::new().expect("tempdir");
+    std::fs::write(tmp.path().join("ok.py"), PY_VULN).expect("write");
+    match run_vuln(tmp.path(), tmp.path(), Some("cobol")).await {
+        Ok(body) => panic!("must be rejected, got: {body}"),
+        Err((status, message)) => {
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{message}");
+            assert!(message.contains("cobol"), "must name the value: {message}");
+        }
+    }
+    let ok = run_vuln(tmp.path(), tmp.path(), Some("python"))
+        .await
+        .map_err(|e| e.1)
+        .expect("a valid language still works");
+    assert_eq!(ok["result"]["files_scanned"], 1, "{ok}");
+}
+
+/// A scan that skipped a file says so in `files_skipped` + `warnings`.
+#[tokio::test]
+async fn partly_skipped_scan_reports_the_skip() {
+    let tmp = TempDir::new().expect("tempdir");
+    std::fs::write(tmp.path().join("ok.py"), PY_VULN).expect("write");
+    std::fs::write(tmp.path().join("bad.py"), b"\x80\x81\x82\x83 not text").expect("write");
+    let body = run_vuln(tmp.path(), tmp.path(), None)
+        .await
+        .map_err(|e| e.1)
+        .expect("ok");
+    let report = &body["result"];
+    assert_eq!(report["files_scanned"], 1, "{body}");
+    assert_eq!(report["files_skipped"], 1, "{body}");
+    assert!(
+        report["warnings"].as_array().is_some_and(|w| w
+            .iter()
+            .any(|x| x.as_str().is_some_and(|s| s.contains("bad.py")))),
+        "{body}"
+    );
+}
+
+/// An extensionless script with a covered shebang is analyzed.
+#[tokio::test]
+async fn shebang_script_is_analyzed() {
+    let tmp = TempDir::new().expect("tempdir");
+    let script = tmp.path().join("runme");
+    std::fs::write(&script, format!("#!/usr/bin/env python3\n{PY_VULN}")).expect("write");
+    for target in [script.as_path(), tmp.path()] {
+        let body = run_vuln(tmp.path(), target, None)
+            .await
+            .map_err(|e| e.1)
+            .expect("ok");
+        let report = &body["result"];
+        assert_eq!(report["files_scanned"], 1, "{target:?}: {body}");
+        assert!(
+            report["findings"].as_array().is_some_and(|f| !f.is_empty()),
+            "{target:?}: {body}"
+        );
     }
 }

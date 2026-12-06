@@ -1014,9 +1014,20 @@
   or an uncovered `--lang` on a single file exits 2. A folder with nothing to analyze still exits 0
   but says "nothing was scanned" in `warnings` and in the text report.
   `secure FOLDER --lang log|text|csv|tsv` now exits 0 with that warning, not 1.
+- **A `vuln` or `secure` scan that skipped files says so** (TRDD-78RN8MQH,
+  `crates/tldr-core/src/security/vuln.rs`, the CLI, MCP and daemon handlers).
+  - The report of `vuln`, its MCP tool and its daemon route carries `files_skipped` and `warnings`
+    (absent when empty), and SARIF carries each warning as a tool notification. The core no longer
+    prints `tldr: skipping` on stderr.
+  - An extensionless script whose `#!` line names a covered language is scanned, alone or in a folder.
+  - MCP and the daemon reject an unknown `language`; `tldr_secure` and `tldr_api_check` now apply a
+    valid one.
+  - `tldr_secure` scores `"incomplete"` whenever the taint scan analyzed nothing, and when it skipped
+    files and nothing was found.
+  - The library function `run_secure` filters by a language name such as `"python"`, which it ignored.
 - **More inputs that `vuln` and `secure` wrongly called clean** (TRDD-0C8BNHQV,
   `crates/tldr-core/src/security/vuln.rs`, the CLI, MCP and daemon handlers).
-  - A single file with no recognised extension (a Makefile, a shebang script) exits 2.
+  - A single file in no recognised language (a Makefile, an unknown extension) exits 2.
   - When every file is skipped (not UTF-8, unreadable, too large), the report says "nothing was
     scanned"; `vuln` now lists files over the size limit instead of dropping them silently.
   - MCP `tldr_vuln` and `tldr_api_check` and the daemon's `vuln` route refuse a single file they

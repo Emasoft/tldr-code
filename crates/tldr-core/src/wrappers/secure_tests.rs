@@ -58,6 +58,7 @@ fn test_secure_report_structure() {
         sub_results: HashMap::new(),
         summary: HashMap::new(),
         total_elapsed_ms: 100.5,
+        warnings: Vec::new(),
     };
 
     assert_eq!(report.wrapper, "secure");
@@ -94,6 +95,7 @@ fn test_secure_report_serialization() {
         sub_results,
         summary: HashMap::new(),
         total_elapsed_ms: 100.0,
+        warnings: Vec::new(),
     };
 
     let json = serde_json::to_value(&report).unwrap();
