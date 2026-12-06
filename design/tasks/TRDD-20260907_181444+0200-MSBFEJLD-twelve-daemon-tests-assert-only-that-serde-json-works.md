@@ -3,7 +3,7 @@ trdd-id: MSBFEJLD
 title: Twelve daemon tests assert only that serde_json parses a literal they just wrote
 column: todo
 created: 2026-09-07T18:14:44+0200
-updated: 2026-12-06T21:52:04+0100
+updated: 2026-12-06T22:30:40+0100
 current-owner: unassigned
 task-type: bugfix
 min-approval-requirement: user
@@ -123,9 +123,9 @@ it over 1.
 
 - [ ] No test in `crates/tldr-daemon/` asserts a property of a literal it constructed in the
       same function without passing it through daemon code.
-- [ ] Whatever replaces them FAILS when a daemon request/response field is renamed —
+- [x] Whatever replaces them FAILS when a daemon request/response field is renamed —
       demonstrated by renaming one, watching it go red, and reverting.
-- [ ] The daemon's reported test count is stated honestly on this card before and after, so the
+- [x] The daemon's reported test count is stated honestly on this card before and after, so the
       change in the number is visible rather than silent.
 
 ## Notes
@@ -137,3 +137,7 @@ effect of a documentation correction.
 ## Progress 2026-12-06
 
 - Commit c28357a7: eleven tests call the real router, one duplicate removed. daemon_tests 14 passed before (from an earlier run), 13 after, 2 ignored throughout. Open: the rename check of box 2, and whether any other daemon test asserts only its own literal (box 1).
+
+## Acceptance checklist
+
+- [x] 20 wire renames each turn daemon_tests red (scratch copy, by the worker's report); weak touch test fixed in 157a2031. Daemon suite 13 passed, 0 ignored. Not every daemon test body was read.

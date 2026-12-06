@@ -1,10 +1,10 @@
 ---
 trdd-id: PVG9CZPB
 title: whatbreaks on a Rust file misses use crate imports
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T21:13:57+0100
-updated: 2026-12-06T21:37:10+0100
+updated: 2026-12-06T22:30:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ Run 2026-12-06 with a debug build of the working tree (whatbreaks.rs had a worke
 ## Approval log
 
 - 2026-12-06T21:13:57+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-06T22:30:13+0100 — COMPLETE by main-agent@tldr-code. Fixed in 0c86975f; whatbreaks_rust_v1 passes. Unsupported forms are listed in docs/commands/callgraph.md..
+
+## Acceptance checklist
+
+- [x] Fixed in 0c86975f; whatbreaks_rust_v1 passes. Unsupported forms are listed in docs/commands/callgraph.md.
