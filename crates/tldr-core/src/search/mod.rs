@@ -23,7 +23,7 @@ pub use enriched::{
     enriched_search, enriched_search_with_callgraph_cache, enriched_search_with_index,
     enriched_search_with_structure_cache, read_callgraph_cache, read_structure_cache,
     search_with_inner, write_structure_cache, CallGraphLookup, EnrichedResult,
-    EnrichedSearchOptions, EnrichedSearchReport, SearchMode, StructureLookup,
+    EnrichedSearchOptions, EnrichedSearchReport, MatchLine, SearchMode, StructureLookup,
 };
 pub use hybrid::{hybrid_search, HybridResult, HybridSearchReport};
 pub use text::{search, search_with_skips, SearchMatch};

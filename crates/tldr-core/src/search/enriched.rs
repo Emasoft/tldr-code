@@ -62,6 +62,23 @@ pub enum SearchMode {
     },
 }
 
+/// search-match-lines-v1 (issue #16): one regex-matching line inside a card.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MatchLine {
+    /// Line number, 1-indexed (same numbering as `EnrichedResult::line_range`)
+    pub line: u32,
+    /// The matching line, trailing whitespace removed, at most
+    /// `MAX_MATCH_TEXT_CHARS` (200) characters
+    pub text: String,
+}
+
+/// Most matching lines one card lists (issue #16); the rest are only counted
+/// in `EnrichedResult::match_count`.
+const MAX_MATCH_LINES_PER_CARD: usize = 20;
+
+/// Longest `MatchLine::text`, in characters (a minified file is one huge line).
+const MAX_MATCH_TEXT_CHARS: usize = 200;
+
 /// An enriched search result card.
 ///
 /// Contains a function/class/method with its signature, location,
@@ -98,6 +115,20 @@ pub struct EnrichedResult {
     /// cards do not derive from a classified match window.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub match_type: String,
+    /// search-match-lines-v1 (issue #16): the lines of this card that matched
+    /// the regex, ascending by line, at most `MAX_MATCH_LINES_PER_CARD` (20).
+    /// Filled in regex, hybrid and literal-fallback modes only (BM25 windows
+    /// are not line matches); omitted from JSON when empty; absent in payloads
+    /// from older daemons (defaults to empty). `match_count` says how many
+    /// matched, so the cap is never silent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub matches: Vec<MatchLine>,
+    /// Total number of regex-matching lines inside this card, uncapped by
+    /// `matches` (counts only hits the search collected: the regex run stops
+    /// at max(top_k * 10, 200) hits overall). `match_count > matches.len()`
+    /// means `matches` was capped. Omitted from JSON when 0; defaults to 0.
+    #[serde(default, skip_serializing_if = "is_zero_usize")]
+    pub match_count: usize,
 }
 
 /// Report from an enriched search operation.
@@ -618,6 +649,63 @@ pub fn enriched_search_with_index(
     search_with_inner(query, root, language, options, Some(index), None, None)
 }
 
+/// search-match-lines-v1 (issue #16): attach the regex-matching lines to the
+/// final cards. Each hit goes to the INNERMOST card of its file whose line range
+/// contains it (a hit inside a nested function belongs to the nested card, not
+/// the outer one); hits inside no card are dropped (the card, not the hit, is
+/// what top-k selected). Per card: ascending by line, one entry per line,
+/// capped at `MAX_MATCH_LINES_PER_CARD`, with the uncapped total in
+/// `match_count`. Deterministic: sorted by line, ties resolved by card order.
+fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch]) {
+    if hits.is_empty() {
+        return;
+    }
+    let mut per_card: Vec<Vec<(u32, &str)>> = vec![Vec::new(); cards.len()];
+    for hit in hits {
+        let owner = cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| {
+                c.file == hit.file && c.line_range.0 <= hit.line && hit.line <= c.line_range.1
+            })
+            .min_by_key(|(i, c)| (c.line_range.1 - c.line_range.0, *i))
+            .map(|(i, _)| i);
+        if let Some(i) = owner {
+            per_card[i].push((hit.line, hit.content.as_str()));
+        }
+    }
+    for (card, mut lines) in cards.iter_mut().zip(per_card) {
+        lines.sort_by_key(|(line, _)| *line);
+        lines.dedup_by_key(|(line, _)| *line);
+        card.match_count = lines.len();
+        card.matches = lines
+            .into_iter()
+            .take(MAX_MATCH_LINES_PER_CARD)
+            .map(|(line, text)| MatchLine {
+                line,
+                text: text.trim_end().chars().take(MAX_MATCH_TEXT_CHARS).collect(),
+            })
+            .collect();
+    }
+}
+
+/// search-match-lines-v1 (issue #16): when the search root IS a file the
+/// document id (and so `EnrichedResult::file`) is the empty relative path;
+/// report the file name instead. Applied last so the call-graph enrichment
+/// and the structure cache keep seeing the original id. Uses the root's file
+/// name, not the path as passed: the CLI passes a non-canonical path and the
+/// daemon a canonical one, and the output must not differ between them.
+fn fill_single_file_name(cards: &mut [EnrichedResult], root: &Path) {
+    if !root.is_file() {
+        return;
+    }
+    if let Some(name) = root.file_name() {
+        for card in cards.iter_mut().filter(|c| c.file.as_os_str().is_empty()) {
+            card.file = PathBuf::from(name);
+        }
+    }
+}
+
 /// Resolve a BM25 document id back to a readable file path under `root`.
 ///
 /// search-exact-token-v1 (issue #9): when the search root IS a file
@@ -650,6 +738,15 @@ fn process_file_results(
     cached_defs: Option<&[DefinitionInfo]>,
 ) -> Vec<((PathBuf, String), EnrichedResult)> {
     let abs_path = resolve_indexed_path(root, rel_path);
+    // search-match-lines-v1 (issue #16): a single-file root has the empty
+    // relative path as its document id (load-bearing for `resolve_indexed_path`
+    // and the structure cache), so card NAMES use the file name instead; the
+    // card `file` is filled by `fill_single_file_name` after enrichment.
+    let display_rel: PathBuf = if rel_path.as_os_str().is_empty() {
+        root.file_name().map(PathBuf::from).unwrap_or_default()
+    } else {
+        rel_path.to_path_buf()
+    };
 
     // Use cached definitions if available, otherwise parse with tree-sitter
     let entries = if let Some(defs) = cached_defs {
@@ -679,7 +776,7 @@ fn process_file_results(
                         format!("{}:{}", rel_path.display(), result.line_start),
                     );
                     let entry = local_dedup.entry(key).or_insert_with(|| EnrichedResult {
-                        name: rel_path.display().to_string(),
+                        name: display_rel.display().to_string(),
                         kind: "module".to_string(),
                         file: rel_path.to_path_buf(),
                         line_range: (result.line_start, result.line_end),
@@ -690,6 +787,8 @@ fn process_file_results(
                         matched_terms: result.matched_terms.clone(),
                         preview: String::new(),
                         match_type: result.match_type.clone(),
+                        match_count: 0,
+                        matches: Vec::new(),
                     });
                     if result.score > entry.score {
                         entry.score = result.score;
@@ -729,6 +828,8 @@ fn process_file_results(
                     matched_terms: result.matched_terms.clone(),
                     preview: entry.preview.clone(),
                     match_type: result.match_type.clone(),
+                    match_count: 0,
+                    matches: Vec::new(),
                 });
                 // Take the highest score and merge matched_terms
                 if result.score > enriched.score {
@@ -767,10 +868,10 @@ fn process_file_results(
                     format!("{}:{}", rel_path.display(), result.line_start),
                 );
                 local_dedup.entry(key).or_insert_with(|| EnrichedResult {
-                    name: rel_path
+                    name: display_rel
                         .file_stem()
                         .map(|s| s.to_string_lossy().to_string())
-                        .unwrap_or_else(|| rel_path.display().to_string()),
+                        .unwrap_or_else(|| display_rel.display().to_string()),
                     kind: "module".to_string(),
                     file: rel_path.to_path_buf(),
                     line_range: (result.line_start, result.line_end),
@@ -781,6 +882,8 @@ fn process_file_results(
                     matched_terms: result.matched_terms.clone(),
                     preview: result.snippet.clone(),
                     match_type: result.match_type.clone(),
+                    match_count: 0,
+                    matches: Vec::new(),
                 });
             }
         }
@@ -998,6 +1101,9 @@ pub fn search_with_inner(
 
     // Stage 1 & 2: BM25/Regex dispatch -- get raw results
     let mut skips = SkipReport::default();
+    // search-match-lines-v1 (issue #16): raw regex hits (empty for BM25-only runs),
+    // attached to the final cards by `attach_match_lines`.
+    let mut regex_hits: Vec<SearchMatch> = Vec::new();
     let (raw_results, total_files) = match &options.search_mode {
         SearchMode::Bm25 if bm25_falls_back_to_literal => {
             // Fall back to literal substring search via regex with all
@@ -1022,7 +1128,9 @@ pub fn search_with_inner(
                 });
             }
             skips = run_skips;
-            (regex_matches_to_bm25_results(&matches), total)
+            let results = regex_matches_to_bm25_results(&matches);
+            regex_hits = matches;
+            (results, total)
         }
         SearchMode::Bm25 => {
             mode_prefix = "bm25";
@@ -1091,7 +1199,9 @@ pub fn search_with_inner(
                 });
             }
             skips = run_skips;
-            (regex_matches_to_bm25_results(&matches), total)
+            let results = regex_matches_to_bm25_results(&matches);
+            regex_hits = matches;
+            (results, total)
         }
         SearchMode::Hybrid {
             query: hybrid_query,
@@ -1151,6 +1261,7 @@ pub fn search_with_inner(
             }
             skips = run_skips;
             let regex_results = regex_matches_to_bm25_results(&regex_matches);
+            regex_hits = regex_matches;
 
             // --- Build rank maps (file_path -> 1-indexed rank) ---
             let bm25_ranks: HashMap<&Path, usize> = bm25_results
@@ -1358,6 +1469,8 @@ pub fn search_with_inner(
                         // search-exact-token-v1 (issue #9): synthesized from a
                         // symbol-NAME match, not a classified match window.
                         match_type: String::new(),
+                        match_count: 0,
+                        matches: Vec::new(),
                     });
                 }
             }
@@ -1383,6 +1496,7 @@ pub fn search_with_inner(
             .then_with(|| a.name.cmp(&b.name))
     });
     sorted.truncate(top_k);
+    attach_match_lines(&mut sorted, &regex_hits);
 
     // Stage 6: Call graph enrichment
     let structure_label = if structure_cache.is_some() {
@@ -1408,6 +1522,7 @@ pub fn search_with_inner(
                     result.callers.sort();
                 }
             }
+            fill_single_file_name(&mut sorted, root);
             let total_results = sorted.len();
             Ok(EnrichedSearchReport {
                 query: report_query,
@@ -1421,7 +1536,8 @@ pub fn search_with_inner(
         }
         None if options.include_callgraph => {
             // Build live call graph (best-effort)
-            let sorted_enriched = try_enrich_with_callgraph(sorted, root, language);
+            let mut sorted_enriched = try_enrich_with_callgraph(sorted, root, language);
+            fill_single_file_name(&mut sorted_enriched, root);
             let total_results = sorted_enriched.len();
             Ok(EnrichedSearchReport {
                 query: report_query,
@@ -1435,6 +1551,7 @@ pub fn search_with_inner(
         }
         None => {
             // No call graph enrichment
+            fill_single_file_name(&mut sorted, root);
             let total_results = sorted.len();
             Ok(EnrichedSearchReport {
                 query: report_query,
@@ -2046,6 +2163,8 @@ def parse_json(text):
             matched_terms: vec!["verify".to_string(), "jwt".to_string(), "token".to_string()],
             preview: String::new(),
             match_type: "exact".to_string(),
+            match_count: 0,
+            matches: Vec::new(),
         };
 
         assert_eq!(result.name, "verify_jwt_token");
@@ -2070,6 +2189,8 @@ def parse_json(text):
             matched_terms: vec!["test".to_string()],
             preview: String::new(),
             match_type: String::new(),
+            match_count: 0,
+            matches: Vec::new(),
         };
 
         let json = serde_json::to_string(&result).unwrap();

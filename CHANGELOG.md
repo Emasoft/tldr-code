@@ -756,6 +756,18 @@
 
 ### Fixed
 
+- **`tldr search --regex` / `--hybrid` cards now list the matching lines; the card `file` is the
+  file name when PATH is a single file** (search-match-lines-v1,
+  `crates/tldr-core/src/search/enriched.rs`, `crates/tldr-cli/src/output.rs`, issue #16). A card
+  carried only the enclosing function's range, so editing the matching line needed a second read,
+  and `file` / the module-card `name` were `""` for a single-file root. Additive fields on each
+  result: `matches: [{"line": N, "text": "..."}]` (ascending, one per line, at most 20 per card,
+  text capped at 200 chars) and `match_count` (number of matching lines found in the card, not capped to 20, so
+  the cap is never silent: `match_count > matches.len()` means truncated). Both are omitted from
+  JSON when empty/0 (BM25-only cards, absent in older daemon payloads); a hit belongs to the
+  innermost card containing it. Text mode prints `   L5: <line>` under the signature and
+  `... and N more matching lines`. `total_results == results.len()` is unchanged. In hybrid mode
+  only regex lines that fall inside a BM25 card are listed.
 - **`tldr search` no longer aborts the whole search on a dangling symlink**
   (search-dangling-symlink-v1, `crates/tldr-core/src/search/text.rs`, issue #28). A symlink with a
   matching extension whose target is missing (or a file removed mid-walk) made `read_to_string`

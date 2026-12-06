@@ -295,7 +295,9 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 **Search & context**
 - `search` — enriched BM25 search with function-level context cards
   (`-k/--top-k`, `--regex`, `--hybrid PAT`, `--no-callgraph`); flag-like queries
-  such as `tldr search '--port' src/` are taken verbatim (no `--` escape needed)
+  such as `tldr search '--port' src/` are taken verbatim (no `--` escape needed).
+  `--regex`/`--hybrid` cards add `matches: [{line, text}]` (the matching lines, max 20 per
+  card) and `match_count` (uncapped total); text mode prints `L<n>: <line>` under the signature
 - `semantic` `[sem]` * — natural-language code search
 - `similar` `[sim]` * — find similar code fragments
 - `dice` — similarity between two code fragments (targets: `file`, `file::function`,

@@ -1094,6 +1094,17 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
             output.push_str(&format!("   {}\n", result.signature));
         }
 
+        // search-match-lines-v1 (issue #16): the matching lines of a regex card
+        for m in &result.matches {
+            output.push_str(&format!("   L{}: {}\n", m.line, m.text.trim_start()));
+        }
+        if result.match_count > result.matches.len() {
+            output.push_str(&format!(
+                "   ... and {} more matching lines\n",
+                result.match_count - result.matches.len()
+            ));
+        }
+
         // Line 3: callers (if any)
         if !result.callers.is_empty() {
             let callers_str = format_name_list(&result.callers, 5);
