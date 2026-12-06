@@ -97,6 +97,7 @@ tldr calls src/                           # cross-file call graph
 
 # FIND code without an exact name — `tldr search` works in every build:
 tldr search 'retry.*backoff' src/         # BM25 + structure + call-graph context cards
+tldr search --regex 'NEEDLE-42' .         # exact text in EVERY language/format under . (no --lang needed)
 # (`tldr semantic` — natural-language search — requires the `semantic` build
 #  feature, which the default build does NOT include; see the * footnote in the
 #  command catalog before trying it)
@@ -294,10 +295,20 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 
 **Search & context**
 - `search` — enriched BM25 search with function-level context cards
-  (`-k/--top-k`, `--regex`, `--hybrid PAT`, `--no-callgraph`); flag-like queries
+  (`-k/--top-k`, `-l/--lang`, `--regex`, `--hybrid PAT`, `--no-callgraph`); flag-like queries
   such as `tldr search '--port' src/` are taken verbatim (no `--` escape needed).
+  `--regex` on a directory WITHOUT `--lang` searches every supported language/format present
+  (code, Markdown, YAML, JSON, ... — one call, no per-language repeats) and reports them in
+  `languages_searched` (also when nothing matched); `--lang X` restricts to one language.
+  BM25 and `--hybrid` still use ONE language (`--lang`, else auto-detected). A file with no
+  extension or an unmapped one is not searched in a directory walk, but a file named as PATH is.
   `--regex`/`--hybrid` cards add `matches: [{line, text}]` (the matching lines, max 20 per
-  card) and `match_count` (uncapped total); text mode prints `L<n>: <line>` under the signature
+  card) and `match_count` (matching lines the card received before that cap, among the matches
+  collected; not a tree-wide total); text mode prints `L<n>: <line>` under the signature;
+  files the regex run could not read are listed in `warnings` / `files_skipped`; a run that
+  hit the match cap (max(`--top-k` x 10, 200)) adds a `warnings` line saying how many files
+  it did not reach (raise `--top-k`), and `total_files_searched` / `languages_searched`
+  then cover only the files reached
 - `semantic` `[sem]` * — natural-language code search
 - `similar` `[sim]` * — find similar code fragments
 - `dice` — similarity between two code fragments (targets: `file`, `file::function`,

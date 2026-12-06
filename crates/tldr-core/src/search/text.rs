@@ -52,6 +52,17 @@ pub(crate) struct SearchSkips {
     /// invalid UTF-8, permission denied). Walk errors never reach that count and a
     /// named binary root is already excluded from it, so neither is included here.
     pub counted_files: usize,
+    /// Files the walk actually opened and searched (a file that could not be read
+    /// is included). With `truncated`, this is how far the walk got.
+    pub files_searched: usize,
+    /// search-all-langs-v1 (issue #18): the match cap (`max_results`) or the file
+    /// cap (`max_files`) was reached, so the walk stopped (or may have stopped
+    /// inside a file) and entries after that point were NOT searched. The
+    /// enriched report must not count those files or name their languages.
+    pub truncated: bool,
+    /// Languages of the files actually searched AND read, for the enriched
+    /// `languages_searched`. A file that could not be read is not in it.
+    pub languages: std::collections::BTreeSet<&'static str>,
 }
 
 /// Cap a full skip-warning list at `MAX_SKIP_WARNINGS`.
@@ -193,21 +204,22 @@ pub(crate) fn search_collect(
         let entry = match entry {
             Ok(entry) => entry,
             Err(err) => {
-                let err_path = err
-                    .path()
-                    .map(Path::to_path_buf)
-                    .unwrap_or_else(|| canonical_root.clone());
-                skips
-                    .warnings
-                    .push(crate::fs::skipped_file_warning(&err_path, &err));
+                // why (issue 18): once a cap is reached the walk only continues to
+                // find out whether a file is left unsearched; an error in that
+                // unreached tail is not a skipped file of this search, so it is
+                // not recorded (the loop used to stop at the cap, recording none).
+                if results.len() < max_results && files_searched < max_files {
+                    let err_path = err
+                        .path()
+                        .map(Path::to_path_buf)
+                        .unwrap_or_else(|| canonical_root.clone());
+                    skips
+                        .warnings
+                        .push(crate::fs::skipped_file_warning(&err_path, &err));
+                }
                 continue;
             }
         };
-
-        // Check limits
-        if results.len() >= max_results || files_searched >= max_files {
-            break;
-        }
 
         let path = entry.path();
 
@@ -245,6 +257,16 @@ pub(crate) fn search_collect(
             }
         }
 
+        // why (issue 18): the match / file cap is checked HERE, at the first entry
+        // that would really be searched, not at the top of the loop. Only then are
+        // files known to remain unsearched; a trailing directory or a file the
+        // extension filter rejects is not a lost file. Callers use `truncated` to
+        // stop counting and naming files the walk never reached.
+        if results.len() >= max_results || files_searched >= max_files {
+            skips.truncated = true;
+            break;
+        }
+
         // Search file
         files_searched += 1;
 
@@ -263,10 +285,19 @@ pub(crate) fn search_collect(
             // Same filters as the enriched count walk (the named-binary case
             // `continue`d above), so the enriched count must subtract it.
             skips.counted_files += 1;
+        } else if let Some(lang) = crate::types::Language::from_path(path) {
+            skips.languages.insert(lang.as_str());
         }
 
         results.extend(file_matches);
     }
+
+    // why (issue 18): the last file searched may itself have been cut at the match
+    // cap, so its later lines were not read even though no further file remains.
+    if results.len() >= max_results {
+        skips.truncated = true;
+    }
+    skips.files_searched = files_searched;
 
     Ok((results, skips))
 }

@@ -47,15 +47,21 @@ pub struct SmartSearchArgs {
     #[arg(allow_hyphen_values = true)]
     pub query: String,
 
-    /// Directory to search in (default: current directory)
+    /// Directory to search in (default: current directory); a single file also works
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Programming language (auto-detect if not specified)
+    /// Programming language. Restricts the search to files of this language.
+    /// Without it, `--regex` on a directory searches every supported language;
+    /// BM25 and `--hybrid` use the language auto-detected from the directory
+    /// (Python when none is detected). One language per run (not repeatable).
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 
-    /// Maximum number of result cards to return
+    /// Maximum number of result cards to return. In regex/hybrid mode it also sets
+    /// how many matches the search collects, max(10 x this, 200), in path order;
+    /// past that the later files are not searched and a `warnings` line says so
+    /// (raise this to search further).
     #[arg(long, short = 'k', default_value = "10")]
     pub top_k: usize,
 
@@ -64,7 +70,10 @@ pub struct SmartSearchArgs {
     pub no_callgraph: bool,
 
     /// Use regex pattern matching instead of BM25 ranking.
-    /// The query is interpreted as a regex pattern.
+    /// The query is interpreted as a regex pattern. Without `--lang`, a directory
+    /// is searched across EVERY supported language/format (code, Markdown, YAML,
+    /// JSON, ...), and the report lists them in `languages_searched`; with
+    /// `--lang`, only that language's files.
     #[arg(long, conflicts_with = "hybrid")]
     pub regex: bool,
 
@@ -110,14 +119,28 @@ impl SmartSearchArgs {
             }
         });
 
+        // search-all-langs-v1 (issue #18): `--regex` on a directory without `--lang`
+        // searches every supported language/format, not the one language detected
+        // above (that one still drives the call-graph enrichment). A named file
+        // root keeps its current handling (it bypasses the language filter in
+        // tldr-core), and BM25 / `--hybrid` index one language, so they are
+        // unchanged.
+        let all_langs = self.regex && self.lang.is_none() && self.path.is_dir();
+
         writer.progress(&format!(
             "Smart searching for '{}' in {} ({})...",
             self.query,
             self.path.display(),
-            language.as_str()
+            if all_langs {
+                "all languages"
+            } else {
+                language.as_str()
+            }
         ));
 
-        let search_mode = if self.regex {
+        let search_mode = if all_langs {
+            SearchMode::RegexAllLangs(self.query.clone())
+        } else if self.regex {
             SearchMode::Regex(self.query.clone())
         } else if let Some(ref pattern) = self.hybrid {
             SearchMode::Hybrid {

@@ -754,7 +754,46 @@
   running and hands the warming to it — query-result caches live in the daemon process, so the
   CLI cannot fill them from outside (the progress note now says so instead of pretending).
 
+### Changed
+
+- **`tldr search --regex PAT <dir>` without `--lang` now searches every supported
+  language/format under the directory (BEHAVIOUR CHANGE)** (search-all-langs-v1,
+  issue #18, `crates/tldr-core/src/search/enriched.rs`,
+  `crates/tldr-cli/src/commands/search.rs`, `crates/tldr-cli/src/output.rs`).
+  Before, the directory was auto-detected as ONE language (a `.py` + `.md`
+  directory resolved to Python) and only that language's files were searched, so
+  a string present in a Markdown, YAML or JSON file was reported as absent (exit
+  0, no warning). Now the file filter is the union of every language's
+  extensions (code, Markdown, YAML, JSON/JSONL, TOML, XML, HTML, CSS, shell,
+  LaTeX, logs, text, CSV/TSV); files with no extension or an unmapped one are
+  not searched, so binaries and images are never read. Unchanged: `--lang X`
+  (one language), a file named as PATH, `--hybrid`, plain BM25 and the literal
+  fallback for stopword-only queries, which still use one language. Cost:
+  more files are read, so a tree with many non-code files is slower than before;
+  pass `--lang X` for the old scope.
+  - **`languages_searched`** (additive report field; serde `default` +
+    omitted when empty): the sorted languages of the files searched, filled for
+    the new mode only and also when nothing matched; text mode prints
+    `languages searched: ...` under the header. The progress banner reads
+    `(all languages)`.
+  - New `SearchMode::RegexAllLangs` (wire form `{"regex_all_langs": "..."}`):
+    the daemon carries it in its params and cache key, so daemon and direct
+    output are identical; an older daemon rejects the unknown mode and the CLI
+    computes locally. The `tldr-daemon` search handler and the MCP `tldr_search`
+    tool already searched without an extension filter and are unchanged.
+
 ### Fixed
+
+- **A regex search that hits its match cap no longer claims files it never reached** (all
+  `tldr search --regex` / `--hybrid` runs, with or without `--lang`; `text::search_collect`,
+  `do_regex_search`; found while finishing issue #18). The collector stops at
+  max(`--top-k` x 10, 200) matches, in path order; `total_files_searched` used to count every
+  file the walk would have read. Now it counts only the files reached, and `warnings` gets one
+  line saying how many files were not searched (raise `--top-k`); that line is not counted in
+  `files_skipped`. With the all-languages regex (above), `languages_searched` also covers only
+  files reached and read, so a language whose files were all unreadable is no longer listed.
+  `match_count` is documented as the pre-cap count of matching lines the card received among the
+  collected matches, not an "uncapped total".
 
 - **`tldr search --regex` / `--hybrid` cards now list the matching lines; the card `file` is the
   file name when PATH is a single file** (search-match-lines-v1,

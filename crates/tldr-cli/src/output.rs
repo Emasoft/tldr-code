@@ -1050,11 +1050,20 @@ pub fn format_enriched_search_text(report: &tldr_core::EnrichedSearchReport) -> 
 
     output.push_str(&format!("query: \"{}\"\n", report.query));
     output.push_str(&format!(
-        "{} results from {} files ({})\n\n",
+        "{} results from {} files ({})\n",
         report.results.len(),
         report.total_files_searched,
         report.search_mode
     ));
+    // search-all-langs-v1 (issue #18): say what a regex search without `--lang`
+    // covered, so "No results found." cannot be read as absence everywhere.
+    if !report.languages_searched.is_empty() {
+        output.push_str(&format!(
+            "languages searched: {}\n",
+            report.languages_searched.join(", ")
+        ));
+    }
+    output.push('\n');
 
     if report.results.is_empty() {
         output.push_str("  No results found.\n");

@@ -49,6 +49,15 @@ pub enum SearchMode {
     /// The String is the regex pattern (same syntax as `regex` crate).
     Regex(String),
 
+    /// Regex pattern matching over EVERY supported language/format under the
+    /// root (search-all-langs-v1, issue #18): the mode `tldr search --regex`
+    /// uses on a directory when `--lang` is not given. `Regex` keeps filtering
+    /// by one language. The String is the regex pattern. The report names the
+    /// languages searched in `languages_searched`. The daemon wire form is
+    /// `{"regex_all_langs": "..."}`; an older daemon rejects it and the CLI falls
+    /// back to computing locally.
+    RegexAllLangs(String),
+
     /// Hybrid: BM25 + Regex fusion via Reciprocal Rank Fusion (RRF).
     ///
     /// Runs both BM25 (with `query`) and Regex (with `pattern`), intersects
@@ -162,6 +171,13 @@ pub struct EnrichedSearchReport {
     /// `total_files_searched`. Omitted from JSON when zero; defaults to 0.
     #[serde(default, skip_serializing_if = "is_zero_usize")]
     pub files_skipped: usize,
+    /// search-all-langs-v1 (issue #18): the languages/formats of the files a
+    /// regex search without `--lang` searched (`json`, `markdown`, `python`, ...),
+    /// sorted. Filled for `SearchMode::RegexAllLangs` only, including a run with no
+    /// match, so an empty answer says what it covered; omitted from JSON when
+    /// empty and absent in payloads from older daemons (defaults to empty).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub languages_searched: Vec<String>,
 }
 
 /// serde `skip_serializing_if` helper: omit a zero `files_skipped`.
@@ -483,16 +499,42 @@ fn regex_matches_to_bm25_results(matches: &[SearchMatch]) -> Vec<Bm25Result> {
 /// `warnings` is capped at `text::MAX_SKIP_WARNINGS` entries (last entry
 /// `... and N more skipped files` when over the cap); `files_skipped` is the
 /// true total. BM25-only paths read no files at query time and leave both empty.
+/// `languages` (search-all-langs-v1, issue #18) is the sorted list of languages
+/// of the files a `RegexAllLangs` run searched; empty for every other run.
 #[derive(Debug, Default, Clone)]
 struct SkipReport {
     warnings: Vec<String>,
     files_skipped: usize,
+    languages: Vec<String>,
+}
+
+/// Every extension any supported language or format uses: the union of
+/// `Language::scan_extensions()` over `Language::all()` (so the JS/TS and C/C++
+/// sibling spellings are included), plus the `.jsonl` / `.ndjson` spellings that
+/// `Language::from_extension` maps to Json but `extensions()` leaves out.
+///
+/// search-all-langs-v1 (issue #18): the file filter of `--regex` without `--lang`.
+/// An allow-list, not "no filter", so binaries, images and archives are not read
+/// and do not flood the report with `not valid UTF-8` skip warnings; a file with
+/// no extension, or an extension no supported language owns, is not searched.
+fn all_language_extensions() -> HashSet<String> {
+    let mut exts: HashSet<String> = Language::all()
+        .iter()
+        .flat_map(|l| l.scan_extensions().iter())
+        .map(|e| e.to_string())
+        .collect();
+    exts.insert(".jsonl".to_string());
+    exts.insert(".ndjson".to_string());
+    exts
 }
 
 /// Perform regex search on a project and return raw matches, file count and
 /// the skipped-entry report.
 ///
-/// Reuses `text::search_collect()` with language-appropriate extensions.
+/// Reuses `text::search_collect()`. With `all_langs == false` the file filter is
+/// the extensions of `language`; with `all_langs == true` (search-all-langs-v1,
+/// issue #18) it is every supported language/format (`all_language_extensions`)
+/// and `SkipReport::languages` lists the languages of the files searched.
 /// Returns `(matches, total_files_searched, skips)`; `total_files_searched`
 /// never counts a file that was skipped, so `total_files_searched +
 /// files_skipped` does not double-count an entry.
@@ -501,12 +543,17 @@ fn do_regex_search(
     root: &Path,
     language: Language,
     top_k: usize,
+    all_langs: bool,
 ) -> crate::TldrResult<(Vec<SearchMatch>, usize, SkipReport)> {
-    let extensions: HashSet<String> = language
-        .extensions()
-        .iter()
-        .map(|e| e.to_string())
-        .collect();
+    let extensions: HashSet<String> = if all_langs {
+        all_language_extensions()
+    } else {
+        language
+            .extensions()
+            .iter()
+            .map(|e| e.to_string())
+            .collect()
+    };
     let raw_limit = (top_k * 10).max(200);
     let (matches, skipped) = text::search_collect(
         pattern,
@@ -514,7 +561,7 @@ fn do_regex_search(
         Some(&extensions),
         0, // no context lines needed
         raw_limit,
-        usize::MAX, // match BM25's behavior of scanning all files
+        usize::MAX, // match the BM25 behavior of scanning all files
         None,       // no ignore spec (match BM25 behavior)
     )?;
     // Count unique files in the results as an approximation of files searched.
@@ -553,16 +600,52 @@ fn do_regex_search(
     // why (issue 28): a file that passed the filters but could not be read was
     // not searched. Subtract it so `total_files_searched` counts only searched
     // files and `files_skipped` carries the rest; no entry is counted twice.
-    let total_files = walked_files.saturating_sub(skipped.counted_files);
+    //
+    // why (issue 18): when the collector stopped at its match cap (`raw_limit`)
+    // it never reached the files after that point, so the walk above overcounts.
+    // Count only the files it reached and say how many it did not, so neither
+    // `total_files_searched` nor `languages_searched` claims coverage the search
+    // did not have. The cap bites more often over every language (Markdown,
+    // JSON and logs add many matching lines); raising `--top-k` raises the cap.
+    let (total_files, not_searched) = if skipped.truncated {
+        (
+            skipped.files_searched.saturating_sub(skipped.counted_files),
+            walked_files.saturating_sub(skipped.files_searched),
+        )
+    } else {
+        (walked_files.saturating_sub(skipped.counted_files), 0)
+    };
     // Use at least the number of unique matched files (in case walk missed some)
     let total = total_files.max(unique_files.len());
-    let (warnings, files_skipped) = text::cap_skip_warnings(skipped.warnings);
+    let truncated = skipped.truncated;
+    let languages: Vec<String> = if all_langs {
+        skipped.languages.iter().map(|l| l.to_string()).collect()
+    } else {
+        Vec::new()
+    };
+    let (mut warnings, files_skipped) = text::cap_skip_warnings(skipped.warnings);
+    if truncated {
+        // Not a `Skipped <path>:` line and not in `files_skipped`: those count
+        // files that could not be read, these were never opened.
+        warnings.push(if not_searched > 0 {
+            format!(
+                "Search stopped at its match limit ({} matches, from --top-k): {} more file(s) were not searched, so the results are partial. Raise --top-k to search further.",
+                raw_limit, not_searched
+            )
+        } else {
+            format!(
+                "Search reached its match limit ({} matches, from --top-k): the last file searched may hold further matches. Raise --top-k to see them.",
+                raw_limit
+            )
+        });
+    }
     Ok((
         matches,
         total,
         SkipReport {
             warnings,
             files_skipped,
+            languages,
         },
     ))
 }
@@ -654,8 +737,10 @@ pub fn enriched_search_with_index(
 /// contains it (a hit inside a nested function belongs to the nested card, not
 /// the outer one); hits inside no card are dropped (the card, not the hit, is
 /// what top-k selected). Per card: ascending by line, one entry per line,
-/// capped at `MAX_MATCH_LINES_PER_CARD`, with the uncapped total in
-/// `match_count`. Deterministic: sorted by line, ties resolved by card order.
+/// capped at `MAX_MATCH_LINES_PER_CARD`, with the number of distinct matching lines
+/// the card received in `match_count` (the pre-cap count, not a total over the
+/// tree: only hits the collector gathered, up to its cap, are counted).
+/// Deterministic: sorted by line, ties resolved by card order.
 fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch]) {
     if hits.is_empty() {
         return;
@@ -1111,7 +1196,8 @@ pub fn search_with_inner(
             // the report so downstream consumers can see what happened.
             mode_prefix = "literal-fallback";
             let escaped = regex::escape(query.trim());
-            let (matches, total, run_skips) = do_regex_search(&escaped, root, language, top_k)?;
+            let (matches, total, run_skips) =
+                do_regex_search(&escaped, root, language, top_k, false)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: query.to_string(),
@@ -1125,6 +1211,7 @@ pub fn search_with_inner(
                     },
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
+                    languages_searched: Vec::new(),
                 });
             }
             skips = run_skips;
@@ -1151,6 +1238,7 @@ pub fn search_with_inner(
                             },
                             warnings: Vec::new(),
                             files_skipped: 0,
+                            languages_searched: Vec::new(),
                         });
                     }
                     let raw_limit = (top_k * 5).max(50);
@@ -1173,6 +1261,7 @@ pub fn search_with_inner(
                             },
                             warnings: Vec::new(),
                             files_skipped: 0,
+                            languages_searched: Vec::new(),
                         });
                     }
                     let raw_limit = (top_k * 5).max(50);
@@ -1180,9 +1269,13 @@ pub fn search_with_inner(
                 }
             }
         }
-        SearchMode::Regex(pattern) => {
+        SearchMode::Regex(pattern) | SearchMode::RegexAllLangs(pattern) => {
             mode_prefix = "regex";
-            let (matches, total, run_skips) = do_regex_search(pattern, root, language, top_k)?;
+            // search-all-langs-v1 (issue #18): `RegexAllLangs` searches every supported
+            // language/format under the root; `Regex` keeps the language filter.
+            let all_langs = matches!(options.search_mode, SearchMode::RegexAllLangs(_));
+            let (matches, total, run_skips) =
+                do_regex_search(pattern, root, language, top_k, all_langs)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: pattern.clone(),
@@ -1196,6 +1289,7 @@ pub fn search_with_inner(
                     },
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
+                    languages_searched: run_skips.languages,
                 });
             }
             skips = run_skips;
@@ -1223,6 +1317,7 @@ pub fn search_with_inner(
                             search_mode: "hybrid(bm25+regex)".to_string(),
                             warnings: Vec::new(),
                             files_skipped: 0,
+                            languages_searched: Vec::new(),
                         });
                     }
                     (idx.search(hybrid_query, raw_limit), total)
@@ -1239,6 +1334,7 @@ pub fn search_with_inner(
                             search_mode: "hybrid(bm25+regex)".to_string(),
                             warnings: Vec::new(),
                             files_skipped: 0,
+                            languages_searched: Vec::new(),
                         });
                     }
                     (index.search(hybrid_query, raw_limit), total)
@@ -1247,7 +1343,7 @@ pub fn search_with_inner(
 
             // --- Regex retrieval ---
             let (regex_matches, _regex_total, run_skips) =
-                do_regex_search(pattern, root, language, top_k)?;
+                do_regex_search(pattern, root, language, top_k, false)?;
             if regex_matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: hybrid_query.clone(),
@@ -1257,6 +1353,7 @@ pub fn search_with_inner(
                     search_mode: "hybrid(bm25+regex)".to_string(),
                     warnings: run_skips.warnings,
                     files_skipped: run_skips.files_skipped,
+                    languages_searched: Vec::new(),
                 });
             }
             skips = run_skips;
@@ -1306,7 +1403,7 @@ pub fn search_with_inner(
     // Determine the query string for the report
     let report_query = match &options.search_mode {
         SearchMode::Bm25 => query.to_string(),
-        SearchMode::Regex(pattern) => pattern.clone(),
+        SearchMode::Regex(pattern) | SearchMode::RegexAllLangs(pattern) => pattern.clone(),
         SearchMode::Hybrid {
             query: hybrid_query,
             ..
@@ -1532,6 +1629,7 @@ pub fn search_with_inner(
                 search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
+                languages_searched: skips.languages,
             })
         }
         None if options.include_callgraph => {
@@ -1546,6 +1644,7 @@ pub fn search_with_inner(
                 total_files_searched: total_files,
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
+                languages_searched: skips.languages,
                 search_mode: format!("{}+{}+callgraph", mode_prefix, structure_label),
             })
         }
@@ -1560,6 +1659,7 @@ pub fn search_with_inner(
                 total_files_searched: total_files,
                 warnings: skips.warnings,
                 files_skipped: skips.files_skipped,
+                languages_searched: skips.languages,
                 search_mode: format!("{}+{}", mode_prefix, structure_label),
             })
         }
@@ -2208,6 +2308,7 @@ def parse_json(text):
             search_mode: "bm25+structure".to_string(),
             warnings: Vec::new(),
             files_skipped: 0,
+            languages_searched: Vec::new(),
         };
 
         assert_eq!(report.query, "authentication");

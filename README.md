@@ -203,7 +203,7 @@ tldr health src/
 ### Search & Context
 | Command | Description |
 |---------|-------------|
-| `search` | BM25 search with structural context |
+| `search` | BM25 search with structural context; `--regex` searches every supported language/format (or one with `--lang`) |
 | `semantic` | Natural language code search * |
 | `similar` | Find similar code fragments * |
 | `embed` | Generate embeddings for code chunks * |

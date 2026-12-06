@@ -12,6 +12,7 @@ Search commands find code by content or semantic similarity.
 pub struct SmartSearchArgs {
     pub query: String,
     pub path: PathBuf,
+    pub lang: Option<Language>, // -l/--lang, one language per run
     pub top_k: usize,
     pub no_callgraph: bool,
     pub regex: bool,
@@ -20,10 +21,19 @@ pub struct SmartSearchArgs {
 ```
 
 **How it works:**
-1. **BM25 ranking**: Text search with TF-IDF weighting
+1. **BM25 ranking**: tokenized relevance ranking over the files of ONE language
+   (`--lang`, else auto-detected from the directory, Python when none)
 2. **Structural context**: Enriches results with function signatures
 3. **Call graph**: Adds callers/callees to result cards
-4. **Hybrid mode**: Combine BM25 + regex filtering
+4. **Regex mode** (`--regex`): the query is a regex. Without `--lang` a directory
+   is searched across EVERY supported language/format; a named single file is
+   searched as given. Files with no extension, or an extension no supported
+   language owns, are not searched
+5. **Hybrid mode** (`--hybrid PAT`): BM25 ranking, intersected with a regex over
+   the same language's files (not widened to every language)
+
+Searches skip hidden entries and build/vendor directories (`node_modules`,
+`target`, ...); a `bin` directory is searched (Cargo `src/bin`).
 
 **Flag-like queries:** the `<QUERY>` positional uses `allow_hyphen_values`,
 so a hyphen-prefixed query is taken verbatim — `tldr search '--port' src/`
@@ -42,8 +52,12 @@ tldr search "error handling" src/ -k 5
 # Skip call graph (faster)
 tldr search "validate" src/ --no-callgraph
 
-# Regex mode
+# Regex mode: every supported language/format under src/ (code, Markdown,
+# YAML, JSON, ...); the report lists them in `languages_searched`
 tldr search "get.*user" src/ --regex
+
+# Regex mode restricted to one language (repeat the command for another)
+tldr search "get.*user" src/ --regex --lang python
 
 # Hybrid: BM25 ranking with regex filtering
 tldr search "handler" src/ --hybrid ".*_handler"
@@ -52,22 +66,53 @@ tldr search "handler" src/ --hybrid ".*_handler"
 tldr search '--port' src/
 ```
 
-**Output:**
+**Output:** one report; `results` are cards (a function, method or class, or a
+`module` card for a match outside any definition, e.g. in Markdown or JSON).
+`total_results` always equals `results.len()`. Optional keys are omitted when
+empty. Regex output (abridged, `-f json`):
 ```json
 {
+  "query": "NEEDLE-1",
   "results": [
     {
-      "file": "src/handlers.py",
-      "function": "handle_user_request",
-      "line": 42,
-      "snippet": "def handle_user_request(config):",
-      "score": 0.85,
-      "callers": ["main", "router"],
-      "callees": ["validate", "process"]
+      "name": "handle",
+      "kind": "function",
+      "file": "a.py",
+      "line_range": [1, 2],
+      "signature": "def handle(x):",
+      "callers": [],
+      "callees": [],
+      "score": 1.0,
+      "matched_terms": [],
+      "preview": "def handle(x):\n    return \"NEEDLE-1\"",
+      "matches": [{ "line": 2, "text": "    return \"NEEDLE-1\"" }],
+      "match_count": 1
     }
-  ]
+  ],
+  "total_results": 1,
+  "total_files_searched": 2,
+  "search_mode": "regex+structure",
+  "languages_searched": ["markdown", "python"]
 }
 ```
+
+- `matches` / `match_count` (regex, hybrid): the matching lines of the card
+  (at most 20). `match_count` is the number of matching lines the card received
+  before that cap, among the matches the search collected; it is not a total
+  over the tree, because the collector stops at max(`--top-k` x 10, 200) matches.
+- `languages_searched` (`--regex` on a directory without `--lang` only; also
+  present when nothing matched): the languages and formats of the files actually
+  searched and read. Text mode prints it as a `languages searched:` line under
+  the header.
+- `warnings` / `files_skipped` (regex, hybrid): one `Skipped <path>: <reason>`
+  line per file that could not be read (capped at 50) and the true total. The
+  skipped files are not in `total_files_searched`.
+- Match cap: the regex collector stops at max(`--top-k` x 10, 200) matches, in
+  path order. When it stops before the last file, `warnings` gets one extra
+  line (`Search stopped at its match limit ...: N more file(s) were not
+  searched`, not counted in `files_skipped`), and `total_files_searched` and
+  `languages_searched` cover only the files reached. Raise `--top-k` to search
+  further. Applies with and without `--lang`.
 
 ---
 
