@@ -1,10 +1,10 @@
 ---
 trdd-id: S9RDV4P2
 title: The secrets scan never opens dotenv files
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T00:11:22+0100
-updated: 2026-12-07T00:11:22+0100
+updated: 2026-12-07T00:11:29+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ scan_secrets (crates/tldr-core/src/security/secrets.rs) filters by Path::extensi
 ## Approval log
 
 - 2026-12-07T00:11:22+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T00:11:29+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+
+## Acceptance
+
+- [ ] Fixed, with a test that fails before the fix
