@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T00:39:25+0100
+updated: 2026-12-07T01:00:57+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -39,3 +39,8 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The receiver type search respects scopes, or the limit is documented
 - [ ] A Go call through an interface reaches every implementor, or the limit is documented
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
+- [ ] tldr diff prints with println, which panics when the reader closes the pipe; use a write that returns the error
+
+## Notes
+
+- The single-file read of the use server tag in commands/dead.rs (ebdae8b2) has no test, because dead --call-graph FILE always exits 2.

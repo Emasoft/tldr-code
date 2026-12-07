@@ -964,7 +964,7 @@
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
-- **An output file is written under every format** (output-file-honored-v1, TRDD-J3RNWLAP).
+- **`tldr diff` and `tldr fix apply --diff` always write their output file** (output-file-honored-v1, TRDD-J3RNWLAP).
   `tldr diff -O FILE -f compact` and `tldr fix apply --diff -o FILE` printed their report and wrote
   no file.
 - **`tldr fix check` takes its file only as `--file`** (fix-check-short-flag-v1, TRDD-0F951YC1). The

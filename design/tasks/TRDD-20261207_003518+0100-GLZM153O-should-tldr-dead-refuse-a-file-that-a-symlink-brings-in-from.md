@@ -4,7 +4,7 @@ title: Should tldr dead refuse a file that a symlink brings in from outside the 
 column: backburner
 status: tasked
 created: 2026-12-07T00:35:18+0100
-updated: 2026-12-07T00:35:18+0100
+updated: 2026-12-07T01:00:58+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,7 @@ The default tldr dead analyses such a file. tldr dead --call-graph, health and s
 ## Acceptance
 
 - [ ] The owner has chosen analyse, refuse, or follow only links named on the command line, and every path does that
+
+## Notes
+
+- smells --deep also refuses a file linked from outside the folder, like --call-graph and health.
