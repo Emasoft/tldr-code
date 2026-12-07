@@ -832,7 +832,7 @@
   outside folder; files reached through a followed link are named through the link path; the
   entries of a folder are read in name order. On folders without links the maintainer found the
   output byte-identical between the old and new build on three real projects (python, typescript
-  and go; a fourth, javascript, listed no API). The worker that wrote the fix also found it
+  and go; a fourth tree, javascript, has links and listed no API on either build). The worker that wrote the fix also found it
   identical on synthetic fixtures in all 18 languages, a 300-folder tree and a repo copy. Timing
   on a loaded machine was inconclusive.
 
