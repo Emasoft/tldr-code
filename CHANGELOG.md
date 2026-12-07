@@ -1012,8 +1012,9 @@
   `stats`, `daemon status|list|stop|log`, `daemon query|notify` (JSON) and `cache stats|clear` ended
   with a Rust panic and exit code 101 when stdout was a closed pipe (`tldr diff a b | head -0`). Now a
   command whose reader has gone exits 0 quietly, also one that would have exited non-zero for its
-  findings, since nobody reads the report. A real error still exits non-zero (`daemon query` with
-  no daemon running exits 1). `daemon start --foreground` keeps running when its
+  findings, since nobody reads the report. This holds for an error too when it is printed to stdout:
+  `daemon query` with no daemon running exits 0 in JSON and 1 in text, where the message goes to
+  stderr. `daemon start --foreground` keeps running when its
   stdout is closed, and `daemon stop` cleans up a stale pid file before it prints. The test
   `closed_stdout_v1` needs Rust 1.87 or newer (`std::io::pipe`).
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
