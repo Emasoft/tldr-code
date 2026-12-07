@@ -1,9 +1,9 @@
 ---
 trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
-column: dev
+column: todo
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-07T17:50:40+0100
+updated: 2026-12-07T18:50:24+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -126,6 +126,7 @@ Weak tests in a45817fc, by the worker's own report: four semantic tests of hygie
 2026-12-07: the ten files of a45817fc were read in full by a worker who did not write them (by its report). Most tests were found sound; the boxes list the weak ones. It built no old binary, so its verdict that a test passes with the bug present comes from reading.
 2026-12-07: e0a5084b closes the bugbot git-hooks box: test-only git() helpers with -c core.hooksPath=/dev/null and asserted exit status in check.rs, baseline.rs, changes.rs. Evidence (clean copies, global pre-commit hook that exits 1): HEAD 573 passed / 13 failed (12 with "invalid object name 'HEAD'" or "Failed to list uncommitted changes", 1 with "error should be BugbotExitError"; the commit message wrongly says all 13), fixed 586 passed. test_critical_exit_code_3 lost a no-op second commit; its AWS-docs keys are now built at run time. Load not reproduced. Follow-up worth doing: the helper message shows stderr only.
 2026-12-07 correction to the note above: of the 13 HEAD failures, 11 show "invalid object name 'HEAD'" or "Failed to list uncommitted changes", 1 shows "Failed to list base-ref changes", 1 shows "error should be BugbotExitError". The old access key literal equals the concatenation of the rebuilt pieces (exact-match search on the HEAD copy), so the rebuilt fixture is unchanged. The failing-hook runs covered the code before the ubs:ignore and fixture edits; only the worker ran the final code (586 passed, no failing hook). UBS result of e0a5084b not read: the hook output was empty, the commit went through. Inferred, not checked: the remaining bugbot git calls (first_run.rs, l2/engines/tldr_differential.rs) are production code. The key rebuild was chosen by the owner's fixture rule; a verified ubs:ignore would also have passed UBS.
+- 2026-12-07: moved back to todo: no worker is on it now; open boxes stay as listed.
 
 ## Unexplained failure 2026-12-06
 
@@ -134,3 +135,4 @@ med_cleanup_bundle_v1::m14_smells_notes_deep_only_analyzers fails on main (the -
 ## Approval log
 
 - 2026-12-07T00:27:00+0100 — column → dev by main-agent@tldr-code. worker rewriting the tests
+- 2026-12-07T18:50:24+0100 — column → todo by main-agent@tldr-code.
