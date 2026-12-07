@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T01:00:57+0100
+updated: 2026-12-07T01:16:12+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -40,6 +40,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] A Go call through an interface reaches every implementor, or the limit is documented
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
 - [ ] tldr diff prints with println, which panics when the reader closes the pipe; use a write that returns the error
+- [ ] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
 
 ## Notes
 

@@ -1,0 +1,31 @@
+---
+trdd-id: YOUSV7MR
+title: Some commands print rows in a different order on each run
+column: dev
+status: tasked
+created: 2026-12-07T01:16:11+0100
+updated: 2026-12-07T01:17:01+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-07T01:16:11+0100
+---
+
+# Some commands print rows in a different order on each run
+
+By the worker of JC5WUKRQ, two runs of one binary differ for clones, health, inheritance, patterns, cohesion (JSON) and temporal. Output must be byte-identical between runs.
+
+## Approval log
+
+- 2026-12-07T01:16:11+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T01:17:01+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+
+## Notes
+
+- Reproduced 2026-12-07: cohesion, temporal and health differ in order and in content. clones, inheritance and patterns differ only in elapsed time, so they are not affected.

@@ -1,10 +1,10 @@
 ---
 trdd-id: HXF79LMO
 title: A file name that is not UTF-8 loses the whole secrets report
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T01:09:10+0100
-updated: 2026-12-07T01:09:10+0100
+updated: 2026-12-07T01:16:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,4 @@ Such a path cannot be turned into JSON, so tldr_secrets returns a serialization 
 ## Approval log
 
 - 2026-12-07T01:09:10+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T01:16:24+0100 — column → dev by main-agent@tldr-code. assigned to a worker
