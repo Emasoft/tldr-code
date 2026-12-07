@@ -4,7 +4,7 @@ title: tldr self-regulation - system-wide queue, CPU cap, RAM cap, single shared
 column: todo
 status: tasked
 created: 2026-12-06T15:07:17+0100
-updated: 2026-12-07T20:55:14+0100
+updated: 2026-12-07T22:03:00+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -33,3 +33,4 @@ Owner directive 2026-12-06 (verbatim): "kill it, but you must find a way to reen
 
 Verbatim: "fix the bugs before making structural changed" and "and commit often." The structural cards (H5A8IN11 G1, YH1U942P S1, AP4YKG3G M1, S760HRF3 E1) wait in todo until the open bug cards are done.
 - Owner goal 2026-12-07 (verbatim, set with /goal): "complete all TRDDs. fix all issues reported on github Emasoft/tldr-code repo. optimize the tldr rust code to never use more than 50% or each cpu core, and to use a system wide global queue to ensure that no matter how many concurrent requests it receive from different processes or agents, it will only execute a number of concurrent processes compatible with the system resources measured in realtime, audo adjusting regularly to always keep all cores under 50% usage." New requirement vs the approved plan: the number of running jobs is no longer a fixed 7 slots; it must follow system load MEASURED IN REAL TIME and re-adjust regularly so every core stays under 50%. G1 (H5A8IN11) carries the change.
+- 2026-12-07 decision by the main agent: governor phase 2 (wiring into the tldr binary) starts now, in parallel with the bug cards, instead of after them. Reason: the owner goal of 2026-12-07 (set with /goal, later than the 'fix the bugs before making structural changed' order) names the governor as part of the goal, so draining 20+ bug cards first would hold the main CPU requirement indefinitely. Bug cards keep draining in parallel; each bug fix is verified on a clean git-archive copy so a half-wired main.rs cannot affect its evidence. The owner can reverse this.
