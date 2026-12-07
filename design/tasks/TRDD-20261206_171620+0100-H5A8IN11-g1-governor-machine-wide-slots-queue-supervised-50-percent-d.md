@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-07T21:10:21+0100
+updated: 2026-12-07T21:56:04+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -16,6 +16,7 @@ approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T17:16:20+0100
 parent-trdd: 20BE6NQT
+implementation-commits: [bf439042]
 ---
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
@@ -32,3 +33,4 @@ parent-trdd: 20BE6NQT
 ## Step 0 status
 
 Prototype paused at owner order. Review of its results: spawn gate NOT settled (tldr child added p95: +21 ms in 50 runs, +4.6 ms in 200 runs); throttled tldr body and a typed Ctrl-C were not measured; own-process-group fix for kill -9 worked in small samples and needs the child to keep SIGHUP at its default.
+- 2026-12-07 phase 1 landed in bf439042: crates/tldr-governor (load sampler, admission formulas, flock slots, duty-cycle supervisor), not wired into any binary; 57 tests, clippy and fmt clean on macOS; all 9 unsafe blocks read by the main agent. Phase 2 open points: (1) a maximum baseline age for load.snap, set by the main agent in the spec, so a stale sample cannot average load over hours; (2) a slot released while a forked child still holds its descriptor looks held until exec; (3) install_sigint_handler is process-wide, so the daemon and MCP server need a different hook; (4) Linux clippy and tests (compile-checked only); (5) the manifest lacks tldr-core's [package.metadata.dist] dist = false, decide before release.
