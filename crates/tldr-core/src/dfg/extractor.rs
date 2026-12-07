@@ -2253,6 +2253,31 @@ impl<'a> DfgBuilder<'a> {
                 }
             }
         }
+        // exposed-bugs-v1 (TRDD-1VQ21MO3): the MEMBER NAME of a member access is
+        // never a local variable read. `this.owners.findByLastName(..)` (java),
+        // `self.owners.find(..)` (python) and `this.owners.find(..)` (kotlin)
+        // exposed `owners` / `find` as bare identifiers with no defining write in
+        // the method, so reaching-defs reported them `severity: definite`
+        // uninitialized. Decide by the member-name SLOT of the access node (not by
+        // a name set): the receiver slot (`this`, `a` in `a.b`) stays a use.
+        if let Some(parent) = node.parent() {
+            let is_member_name = match (self.language, parent.kind()) {
+                (Language::Python, "attribute") => parent
+                    .child_by_field_name("attribute")
+                    .is_some_and(|n| n.id() == node.id()),
+                (Language::Java, "field_access") => parent
+                    .child_by_field_name("field")
+                    .is_some_and(|n| n.id() == node.id()),
+                // kotlin-ng `navigation_expression` has no fields: children are
+                // `<receiver expression> . <member identifier>`, so an identifier
+                // that follows a named sibling is the member name.
+                (Language::Kotlin, "navigation_expression") => node.prev_named_sibling().is_some(),
+                _ => false,
+            };
+            if is_member_name {
+                return false;
+            }
+        }
         // AGG13-15 (quality-metrics-and-schema-v1): Java/C# method-name
         // and imported-type identifiers are NOT variable uses. The
         // pre-fix output flagged `PageRequest`, `Sort`, `of`,

@@ -2326,6 +2326,27 @@ fn lua_walk_for_binding(
                             return Some(make_var_location(child, file));
                         }
                     }
+                    // exposed-bugs-v1 (TRDD-1VQ21MO3): in tree-sitter-lua 0.2.0 an
+                    // initialised local is `variable_declaration > assignment_statement
+                    // > variable_list`, so `local m = {}` / `local a, b = 1, 2` never
+                    // reached the arm below and no Lua local resolved (only
+                    // parameters did).
+                    "assignment_statement" => {
+                        let mut c = child.walk();
+                        for list in child.children(&mut c) {
+                            if list.kind() != "variable_list" {
+                                continue;
+                            }
+                            let mut lc = list.walk();
+                            for n in list.children(&mut lc) {
+                                if matches!(n.kind(), "identifier" | "name" | "variable")
+                                    && name_node_matches(n, src, symbol)
+                                {
+                                    return Some(make_var_location(n, file));
+                                }
+                            }
+                        }
+                    }
                     "variable_list" | "name_list" | "attnamelist" => {
                         let mut c = child.walk();
                         for n in child.children(&mut c) {

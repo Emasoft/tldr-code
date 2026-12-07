@@ -1936,7 +1936,14 @@ fn collect_structure_nodes(
 }
 
 /// Classify a tree-sitter node kind as function-like or class-like.
-fn classify_node(kind: &str, _language: Language) -> (bool, bool) {
+fn classify_node(kind: &str, language: Language) -> (bool, bool) {
+    // exposed-bugs-v1 (TRDD-1VQ21MO3): OCaml modules, types and `let` values are
+    // classified by the structure extractor (and named by its
+    // `get_definition_node_name`); this collector served none of them, so `search`
+    // and `structure` disagreed on every `.ml` file. Delegate so they cannot drift.
+    if language == Language::Ocaml {
+        return crate::ast::extractor::classify_definition_node(kind, language);
+    }
     let is_func = matches!(
         kind,
         "function_definition"
@@ -1969,8 +1976,12 @@ fn classify_node(kind: &str, _language: Language) -> (bool, bool) {
 fn get_definition_name(
     node: tree_sitter::Node,
     source: &str,
-    _language: Language,
+    language: Language,
 ) -> Option<String> {
+    // OCaml nodes have no `name` field: use the structure extractor's own naming.
+    if language == Language::Ocaml {
+        return crate::ast::extractor::get_definition_node_name(node, source, language);
+    }
     // Most languages use a "name" field
     if let Some(name_node) = node.child_by_field_name("name") {
         let text = name_node.utf8_text(source.as_bytes()).ok()?;
@@ -3467,6 +3478,42 @@ def thing():
         assert_eq!(name_boost_multiplier("dumps", "Flask"), 1.0);
         assert_eq!(name_boost_multiplier("", "Flask"), 1.0);
         assert_eq!(name_boost_multiplier("Flask", ""), 1.0);
+    }
+
+    /// exposed-bugs-v1 (TRDD-1VQ21MO3): the uncached search collector must name the OCaml
+    /// modules, types and values exactly as the structure extractor does (the cached path
+    /// serves the extractor's `DefinitionInfo`, so a difference here is a cached-vs-uncached
+    /// mismatch).
+    #[test]
+    fn test_uncached_ocaml_entries_agree_with_structure_extractor() {
+        let dir = TempDir::new().unwrap();
+        let file = dir.path().join("dag.ml");
+        let source = "module Make (V : sig type t end) () = struct\n  type value = V.t\n\n  let add_node id = id\nend\n\ntype point = { x : int; y : int }\n\nlet origin = { x = 0; y = 0 }\n";
+        fs::write(&file, source).unwrap();
+
+        let entries = extract_structure_entries(&file, Language::Ocaml, true).unwrap();
+        let mut got: Vec<(String, String)> = entries
+            .iter()
+            .map(|e| (e.name.clone(), e.kind.clone()))
+            .collect();
+        got.sort();
+
+        let tree = crate::ast::parser::parse(source, Language::Ocaml).unwrap();
+        let mut want: Vec<(String, String)> =
+            crate::ast::extractor::extract_definition_entries(&tree, source, Language::Ocaml)
+                .into_iter()
+                .map(|e| (e.info.name, e.info.kind))
+                .collect();
+        want.sort();
+
+        assert!(
+            want.iter().any(|(n, k)| n == "Make" && k == "class"),
+            "structure extractor must name the functor; got {want:?}"
+        );
+        assert_eq!(
+            got, want,
+            "search entries must agree with the structure extractor"
+        );
     }
 
     // =========================================================================

@@ -2500,7 +2500,7 @@ fn collect_definition_entries<'tree>(
         && node.child_by_field_name("body").is_none();
 
     if (is_func || is_class) && !is_bodyless_c_specifier {
-        if let Some(name) = get_definition_node_name(node, source) {
+        if let Some(name) = get_definition_node_name(node, source, language) {
             // symbol-fidelity-v1: `line_start` is the first line of the
             // symbol's ATTACHED trivia region (decorators/attributes/contiguous
             // doc comments — wrapper climb + strict no-blank-line sibling
@@ -3581,7 +3581,7 @@ fn is_inside_elixir_defmodule(node: &Node, source: &str) -> bool {
 
 /// Classify a tree-sitter node kind as function-like or class-like.
 /// Mirrors `search/enriched.rs::classify_node`.
-fn classify_definition_node(kind: &str, _language: Language) -> (bool, bool) {
+pub(crate) fn classify_definition_node(kind: &str, _language: Language) -> (bool, bool) {
     let is_func = matches!(
         kind,
         "function_definition"
@@ -3850,7 +3850,11 @@ pub(crate) fn declaration_start_row(node: Node) -> usize {
 
 /// Extract the name from a function/class definition node.
 /// Mirrors `search/enriched.rs::get_definition_name`.
-fn get_definition_node_name(node: Node, source: &str) -> Option<String> {
+pub(crate) fn get_definition_node_name(
+    node: Node,
+    source: &str,
+    language: Language,
+) -> Option<String> {
     // Swift `init_declaration` has no `name` field — the node starts with the
     // literal token `init`. Mirror `extract_swift_methods` which also emits
     // the literal string "init".
@@ -3918,6 +3922,45 @@ fn get_definition_node_name(node: Node, source: &str) -> Option<String> {
             }
         }
         return None;
+    }
+
+    // exposed-bugs-v1 (TRDD-1VQ21MO3): OCaml `module Make (V : S) = struct .. end`
+    // is a `module_definition` and `type t = { .. }` a `type_definition`. Neither has
+    // a `name` field, so both were classified as classes by
+    // `classify_definition_node` and then DROPPED here for want of a name: `structure`
+    // and `interface` listed no module or type of an `.ml` file (the naming code in
+    // tldr-cli `interface.rs` was never reached). The module name is the first
+    // `module_name` of the inner `module_binding`; the type name the first
+    // `type_constructor` of the `type_binding`.
+    // Restricted to OCaml so C/C++ `type_definition` (typedef) naming cannot change.
+    if language == Language::Ocaml
+        && (node.kind() == "module_definition" || node.kind() == "type_definition")
+    {
+        let wanted: &[&str] = if node.kind() == "module_definition" {
+            &["module_name"]
+        } else {
+            &["type_constructor", "type_constructor_path"]
+        };
+        let binding_kind = if node.kind() == "module_definition" {
+            "module_binding"
+        } else {
+            "type_binding"
+        };
+        let mut cursor = node.walk();
+        for child in node.children(&mut cursor) {
+            if child.kind() != binding_kind {
+                continue;
+            }
+            let mut bind_cursor = child.walk();
+            for bind_child in child.children(&mut bind_cursor) {
+                if wanted.contains(&bind_child.kind()) {
+                    return bind_child
+                        .utf8_text(source.as_bytes())
+                        .ok()
+                        .map(|t| t.to_string());
+                }
+            }
+        }
     }
 
     // Kotlin: companion_object has no identifier child; use "Companion" by convention.

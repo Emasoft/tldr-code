@@ -13,18 +13,10 @@
 //!   AGG12-8 (Elixir deps/slice) run on small inline fixtures that carry the AST
 //!   shapes the bugs depend on (functor body with many lets, `app.method = function
 //!   name() {}`, `alias`/`import`/`use`/`require` modules).
-//! - AGG12-9 (OCaml `interface` class names) is not reproduced by any small fixture
-//!   tried (`interface` returned no classes for functor and record-type modules), so
-//!   those two tests stay `#[ignore]` with the checkout named, and now FAIL LOUDLY
-//!   when run with `--ignored` and the checkout is missing instead of returning.
-//!
-//! Recipe to run the two ignored audits locally:
-//!
-//! ```sh
-//! mkdir -p /tmp/repos
-//! git clone --depth 1 https://github.com/ocaml/dune /tmp/repos/ocaml-dune
-//! cargo test -p tldr-cli --test language_adapters_completeness_v1 -- --ignored
-//! ```
+//! - AGG12-9 (OCaml `interface` class names) runs on inline fixtures too. Before
+//!   exposed-bugs-v1 (TRDD-1VQ21MO3) no small `.ml` file listed a module or a type:
+//!   the unified definition walk dropped `module_definition` and `type_definition`
+//!   nodes because they had no name (tldr-core `ast/extractor.rs`).
 
 use assert_cmd::Command;
 use serde_json::Value;
@@ -48,16 +40,6 @@ fn run_tldr_json(args: &[&str]) -> Value {
     serde_json::from_str(&stdout)
         .map_err(|e| format!("not JSON ({e}): {stdout}"))
         .expect("JSON output")
-}
-
-/// Precondition of an `#[ignore]`d audit: the upstream checkout must exist. A missing
-/// checkout is a FAILURE, never a silent pass.
-fn require_checkout(path: &str) {
-    assert!(
-        Path::new(path).exists(),
-        "needs a clone of the upstream repository: {path} is missing \
-         (see the recipe in this file's header)"
-    );
 }
 
 /// Write `content` to `<dir>/<rel>` (creating folders) and return the path as a string.
@@ -315,12 +297,11 @@ fn test_slice_elixir_returns_lines() {
 /// `value_definition` / `let_binding`, missing the `module_definition >
 /// module_binding > module_name` path.
 #[test]
-#[ignore = "needs a clone of ocaml/dune at /tmp/repos/ocaml-dune; see BUG-AGG12-9 (recipe: module header)"]
 fn test_interface_ocaml_module_name_populated() {
-    let file = "/tmp/repos/ocaml-dune/src/dag/dag.ml";
-    require_checkout(file);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(d.path(), "src/dag/dag.ml", DAG_ML);
 
-    let v = run_tldr_json(&["interface", file]);
+    let v = run_tldr_json(&["interface", &file]);
     let classes = v
         .get("classes")
         .and_then(Value::as_array)
@@ -354,12 +335,15 @@ fn test_interface_ocaml_module_name_populated() {
 /// `module_definition` and `type_definition`; verify io_buffer.ml continues to
 /// populate a non-empty class name.
 #[test]
-#[ignore = "needs a clone of ocaml/dune at /tmp/repos/ocaml-dune; see BUG-AGG12-9 / P11 BUG-AGG-8 (recipe: module header)"]
 fn test_interface_ocaml_io_buffer_unchanged() {
-    let file = "/tmp/repos/ocaml-dune/src/rpc/io_buffer.ml";
-    require_checkout(file);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "src/rpc/io_buffer.ml",
+        "type t = { buf : Bytes.t; mutable len : int }\n\nlet create n = { buf = Bytes.create n; len = 0 }\n\nlet length b = b.len\n",
+    );
 
-    let v = run_tldr_json(&["interface", file]);
+    let v = run_tldr_json(&["interface", &file]);
     let classes = v
         .get("classes")
         .and_then(Value::as_array)

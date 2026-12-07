@@ -964,6 +964,14 @@
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
+- **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
+  - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
+    Python).
+  - `tldr definition` finds a Lua or Luau local that has a value (`local m = {}`).
+  - `tldr structure`, `search` and `interface` list the modules and types of an OCaml file.
+    **Changed:** these are new rows of kind `class`, and `search` also lists `let` values.
+  - `tldr specs --from-tests` reads a Go test that stores the result first, in the `if` or on an
+    earlier line (`got := f()`).
 - **The secrets scan opens the files that usually hold keys** (secrets-candidates-v1, TRDD-S9RDV4P2,
   the MCP tools that look for secrets, the `tldr-daemon` program).
   - A folder scan never opened `.env`, `.env.local`, `Dockerfile`, `.npmrc`, `.netrc`, `.pem` and `.key` files,
@@ -971,8 +979,9 @@
   - A project under a folder such as `latest/` or `mock-api/` was not scanned at all, without a word.
     Only the path below the scanned folder now decides what is a test file, and a folder with
     nothing but test files gets a warning.
-  - PGP and encrypted private keys are found. Hashes in npm and pnpm lock files are no longer reported.
-  - Still not found: `PASSWORD=value` without quotes, unless the value has a known format.
+  - PGP and encrypted private keys are found in the files it opens (an exported `.asc` key is not one). Hashes in npm and pnpm lock files are no longer reported.
+  - Still not found: a secret without quotes, as in most `.env`, `.npmrc`, `.netrc` and `Dockerfile`
+    lines, unless its format is known (AWS, GitHub, Slack and so on).
 - **`tldr diff` and `tldr fix apply --diff` write their output file** (output-file-honored-v1,
   TRDD-J3RNWLAP).
   `tldr diff -O FILE -f compact` and `tldr fix apply --diff -o FILE` printed their report and wrote

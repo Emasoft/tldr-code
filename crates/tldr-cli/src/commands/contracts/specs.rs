@@ -1456,10 +1456,25 @@ fn try_extract_go_if_t_assertion(
     //                                                  that produced `got`. We can't recover that
     //                                                  cheaply, so attribute the spec to the call
     //                                                  that appears in the condition itself.
-    //   if got != want { ... }                     -> no call in condition; bail.
+    //   if got != want { ... }                     -> FUT is the call bound to `got` above.
     //   if foo() != 5 { ... }                       -> FUT is `foo`.
     //   if err := f(x); err != nil { ... }         -> FUT is `f`.
-    let call_node = match first_callable_inside(cond_node) {
+    // exposed-bugs-v1 (TRDD-1VQ21MO3): the idiomatic Go test binds the result in the
+    // `if` initializer (`if got := Add(1, 2); got != 3 { t.Errorf(..) }`,
+    // `if _, err := Parse(x); err != nil { t.Fatal(err) }`), leaving no call in the
+    // condition itself. Only the condition was searched, so a plain `testing` file
+    // written this way gave zero functions. The initializer is the fallback; a call
+    // inside the condition still wins.
+    // A call bound on the previous line (`got := f(..)` then `if got != want`) is the
+    // last fallback (go_call_bound_before_if).
+    let call_node = match first_callable_inside(cond_node)
+        .or_else(|| {
+            if_node
+                .child_by_field_name("initializer")
+                .and_then(first_callable_inside)
+        })
+        .or_else(|| go_call_bound_before_if(if_node, cond_node, source))
+    {
         Some(c) => c,
         None => return false,
     };
@@ -1491,6 +1506,73 @@ fn try_extract_go_if_t_assertion(
         confidence: Confidence::Medium,
     });
     true
+}
+
+/// exposed-bugs-v1 (TRDD-1VQ21MO3): the common table-driven Go shape binds the call on
+/// its own line and the `if` only compares the bound variables:
+/// `got := Add(2, 2)` / `handler, ps, _ := tree.getValue(p, nil)` followed by
+/// `if got != 4 { t.Errorf(..) }`. Heuristic: for each variable of the condition in turn,
+/// take the nearest preceding statement of the same block that binds it to a call.
+fn go_call_bound_before_if<'a>(
+    if_node: &Node<'a>,
+    cond: Node<'a>,
+    source: &[u8],
+) -> Option<Node<'a>> {
+    let mut wanted: Vec<String> = Vec::new();
+    collect_go_identifiers(cond, source, &mut wanted);
+    // A bare `if err != nil { t.Fatal(err) }` after `f, err := os.Open(p)` checks a SETUP
+    // call, not the function under test: do not trace error variables.
+    wanted.retain(|w| w != "err" && w != "error");
+    // The expected side (`want := build()`) is not under test either: it is traced only
+    // when nothing else in the condition leads to a call.
+    wanted.sort_by_key(|w| {
+        let w = w.to_ascii_lowercase();
+        w.starts_with("want") || w.starts_with("expect")
+    });
+    wanted
+        .iter()
+        .find_map(|name| go_call_binding(if_node, name, source))
+}
+
+/// The call on the right-hand side of the nearest statement before `if_node`, in the same
+/// block, that binds `name` to a call.
+fn go_call_binding<'a>(if_node: &Node<'a>, name: &str, source: &[u8]) -> Option<Node<'a>> {
+    let mut prev = if_node.prev_named_sibling();
+    while let Some(stmt) = prev {
+        if matches!(
+            stmt.kind(),
+            "short_var_declaration" | "assignment_statement"
+        ) {
+            if let (Some(left), Some(right)) = (
+                stmt.child_by_field_name("left"),
+                stmt.child_by_field_name("right"),
+            ) {
+                let mut bound: Vec<String> = Vec::new();
+                collect_go_identifiers(left, source, &mut bound);
+                if bound.iter().any(|b| b == name) {
+                    if let Some(call) = first_callable_inside(right) {
+                        return Some(call);
+                    }
+                }
+            }
+        }
+        prev = stmt.prev_named_sibling();
+    }
+    None
+}
+
+/// Every `identifier` (not `_`) under `node`, in source order.
+fn collect_go_identifiers(node: Node, source: &[u8], out: &mut Vec<String>) {
+    if node.kind() == "identifier" {
+        let text = get_node_text(node, source);
+        if text != "_" {
+            out.push(text.to_string());
+        }
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        collect_go_identifiers(child, source, out);
+    }
 }
 
 /// Returns true if any `call_expression` under `node` calls a Go testing

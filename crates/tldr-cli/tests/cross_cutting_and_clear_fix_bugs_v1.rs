@@ -100,8 +100,8 @@
 //! silently RETURNED when the clone was missing (a run counted them as passed), and
 //! they ran the `target/release/tldr` binary, which a debug test run does not build.
 //! Each now builds a small inline fixture in a temp folder and runs the binary cargo
-//! built for this test run. Two tests stay `#[ignore]`d: one needs an upstream clone
-//! and one shows a product bug. Both fail, never pass silently, when run anyway.
+//! built for this test run. No test is `#[ignore]`d: the Go `specs` test and the Java
+//! `reaching-defs` test (TRDD-1VQ21MO3) now pass on inline fixtures.
 
 use std::fs;
 use std::path::Path;
@@ -131,15 +131,6 @@ fn write(dir: &Path, rel: &str, content: &str) -> String {
     fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
     fs::write(&path, content).expect("write fixture");
     path.display().to_string()
-}
-
-/// Precondition of an `#[ignore]`d test: the upstream checkout must exist. A missing
-/// checkout is a FAILURE, never a silent pass.
-fn require_checkout(path: &str) {
-    assert!(
-        Path::new(path).exists(),
-        "needs a clone of the upstream repository: {path} is missing"
-    );
 }
 
 // ============================================================================
@@ -268,10 +259,12 @@ fn p18_r2_swift_impact_heapify_targets_real_definition_only() {
         "Sources/HeapModule/Heap+UnsafeHandle.swift",
         SWIFT_HEAP,
     );
+    // Own test file (not the shared SWIFT_HEAP_TESTS): a test method calls `_heapify`
+    // on a Heap, so a wrong "definition in the test file" location can really arise.
     write(
         d.path(),
         "Tests/HeapTests/HeapTests.swift",
-        SWIFT_HEAP_TESTS,
+        "import XCTest\n\nfinal class HeapTests: XCTestCase {\n    func testHeapify() {\n        var h = Heap()\n        h._heapify(3)\n        XCTAssertTrue(true)\n    }\n}\n",
     );
     let repo = d.path().display().to_string();
     let (rc, out) = run_tldr(&["impact", "_heapify", &repo, "--format", "json"]);
@@ -620,7 +613,6 @@ fn p18_nonreg_lua_explain_m_open_still_18_callers() {
 
 // 2. Java reaching-defs (P14.AGG14-12 control): no `owners` definite FP.
 #[test]
-#[ignore = "exposes a product bug: reaching-defs reports the field read `this.owners.find(..)` as definite-uninitialized on a small java fixture (see the TRDD-2U7D9PNS report); the original test passed only against the spring-petclinic clone"]
 fn p18_nonreg_java_reaching_defs_no_field_definite_fp() {
     let d = TempDir::new().expect("tempdir");
     let file = write(d.path(), "OwnerController.java", OWNER_CONTROLLER_JAVA);
@@ -742,15 +734,18 @@ fn p18_nonreg_java_importers_owner() {
     );
 }
 
-// 7. Go specs non-regression: --from-tests still populates function_name. No small
-//    fixture reproduced a go test file that yields specs (a plain `testing` test
-//    gave zero functions), so this stays an audit against the upstream clone.
+// 7. Go specs non-regression: --from-tests still populates function_name. The inline
+//    fixture is a plain `testing` file whose calls sit in the `if` initializer; before
+//    exposed-bugs-v1 (TRDD-1VQ21MO3) such a file gave zero functions.
 #[test]
-#[ignore = "needs a clone of julienschmidt/httprouter at /tmp/repos/go-httprouter"]
 fn p18_nonreg_go_specs_from_tests() {
-    let file = "/tmp/repos/go-httprouter/tree_test.go";
-    require_checkout(file);
-    let (rc, out) = run_tldr(&["specs", "--from-tests", file, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let file = write(
+        d.path(),
+        "tree_test.go",
+        "package httprouter\n\nimport \"testing\"\n\nfunc TestTreeAddAndGet(t *testing.T) {\n\tif got := lookup(\"/hi\"); got != nil {\n\t\tt.Errorf(\"lookup(/hi) = %v, want nil\", got)\n\t}\n}\n\nfunc TestTreeParse(t *testing.T) {\n\tif _, err := parse(\"/a/:b\"); err != nil {\n\t\tt.Fatal(err)\n\t}\n}\n",
+    );
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr specs rc != 0");
     let v = parse_json(&out);
     let funcs = v["functions"].as_array().cloned().unwrap_or_default();
