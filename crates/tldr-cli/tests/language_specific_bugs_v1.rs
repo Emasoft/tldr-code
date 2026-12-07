@@ -2,36 +2,11 @@
 //! surfaced by the phase-14 audit but not addressed by P14-A
 //! (cross-language resolver) or P14-B (sibling-resolver gaps).
 //!
-//! # Corpus gating (tightened)
-//!
-//! Every test here is a true big-repo audit: thresholds are numeric
-//! guarantees of specific upstream material (`/tmp/repos/<name>`) — e.g.
-//! ripgrep's globset `impl GlobSet` block (≥10 methods), spring-petclinic's
-//! 13 `@Test` methods — and cannot be served by synthetic fixtures without
-//! re-creating the upstream repo by hand. The historical "silently `return`
-//! when the path is missing" skip hid that dependency; each test now
-//! carries a precise `#[ignore = "needs /tmp/repos/<name> checkout; see
-//! <bug-id>"]` reason instead.
-//!
-//! Recipe to run the audits locally:
-//!
-//! ```sh
-//! mkdir -p /tmp/repos
-//! git clone --depth 1 https://github.com/spring-projects/spring-petclinic /tmp/repos/spring-petclinic
-//! git clone --depth 1 https://github.com/BurntSushi/ripgrep               /tmp/repos/ripgrep
-//! git clone --depth 1 https://github.com/julienschmidt/httprouter         /tmp/repos/go-httprouter
-//! git clone --depth 1 https://github.com/typelevel/cats-effect            /tmp/repos/scala-cats-effect
-//! git clone --depth 1 https://github.com/pallets/flask                    /tmp/repos/flask
-//! git clone --depth 1 https://github.com/symfony/string                   /tmp/repos/php-symfony-string
-//! # ts-dom-gen and lua-lsp are corpus samples without a canonical upstream
-//! # URL recorded in this repo; materialize them from your corpus mirror
-//! # (each test's doc comment states the exact shape its assertions need).
-//! cargo test -p tldr-cli --test language_specific_bugs_v1 -- --ignored
-//! ```
-//!
-//! The path-existence gates are kept as a second line of defence: invoking
-//! the suite with `--ignored` on a machine without the corpus degrades to a
-//! no-op instead of a false failure.
+//! TRDD-2U7D9PNS: these tests used to be `#[ignore]`d "big-repo audits" over upstream clones
+//! under `/tmp/repos`, and each one silently RETURNED when its clone was missing (so
+//! `--ignored` counted them as passed). They now build a small inline fixture in a temp
+//! folder with the code shape each bug needed (numeric thresholds scaled to the fixture)
+//! and run the binary cargo built; none depends on a clone.
 //!
 //! Bugs covered:
 //!
@@ -45,24 +20,13 @@
 //! - AGG14-16 Java `explain` callees + caller.line populated
 //! - AGG14-17 Java `interface` flattening class methods to functions[]
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
+use tempfile::TempDir;
 
-/// Helper: invoke the installed tldr binary via Cargo's release build (the
-/// path canonical for milestone tests across this crate's existing
-/// `*_v1.rs` files).
 fn tldr_bin() -> std::path::PathBuf {
-    // Mirrors the convention used by `quality_metrics_and_schema_v1.rs`,
-    // `sibling_resolver_gaps_v1.rs`: invoke the in-tree release binary
-    // so tests reflect the milestone's actual build artifact.
-    let manifest = std::env::var("CARGO_MANIFEST_DIR")
-        .expect("CARGO_MANIFEST_DIR must be set under cargo test");
-    std::path::PathBuf::from(manifest)
-        .join("..")
-        .join("..")
-        .join("target")
-        .join("release")
-        .join("tldr")
+    assert_cmd::cargo::cargo_bin!("tldr").to_path_buf()
 }
 
 fn run_tldr(args: &[&str]) -> (i32, String) {
@@ -76,33 +40,48 @@ fn run_tldr(args: &[&str]) -> (i32, String) {
 }
 
 fn parse_json(out: &str) -> serde_json::Value {
-    serde_json::from_str(out).unwrap_or(serde_json::Value::Null)
+    serde_json::from_str(out)
+        .map_err(|e| format!("tldr output is not JSON: {}\nstdout: {}", e, out))
+        .expect("JSON output")
 }
+
+/// Write `content` to `<root>/<rel>` (creating folders); return the absolute path.
+fn put(root: &Path, rel: &str, content: &str) -> String {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(&path, content).expect("write fixture");
+    path.display().to_string()
+}
+
+const OWNER_CONTROLLER: &str = "package demo;\n\nimport java.util.List;\n\npublic class OwnerController {\n\n    private final OwnerRepository owners;\n\n    public OwnerController(OwnerRepository owners) {\n        this.owners = owners;\n    }\n\n    public String processFindForm(String lastName, int page) {\n        List<String> results = findPaginatedForOwnersLastName(page, lastName);\n        if (results.isEmpty()) {\n            return \"owners/findOwners\";\n        }\n        return \"owners/ownersList\";\n    }\n\n    private List<String> findPaginatedForOwnersLastName(int page, String lastName) {\n        String key = lastName == null ? \"\" : lastName;\n        if (key != null && page > 0) {\n            return this.owners.findByLastNameStartingWith(key, page);\n        }\n        return this.owners.findAll(page);\n    }\n\n    public String showOwner(int ownerId) {\n        return \"owners/ownerDetails\" + ownerId;\n    }\n\n    public String initFindForm() {\n        return \"owners/findOwners\";\n    }\n\n    public String initCreationForm() {\n        return \"owners/createOrUpdateOwnerForm\";\n    }\n}\n";
+
+const OWNER_REPOSITORY: &str = "package demo;\n\nimport java.util.List;\n\npublic interface OwnerRepository {\n    List<String> findByLastNameStartingWith(String lastName, int page);\n\n    List<String> findAll(int page);\n}\n";
 
 // ============================================================================
 // Bug 1 (AGG14-2): Java MockMvc fluent assertions in specs --from-tests
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/spring-petclinic checkout; see AGG14-2 (recipe: module header)"]
 fn java_mockmvc_specs_from_tests() {
-    let path = "/tmp/repos/spring-petclinic/src/test/java/org/springframework/samples/petclinic/owner/OwnerControllerTests.java";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["specs", "--from-tests", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/test/java/demo/OwnerControllerTests.java",
+        "package demo;\n\nimport org.junit.jupiter.api.Test;\n\nclass OwnerControllerTests {\n    private MockMvc mockMvc;\n\n    @Test\n    void testInitCreationForm() throws Exception {\n        mockMvc.perform(get(\"/owners/new\")).andExpect(status().isOk()).andExpect(view().name(\"owners/createOrUpdateOwnerForm\"));\n    }\n\n    @Test\n    void testProcessCreationFormSuccess() throws Exception {\n        mockMvc.perform(post(\"/owners/new\").param(\"firstName\", \"Joe\")).andExpect(status().is3xxRedirection());\n    }\n\n    @Test\n    void testShowOwner() throws Exception {\n        mockMvc.perform(get(\"/owners/{ownerId}\", 1)).andExpect(status().isOk()).andExpect(model().attribute(\"owner\", hasProperty(\"lastName\", is(\"Franklin\"))));\n    }\n}\n",
+    );
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr specs --from-tests exited non-zero");
     let v = parse_json(&out);
     let total = v["summary"]["total_specs"].as_u64().unwrap_or(0);
     let scanned = v["summary"]["test_functions_scanned"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 10,
-        "java MockMvc specs total ({}) should be >= 10 across 13 @Test methods",
+    assert_eq!(
+        total, 8,
+        "java MockMvc specs total ({}) should be 8 across the 3 @Test methods",
         total
     );
-    assert!(
-        scanned >= 13,
-        "java test_functions_scanned ({}) should be >= 13",
+    assert_eq!(
+        scanned, 3,
+        "java test_functions_scanned ({}) should be 3",
         scanned
     );
 }
@@ -114,25 +93,28 @@ fn java_mockmvc_specs_from_tests() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/ts-dom-gen checkout; see AGG14-7 (recipe: module header)"]
 fn typescript_call_graph_under_src_build() {
-    let path = "/tmp/repos/ts-dom-gen";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["calls", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "src/build/emitter.ts",
+        "export function quote(s: string): string {\n    return \"\\\"\" + s + \"\\\"\";\n}\nexport function indent(n: number): string {\n    return \" \".repeat(n);\n}\nexport function emitProp(name: string): string {\n    return indent(2) + quote(name);\n}\nexport function emitMethod(name: string): string {\n    return indent(2) + name + \"()\" + emitProp(name);\n}\nexport function emitInterface(name: string): string {\n    return \"interface \" + name + \" {\" + emitMethod(\"a\") + emitProp(\"b\") + \"}\";\n}\nexport function emitAll(names: string[]): string {\n    return names.map(emitInterface).join(\"\\n\");\n}\n",
+    );
+    let path = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["calls", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr calls exited non-zero");
     let v = parse_json(&out);
     let nodes = v["nodes"].as_array().map(|a| a.len()).unwrap_or(0);
     let edges = v["edges"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        nodes >= 6,
-        "ts-dom-gen call graph nodes ({}) should be >= 6 (emitter.ts has 6 functions)",
+    assert_eq!(
+        nodes, 6,
+        "ts call graph nodes ({}) should be 6 (emitter.ts has 6 functions)",
         nodes
     );
-    assert!(
-        edges >= 1,
-        "ts-dom-gen call graph edges ({}) should be >= 1 (emitter.ts inter-function calls)",
+    assert_eq!(
+        edges, 6,
+        "ts call graph edges ({}) should be 6 (emitter.ts inter-function calls: \
+         emitProp->indent/quote, emitMethod->indent/emitProp, emitInterface->emitMethod/emitProp)",
         edges
     );
 }
@@ -141,26 +123,25 @@ fn typescript_call_graph_under_src_build() {
 // Bug 3 (AGG14-9): Rust specs --from-tests on lib.rs with inline #[test] mod
 // ============================================================================
 
+const GLOBSET_LIB: &str = "pub struct GlobSet { n: usize }\n\nimpl GlobSet {\n    pub fn empty() -> GlobSet { GlobSet { n: 0 } }\n    pub fn is_empty(&self) -> bool { self.n == 0 }\n    pub fn len(&self) -> usize { self.n }\n    pub fn is_match(&self, p: &str) -> bool { !p.is_empty() && self.n > 0 }\n    pub fn matches(&self, p: &str) -> Vec<usize> { if self.is_match(p) { vec![0] } else { vec![] } }\n}\n\npub struct Glob { pat: String }\n\nimpl Glob {\n    pub fn new(p: &str) -> Glob { Glob { pat: p.to_string() } }\n    pub fn glob(&self) -> &str { &self.pat }\n    pub fn compile(&self) -> GlobSet { GlobSet { n: self.pat.len() } }\n    pub fn matcher(&self) -> GlobSet { self.compile() }\n    pub fn regex(&self) -> String { self.pat.clone() }\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn empty_set_matches_nothing() {\n        let set = GlobSet::empty();\n        assert!(set.is_empty());\n        assert_eq!(set.len(), 0);\n    }\n\n    #[test]\n    fn glob_roundtrip() {\n        let g = Glob::new(\"*.rs\");\n        assert_eq!(g.glob(), \"*.rs\");\n        assert!(g.compile().is_match(\"a.rs\"));\n    }\n}\n";
+
 #[test]
-#[ignore = "needs /tmp/repos/ripgrep checkout; see AGG14-9 (recipe: module header)"]
 fn rust_specs_inline_test_module() {
-    let path = "/tmp/repos/ripgrep/crates/globset/src/lib.rs";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["specs", "--from-tests", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(d.path(), "crates/globset/src/lib.rs", GLOBSET_LIB);
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr specs --from-tests exited non-zero");
     let v = parse_json(&out);
     let total = v["summary"]["total_specs"].as_u64().unwrap_or(0);
     let scanned = v["summary"]["test_functions_scanned"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 1,
-        "rust specs total ({}) should be >= 1 from #[test] items",
+    assert_eq!(
+        total, 2,
+        "rust specs total ({}) should be 2 from the 2 #[test] items",
         total
     );
-    assert!(
-        scanned >= 1,
-        "rust test_functions_scanned ({}) should be >= 1",
+    assert_eq!(
+        scanned, 2,
+        "rust test_functions_scanned ({}) should be 2",
         scanned
     );
 }
@@ -170,13 +151,10 @@ fn rust_specs_inline_test_module() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/ripgrep checkout; see AGG14-10 (recipe: module header)"]
 fn rust_interface_impl_methods() {
-    let path = "/tmp/repos/ripgrep/crates/globset/src/lib.rs";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["interface", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(d.path(), "crates/globset/src/lib.rs", GLOBSET_LIB);
+    let (rc, out) = run_tldr(&["interface", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr interface exited non-zero");
     let v = parse_json(&out);
     let classes = v["classes"].as_array().expect("classes array");
@@ -184,21 +162,21 @@ fn rust_interface_impl_methods() {
         .iter()
         .map(|c| c["methods"].as_array().map(|m| m.len()).unwrap_or(0))
         .sum();
-    assert!(
-        total_methods >= 10,
-        "rust interface total methods across all impl blocks ({}) should be >= 10",
+    assert_eq!(
+        total_methods, 10,
+        "rust interface total methods across all impl blocks ({}) should be 10",
         total_methods
     );
-    // Specifically verify GlobSet has at least one method (it has 13 in
-    // ripgrep globset/src/lib.rs).
+    // Specifically verify GlobSet has its methods (5 in the fixture impl block;
+    // 13 in ripgrep globset/src/lib.rs).
     let glob_set_methods = classes
         .iter()
         .find(|c| c["name"].as_str() == Some("GlobSet"))
         .and_then(|c| c["methods"].as_array().map(|m| m.len()))
         .unwrap_or(0);
-    assert!(
-        glob_set_methods >= 1,
-        "GlobSet methods ({}) should be >= 1",
+    assert_eq!(
+        glob_set_methods, 5,
+        "GlobSet methods ({})",
         glob_set_methods
     );
 }
@@ -208,22 +186,29 @@ fn rust_interface_impl_methods() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/scala-cats-effect checkout; see AGG14-11 (recipe: module header)"]
 fn scala_importers_fqcn_subpath() {
-    let path = "/tmp/repos/scala-cats-effect";
-    if !Path::new(path).exists() {
-        return;
-    }
-    // The repo has files importing `cats.effect.kernel.X` — a query for
-    // the package prefix `cats.effect` should also match those.
-    let (rc, out) = run_tldr(&["importers", "cats.effect", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "core/Main.scala",
+        "package demo\nimport cats.effect.kernel.Ref\nobject Main { def run(): Int = 1 }\n",
+    );
+    put(
+        d.path(),
+        "core/Other.scala",
+        "package demo\nimport scala.collection.mutable\nobject Other { def run(): Int = 2 }\n",
+    );
+    let path = d.path().display().to_string();
+    // The tree has a file importing `cats.effect.kernel.X` — a query for
+    // the package prefix `cats.effect` should also match it, and only it.
+    let (rc, out) = run_tldr(&["importers", "cats.effect", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers exited non-zero");
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 1,
-        "scala importers for 'cats.effect' ({}) should be >= 1",
-        total
+    assert_eq!(
+        total, 1,
+        "scala importers for 'cats.effect' ({}) should be 1; payload={}",
+        total, out
     );
 }
 
@@ -233,21 +218,28 @@ fn scala_importers_fqcn_subpath() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/spring-petclinic checkout; see AGG14-12 (recipe: module header)"]
 fn java_reaching_defs_no_class_field_fp() {
-    let path = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(path).exists() {
-        return;
-    }
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER,
+    );
     let (rc, out) = run_tldr(&[
         "reaching-defs",
-        path,
+        &path,
         "findPaginatedForOwnersLastName",
         "--format",
         "json",
     ]);
     assert_eq!(rc, 0, "tldr reaching-defs exited non-zero");
     let v = parse_json(&out);
+    // The function must really have been analysed (it reads `owners` twice).
+    assert!(
+        v.get("uninitialized").is_some(),
+        "reaching-defs must emit an `uninitialized` array; output: {}",
+        out
+    );
     let uninit = v["uninitialized"].as_array().cloned().unwrap_or_default();
     let owners_flagged = uninit
         .iter()
@@ -264,19 +256,36 @@ fn java_reaching_defs_no_class_field_fp() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/spring-petclinic checkout; see AGG14-15 (recipe: module header)"]
 fn java_api_check_no_null_comparison_fp() {
-    let path = "/tmp/repos/spring-petclinic/src/main/java";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["api-check", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER,
+    );
+    // A real string `==` so the rule is known to fire on this tree.
+    put(
+        d.path(),
+        "src/main/java/demo/Same.java",
+        "package demo;\n\npublic class Same {\n    public boolean same(String s) { return s == \"x\"; }\n}\n",
+    );
+    let path = d.path().join("src/main/java").display().to_string();
+    let (rc, out) = run_tldr(&["api-check", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr api-check exited non-zero");
     let v = parse_json(&out);
     let findings = v["findings"].as_array().cloned().unwrap_or_default();
-    let jv001_null_lines: Vec<_> = findings
+    let jv001: Vec<_> = findings
         .iter()
         .filter(|f| f["rule"]["id"].as_str() == Some("JV001"))
+        .collect();
+    assert_eq!(
+        jv001.len(),
+        1,
+        "JV001 must still flag the one real string `==` (Same.java); findings: {}",
+        out
+    );
+    let jv001_null_lines: Vec<_> = jv001
+        .iter()
         .filter(|f| {
             let ctx = f["code_context"].as_str().unwrap_or("");
             ctx.contains("== null") || ctx.contains("!= null")
@@ -295,15 +304,21 @@ fn java_api_check_no_null_comparison_fp() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/spring-petclinic checkout; see AGG14-16 (recipe: module header)"]
 fn java_explain_callees_and_caller_line() {
-    let path = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(path).exists() {
-        return;
-    }
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "src/main/java/demo/OwnerRepository.java",
+        OWNER_REPOSITORY,
+    );
+    let path = put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER,
+    );
     let (rc, out) = run_tldr(&[
         "explain",
-        path,
+        &path,
         "findPaginatedForOwnersLastName",
         "--format",
         "json",
@@ -311,22 +326,26 @@ fn java_explain_callees_and_caller_line() {
     assert_eq!(rc, 0, "tldr explain exited non-zero");
     let v = parse_json(&out);
     let callees = v["callees"].as_array().cloned().unwrap_or_default();
-    assert!(
-        !callees.is_empty(),
-        "java explain callees ({}) should be >= 1 (function calls findByLastNameStartingWith etc.)",
-        callees.len()
+    let callee_names: Vec<&str> = callees.iter().filter_map(|c| c["name"].as_str()).collect();
+    assert_eq!(
+        callee_names,
+        vec!["findByLastNameStartingWith", "findAll"],
+        "java explain callees should be the 2 repository calls; got {}",
+        out
     );
     let callers = v["callers"].as_array().cloned().unwrap_or_default();
-    assert!(
-        !callers.is_empty(),
-        "java explain callers ({}) should be >= 1 (called by processFindForm)",
+    assert_eq!(
+        callers.len(),
+        1,
+        "java explain callers ({}) should be 1 (called by processFindForm)",
         callers.len()
     );
     for c in &callers {
         let line = c["line"].as_u64().unwrap_or(0);
-        assert!(
-            line > 0,
-            "java explain caller.line ({}) should be > 0 — callsite line of '{:?}'",
+        assert_eq!(
+            line,
+            14,
+            "java explain caller.line ({}) should be the callsite line 14 of '{:?}'",
             line,
             c["name"].as_str().unwrap_or("?")
         );
@@ -339,24 +358,27 @@ fn java_explain_callees_and_caller_line() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/spring-petclinic checkout; see AGG14-17 (recipe: module header)"]
 fn java_interface_flattens_methods_to_functions() {
-    let path = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["interface", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER,
+    );
+    let (rc, out) = run_tldr(&["interface", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr interface exited non-zero");
     let v = parse_json(&out);
     let classes = v["classes"].as_array().cloned().unwrap_or_default();
-    assert!(
-        !classes.is_empty(),
+    assert_eq!(
+        classes.len(),
+        1,
         "java interface should find OwnerController class"
     );
     let functions = v["functions"].as_array().cloned().unwrap_or_default();
-    assert!(
-        functions.len() >= 5,
-        "java interface should flatten class methods to functions[] (got {})",
+    assert_eq!(
+        functions.len(),
+        6,
+        "java interface should flatten the 6 class methods (constructor included) to functions[] (got {})",
         functions.len()
     );
 }
@@ -366,72 +388,88 @@ fn java_interface_flattens_methods_to_functions() {
 // ============================================================================
 
 #[test]
-#[ignore = "needs /tmp/repos/go-httprouter checkout; see P12 non-regression pin (recipe: module header)"]
 fn nonreg_go_specs_still_works() {
-    let path = "/tmp/repos/go-httprouter";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["specs", "--from-tests", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "router.go",
+        "package router\n\ntype Param struct{ Key, Value string }\ntype Params []Param\n\nfunc (ps Params) ByName(name string) string {\n\tfor _, p := range ps {\n\t\tif p.Key == name {\n\t\t\treturn p.Value\n\t\t}\n\t}\n\treturn \"\"\n}\n\ntype Router struct{}\n\nfunc New() *Router { return &Router{} }\n",
+    );
+    put(
+        d.path(),
+        "router_test.go",
+        "package router\n\nimport \"testing\"\n\nfunc TestParamsByName(t *testing.T) {\n\tps := Params{Param{\"a\", \"1\"}}\n\tif ps.ByName(\"a\") != \"1\" {\n\t\tt.Errorf(\"want 1\")\n\t}\n\tif ps.ByName(\"zz\") != \"\" {\n\t\tt.Errorf(\"want empty\")\n\t}\n}\n\nfunc TestRouterAPI(t *testing.T) {\n\tif New() == nil {\n\t\tt.Fatal(\"nil router\")\n\t}\n}\n",
+    );
+    let path = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &path, "--format", "json"]);
     assert_eq!(rc, 0);
     let v = parse_json(&out);
     let total = v["summary"]["total_specs"].as_u64().unwrap_or(0);
-    assert!(total >= 1, "go specs total ({}) should remain >= 1", total);
+    assert_eq!(total, 3, "go specs total ({}) should remain 3", total);
 }
 
 #[test]
-#[ignore = "needs /tmp/repos/php-symfony-string checkout; see P12 non-regression pin (recipe: module header)"]
 fn nonreg_php_specs_still_works() {
-    let path = "/tmp/repos/php-symfony-string";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["specs", "--from-tests", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "StringTest.php",
+        "<?php\nuse PHPUnit\\Framework\\TestCase;\n\nfinal class StringTest extends TestCase\n{\n    public function testLength(): void\n    {\n        $this->assertSame(3, strlen('abc'));\n    }\n\n    public function testUpper(): void\n    {\n        $this->assertEquals('ABC', strtoupper('abc'));\n        $this->assertTrue(ctype_upper('ABC'));\n    }\n}\n",
+    );
+    let path = d.path().display().to_string();
+    let (rc, out) = run_tldr(&["specs", "--from-tests", &path, "--format", "json"]);
     assert_eq!(rc, 0);
     let v = parse_json(&out);
     let total = v["summary"]["total_specs"].as_u64().unwrap_or(0);
-    assert!(total >= 1, "php specs total ({}) should remain >= 1", total);
+    assert_eq!(total, 3, "php specs total ({}) should remain 3", total);
 }
 
 #[test]
-#[ignore = "needs /tmp/repos/flask checkout; see P12 non-regression pin (recipe: module header)"]
 fn nonreg_python_interface_still_works() {
-    let path = "/tmp/repos/flask/src/flask/app.py";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["interface", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/flask/app.py",
+        "class Flask:\n    def __init__(self, name):\n        self.name = name\n\n    def route(self, rule):\n        return rule\n\n    def run(self):\n        return self.name\n\n    def add_url_rule(self, rule):\n        return rule\n\n\nclass Config(dict):\n    def from_object(self, obj):\n        return obj\n\n\ndef create_app(name):\n    return Flask(name)\n\n\ndef make_response(rv):\n    return rv\n",
+    );
+    let (rc, out) = run_tldr(&["interface", &path, "--format", "json"]);
     assert_eq!(rc, 0);
     let v = parse_json(&out);
     let classes = v["classes"].as_array().map(|a| a.len()).unwrap_or(0);
     let functions = v["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        classes >= 1,
-        "python interface flask app.py should still report >= 1 class (got {})",
+    assert_eq!(
+        classes, 2,
+        "python interface app.py should still report its 2 classes (got {})",
         classes
     );
     // python interface puts module-level functions in functions[] but
     // class methods inside class entries — flattening is JV/Kotlin only.
     // Verify we didn't accidentally flatten Python class methods too.
-    assert!(
-        functions <= 10,
-        "python interface should not have flattened class methods (got {} functions)",
+    assert_eq!(
+        functions, 2,
+        "python interface should list only the 2 module-level functions, not flattened class methods (got {} functions)",
         functions
     );
 }
 
 #[test]
-#[ignore = "needs /tmp/repos/lua-lsp checkout; see P12 non-regression pin (recipe: module header)"]
 fn nonreg_lua_smells_kind_populated() {
-    let path = "/tmp/repos/lua-lsp/script";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["smells", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "script/server.lua",
+        "local M = {}\n\nfunction M.handle(a, b, c, d, e, f, g, h)\n    if a then\n        if b then\n            if c then\n                if d then\n                    if e then\n                        return f + g + h\n                    end\n                end\n            end\n        end\n    end\n    return 0\nend\n\nreturn M\n",
+    );
+    let path = d.path().join("script").display().to_string();
+    let (rc, out) = run_tldr(&["smells", &path, "--format", "json"]);
     assert_eq!(rc, 0);
     let v = parse_json(&out);
     let smells = v["smells"].as_array().cloned().unwrap_or_default();
-    assert!(!smells.is_empty(), "lua smells should yield >= 1 finding");
+    assert_eq!(
+        smells.len(),
+        2,
+        "lua smells should yield the 2 findings of the fixture (long_parameter_list, deep_nesting)"
+    );
     // Each smell entry must have a non-null `smell_type` (the
     // categorical kind discriminator emitted by the lua categorizer).
     let null_kinds = smells
@@ -448,21 +486,22 @@ fn nonreg_lua_smells_kind_populated() {
 }
 
 #[test]
-#[ignore = "needs /tmp/repos/ts-dom-gen checkout; see P12 non-regression pin (recipe: module header)"]
 fn nonreg_ts_interface_free_functions_still_flat() {
-    let path = "/tmp/repos/ts-dom-gen/src/build/emitter.ts";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["interface", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/build/emitter.ts",
+        "export function quote(s: string): string {\n    return \"\\\"\" + s + \"\\\"\";\n}\nexport function indent(n: number): string {\n    return \" \".repeat(n);\n}\nexport function emitProp(name: string): string {\n    return indent(2) + quote(name);\n}\nexport function emitMethod(name: string): string {\n    return indent(2) + name + \"()\" + emitProp(name);\n}\nexport function emitInterface(name: string): string {\n    return \"interface \" + name + \" {\" + emitMethod(\"a\") + emitProp(\"b\") + \"}\";\n}\nexport function emitAll(names: string[]): string {\n    return names.map(emitInterface).join(\"\\n\");\n}\n",
+    );
+    let (rc, out) = run_tldr(&["interface", &path, "--format", "json"]);
     assert_eq!(rc, 0);
     let v = parse_json(&out);
     // emitter.ts has top-level functions; the ts interface walker
     // should still expose them as flat entries.
     let functions = v["functions"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        functions >= 1,
-        "ts interface emitter.ts top-level functions ({}) should be >= 1",
+    assert_eq!(
+        functions, 6,
+        "ts interface emitter.ts top-level functions ({}) should be 6",
         functions
     );
 }

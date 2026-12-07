@@ -43,22 +43,18 @@
 //!      mirroring the per-language gate already in
 //!      `crates/tldr-core/src/callgraph/scanner.rs`.
 //!
-//! Per `no-synthetic-fixtures-v1`: every test gates on real-repo
-//! presence (`/tmp/repos/<repo>`) and uses numeric thresholds the
-//! canonical real-repo material guarantees.
+//! TRDD-2U7D9PNS: these tests used to read upstream clones under `/tmp/repos` and
+//! silently RETURNED (or panicked) when a clone was missing. They now build a small
+//! inline fixture in a temp folder with the code shape each bug needed, and run the
+//! binary cargo built; none depends on a clone.
 
+use std::fs;
 use std::path::Path;
 use std::process::Command;
+use tempfile::TempDir;
 
 fn tldr_bin() -> std::path::PathBuf {
-    let manifest = std::env::var("CARGO_MANIFEST_DIR")
-        .expect("CARGO_MANIFEST_DIR must be set under cargo test");
-    std::path::PathBuf::from(manifest)
-        .join("..")
-        .join("..")
-        .join("target")
-        .join("release")
-        .join("tldr")
+    assert_cmd::cargo::cargo_bin!("tldr").to_path_buf()
 }
 
 fn run_tldr(args: &[&str]) -> (i32, String) {
@@ -72,7 +68,108 @@ fn run_tldr(args: &[&str]) -> (i32, String) {
 }
 
 fn parse_json(out: &str) -> serde_json::Value {
-    serde_json::from_str(out).unwrap_or(serde_json::Value::Null)
+    serde_json::from_str(out)
+        .map_err(|e| format!("tldr output is not JSON: {}\nstdout: {}", e, out))
+        .expect("JSON output")
+}
+
+/// Write `content` to `<root>/<rel>` (creating folders).
+fn put(root: &Path, rel: &str, content: &str) {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(&path, content).expect("write fixture");
+}
+
+/// Absolute path of `<root>/<rel>` as a string.
+fn at(root: &Path, rel: &str) -> String {
+    root.join(rel).display().to_string()
+}
+
+/// One folder per language, each with the smallest code that gives every command the
+/// tests below call a NON-EMPTY answer (a smell, a TODO debt item, an API finding):
+///   - `cpp/`      tinyxml2.h next to tinyxml2.cpp (sibling-aware `.h` -> cpp)
+///   - `java/`     `demo.owner.Owner` imported by `OwnerController`, plus `A.java`
+///   - `scala/`    one wildcard import (`import cats._`), six `cats.effect.kernel` imports
+///   - `py/ rs/ ts/`  an 8/9-parameter function, a TODO, and one API-rule hit each
+///   - `tsb/`      authored TS source under `src/build/`
+///   - `clones/*`  two identical files with two near-identical functions each
+fn fixture() -> TempDir {
+    let d = TempDir::new().expect("tempdir");
+    let r = d.path();
+    put(
+        r,
+        "cpp/tinyxml2.h",
+        "#pragma once\nnamespace tinyxml2 {\nclass XMLDocument {\npublic:\n    int Parse(const char* xml);\n    void Clear();\n};\nclass XMLElement {\npublic:\n    const char* Name() const;\n};\n}\n",
+    );
+    put(
+        r,
+        "cpp/tinyxml2.cpp",
+        "#include \"tinyxml2.h\"\nnamespace tinyxml2 {\nint XMLDocument::Parse(const char* xml) { return xml ? 1 : 0; }\nvoid XMLDocument::Clear() {}\nconst char* XMLElement::Name() const { return \"x\"; }\n}\n",
+    );
+    put(
+        r,
+        "java/demo/owner/Owner.java",
+        "package demo.owner;\n\npublic class Owner {\n    private String name;\n    public String getName() { return name; }\n}\n",
+    );
+    put(
+        r,
+        "java/demo/owner/OwnerController.java",
+        "package demo.owner;\n\nimport demo.owner.Owner;\nimport java.util.List;\n\npublic class OwnerController {\n    public String show(Owner o) { return o.getName(); }\n}\n",
+    );
+    put(
+        r,
+        "java/demo/A.java",
+        "package demo;\n\n// TODO: remove\npublic class A {\n    public boolean same(String s) { return s == \"x\"; }\n    public int f(int a, int b, int c, int d, int e, int f2, int g, int h) { return a; }\n}\n",
+    );
+    put(
+        r,
+        "scala/a/Main.scala",
+        "package a\nimport cats._\nobject Main { def run(): Int = 1 }\n",
+    );
+    for i in 1..=6 {
+        put(
+            r,
+            &format!("scala/b/K{i}.scala"),
+            &format!(
+                "package b\nimport cats.effect.kernel.Ref\nobject K{i} {{ def run(): Int = {i} }}\n"
+            ),
+        );
+    }
+    put(
+        r,
+        "scala/A.scala",
+        "package demo\n// TODO: remove\nobject A {\n  def f(a: Int, b: Int, c: Int, d: Int, e: Int, f2: Int, g: Int, h: Int): Int = a\n}\n",
+    );
+    put(
+        r,
+        "py/app.py",
+        "import requests\n\n# TODO: remove this hack\ndef f(a, b, c, d, e, f2, g, h, i):\n    if a:\n        return b\n    return None\n\ndef fetch(url):\n    return requests.get(url)\n",
+    );
+    put(
+        r,
+        "rs/lib.rs",
+        "// TODO: tidy up\nuse std::sync::Mutex;\npub fn f(a: i32, b: i32, c: i32, d: i32, e: i32, f: i32, g: i32, h: i32, m: &Mutex<i32>) -> i32 {\n    let g2 = m.lock().unwrap();\n    *g2 + a + b + c + d + e + f + g + h\n}\n",
+    );
+    put(
+        r,
+        "ts/a.ts",
+        "// TODO: remove\nexport function f(a: number, b: number, c: number, d: number, e: number, f2: number, g: number, h: number): number {\n    if (a == b) { return 1; }\n    return a;\n}\n",
+    );
+    put(
+        r,
+        "tsb/src/build/emitter.ts",
+        "export function emit(x: number): string {\n    return String(x);\n}\nexport function helper(): number {\n    return 1;\n}\n",
+    );
+    let py_dup = "def total_a(items):\n    result = 0\n    for item in items:\n        if item > 0:\n            result = result + item * 2\n    return result\n\n\ndef total_b(values):\n    acc = 0\n    for value in values:\n        if value > 0:\n            acc = acc + value * 2\n    return acc\n";
+    put(r, "clones/py/dup.py", py_dup);
+    put(r, "clones/py/dup2.py", py_dup);
+    let rs_dup = "pub fn total_a(items: &[i32]) -> i32 {\n    let mut result = 0;\n    for item in items {\n        if *item > 0 {\n            result = result + item * 2;\n        }\n    }\n    result\n}\n\npub fn total_b(values: &[i32]) -> i32 {\n    let mut acc = 0;\n    for value in values {\n        if *value > 0 {\n            acc = acc + value * 2;\n        }\n    }\n    acc\n}\n";
+    put(r, "clones/rs/dup.rs", rs_dup);
+    put(r, "clones/rs/dup2.rs", rs_dup);
+    let sc_dup = "object Dup {\n  def totalA(items: List[Int]): Int = {\n    var result = 0\n    for (item <- items) {\n      if (item > 0) {\n        result = result + item * 2\n      }\n    }\n    result\n  }\n\n  def totalB(values: List[Int]): Int = {\n    var acc = 0\n    for (value <- values) {\n      if (value > 0) {\n        acc = acc + value * 2\n      }\n    }\n    acc\n  }\n}\n";
+    put(r, "clones/scala/Dup.scala", sc_dup);
+    put(r, "clones/scala/Dup2.scala", sc_dup);
+    d
 }
 
 // ============================================================================
@@ -87,11 +184,9 @@ fn parse_json(out: &str) -> serde_json::Value {
 /// regression.
 #[test]
 fn cpp_h_sibling_resolves_to_cpp_with_classes() {
-    let file = "/tmp/repos/cpp-tinyxml2/tinyxml2.h";
-    if !Path::new(file).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["extract", file, "--format", "json"]);
+    let d = fixture();
+    let file = at(d.path(), "cpp/tinyxml2.h");
+    let (rc, out) = run_tldr(&["extract", &file, "--format", "json"]);
     assert_eq!(rc, 0, "tldr extract rc != 0; stdout={}", out);
     let v = parse_json(&out);
     assert_eq!(
@@ -103,9 +198,9 @@ fn cpp_h_sibling_resolves_to_cpp_with_classes() {
         v["language"]
     );
     let classes = v["classes"].as_array().map(|a| a.len()).unwrap_or(0);
-    assert!(
-        classes >= 1,
-        "tinyxml2.h must extract ≥ 1 class (XMLDocument et al.); got {}",
+    assert_eq!(
+        classes, 2,
+        "tinyxml2.h must extract its 2 classes (XMLDocument, XMLElement); got {}",
         classes
     );
 }
@@ -121,22 +216,27 @@ fn cpp_h_sibling_resolves_to_cpp_with_classes() {
 /// pairing.
 #[test]
 fn java_importers_bare_class_name_resolves() {
-    let repo = "/tmp/repos/spring-petclinic";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["importers", "Owner", repo, "--format", "json"]);
+    let d = fixture();
+    let repo = at(d.path(), "java");
+    let (rc, out) = run_tldr(&["importers", "Owner", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 1,
-        "java importers Owner must resolve ≥ 1 file via last-segment \
-         match (the FQN import is `org.springframework.samples.petclinic.\
-         owner.Owner`, target query is `Owner`); pre-fix returned 0 \
-         because P14-C's prefix-bidirectional rule did not cover this \
-         case. Got total={}",
+    assert_eq!(
+        total, 1,
+        "java importers Owner must resolve the 1 importing file via last-segment \
+         match (the FQN import is `demo.owner.Owner`, target query is `Owner`); \
+         pre-fix returned 0 because P14-C's prefix-bidirectional rule did not \
+         cover this case. Got total={}",
         total
+    );
+    assert!(
+        v["importers"][0]["file"]
+            .as_str()
+            .unwrap_or("")
+            .ends_with("OwnerController.java"),
+        "the importer must be OwnerController.java; payload={}",
+        out
     );
 }
 
@@ -145,23 +245,15 @@ fn java_importers_bare_class_name_resolves() {
 /// path.
 #[test]
 fn java_importers_fqn_still_resolves() {
-    let repo = "/tmp/repos/spring-petclinic";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&[
-        "importers",
-        "org.springframework.samples.petclinic.owner.Owner",
-        repo,
-        "--format",
-        "json",
-    ]);
+    let d = fixture();
+    let repo = at(d.path(), "java");
+    let (rc, out) = run_tldr(&["importers", "demo.owner.Owner", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 1,
-        "java importers FQN must resolve ≥ 1 (P14-C prefix rule); got {}",
+    assert_eq!(
+        total, 1,
+        "java importers FQN must resolve the 1 importing file (P14-C prefix rule); got {}",
         total
     );
 }
@@ -184,21 +276,28 @@ fn java_importers_fqn_still_resolves() {
 /// invariant we now pin is the corrected one.
 #[test]
 fn scala_importers_cats_effect_io_resolves() {
-    let repo = "/tmp/repos/scala-cats-effect";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["importers", "cats.effect.IO", repo, "--format", "json"]);
+    let d = fixture();
+    let repo = at(d.path(), "scala");
+    let (rc, out) = run_tldr(&["importers", "cats.effect.IO", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(u64::MAX);
     assert_eq!(
         total, 0,
-        "scala importers cats.effect.IO must resolve to 0: no source file \
-         in cats-effect contains `import cats.effect.IO` (verified via \
-         `grep -rE '^import cats.effect.IO' /tmp/repos/scala-cats-effect/`); \
-         got total={}, payload={}",
+        "scala importers cats.effect.IO must resolve to 0: no scala source file \
+         in the fixture contains `import cats.effect.IO` (only the wildcard \
+         `import cats._` in scala/a/Main.scala); got total={}, payload={}",
         total, out
+    );
+    // Control on the same tree: the scan did see the files (an empty tree would
+    // also give 0), and the wildcard file is in it.
+    let (rc, out) = run_tldr(&["importers", "cats.effect.kernel", &repo, "--format", "json"]);
+    assert_eq!(rc, 0, "tldr importers rc != 0; stdout={}", out);
+    assert_eq!(
+        parse_json(&out)["total"].as_u64().unwrap_or(0),
+        6,
+        "the same scala tree must still report the 6 kernel importers; payload={}",
+        out
     );
 }
 
@@ -206,17 +305,15 @@ fn scala_importers_cats_effect_io_resolves() {
 /// resolve to the canonical 6 hits documented in P14-C.
 #[test]
 fn scala_importers_cats_effect_kernel_resolves() {
-    let repo = "/tmp/repos/scala-cats-effect";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["importers", "cats.effect.kernel", repo, "--format", "json"]);
+    let d = fixture();
+    let repo = at(d.path(), "scala");
+    let (rc, out) = run_tldr(&["importers", "cats.effect.kernel", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr importers rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let total = v["total"].as_u64().unwrap_or(0);
-    assert!(
-        total >= 6,
-        "scala importers cats.effect.kernel must resolve ≥ 6 files \
+    assert_eq!(
+        total, 6,
+        "scala importers cats.effect.kernel must resolve exactly 6 files \
          (P14-C documented count); got {}",
         total
     );
@@ -234,19 +331,28 @@ fn scala_importers_cats_effect_kernel_resolves() {
 /// well-meaning future change doesn't add a phantom `patterns[]` key.
 #[test]
 fn patterns_schema_no_top_level_patterns_key_across_langs() {
+    let d = fixture();
     let cases = [
-        ("/tmp/repos/scala-cats-effect", "scala"),
-        ("/tmp/repos/spring-petclinic", "java"),
-        ("/tmp/repos/flask", "python"),
-        ("/tmp/repos/ripgrep", "rust"),
+        ("scala", "scala", 8u64),
+        ("java", "java", 3u64),
+        ("py", "python", 1u64),
+        ("rs", "rust", 1u64),
     ];
-    for (repo, lang) in cases {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["patterns", repo, "--format", "json"]);
+    for (dir, lang, files) in cases {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["patterns", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr patterns rc != 0; stdout={}", lang, out);
         let v = parse_json(&out);
+        // The fixture must really have been analysed (an empty report has no
+        // top-level `patterns` key either).
+        assert_eq!(
+            v["metadata"]["files_analyzed"].as_u64(),
+            Some(files),
+            "{}: patterns must analyse the {} fixture files; output: {}",
+            lang,
+            files,
+            v
+        );
         // Canonical contract: top-level `patterns` key is NOT present.
         assert!(
             v.get("patterns").is_none(),
@@ -283,19 +389,19 @@ fn patterns_schema_no_top_level_patterns_key_across_langs() {
 /// across the board (rust/java/python/ts/scala).
 #[test]
 fn smells_top_level_total_mirrors_summary_across_langs() {
+    let d = fixture();
+    // (folder, language, smells the fixture holds). Java is a lower bound: the
+    // fixture's java method is listed twice by `smells` (see the TRDD report).
     let repos = [
-        ("/tmp/repos/ripgrep", "rust"),
-        ("/tmp/repos/spring-petclinic", "java"),
-        ("/tmp/repos/flask", "python"),
-        ("/tmp/repos/ts-dom-gen", "typescript"),
-        ("/tmp/repos/scala-cats-effect", "scala"),
-        ("/tmp/repos/cpp-tinyxml2", "cpp"),
+        ("rs", "rust", 2u64),
+        ("java", "java", 2u64),
+        ("py", "python", 1u64),
+        ("ts", "typescript", 1u64),
+        ("scala", "scala", 1u64),
     ];
-    for (repo, lang) in repos {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["smells", repo, "--format", "json"]);
+    for (dir, lang, smells) in repos {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["smells", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr smells rc != 0", lang);
         let v = parse_json(&out);
         let top = v["total_smells"].as_u64();
@@ -313,6 +419,18 @@ fn smells_top_level_total_mirrors_summary_across_langs() {
              `summary.total_smells` ({:?})",
             lang, top, nested
         );
+        // The fixture must really hold smells: a report with 0 would mirror 0.
+        if lang == "java" {
+            assert!(
+                top.unwrap_or(0) >= smells,
+                "{}: expected ≥ {} smells, got {:?}",
+                lang,
+                smells,
+                top
+            );
+        } else {
+            assert_eq!(top, Some(smells), "{}: smell count", lang);
+        }
     }
 }
 
@@ -320,17 +438,17 @@ fn smells_top_level_total_mirrors_summary_across_langs() {
 /// `summary.total_minutes` across langs.
 #[test]
 fn debt_top_level_minutes_mirrors_summary_across_langs() {
+    let d = fixture();
+    // (folder, language, minutes): long_param_list 15 + todo_comment 10 (+ docs).
     let repos = [
-        ("/tmp/repos/ripgrep", "rust"),
-        ("/tmp/repos/spring-petclinic", "java"),
-        ("/tmp/repos/flask", "python"),
-        ("/tmp/repos/scala-cats-effect", "scala"),
+        ("rs", "rust", 25u64),
+        ("java", "java", 25u64),
+        ("py", "python", 45u64),
+        ("scala", "scala", 10u64),
     ];
-    for (repo, lang) in repos {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["debt", repo, "--format", "json"]);
+    for (dir, lang, minutes) in repos {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["debt", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr debt rc != 0", lang);
         let v = parse_json(&out);
         let top = v["total_minutes"].as_u64();
@@ -345,22 +463,22 @@ fn debt_top_level_minutes_mirrors_summary_across_langs() {
             "{}: debt top-level `total_minutes` must equal nested",
             lang
         );
+        assert_eq!(top, Some(minutes), "{}: fixture debt minutes", lang);
     }
 }
 
 /// **loc top-level total_files mirror** — must equal `summary.total_files`.
 #[test]
 fn loc_top_level_files_mirrors_summary_across_langs() {
+    let d = fixture();
     let repos = [
-        ("/tmp/repos/ripgrep", "rust"),
-        ("/tmp/repos/spring-petclinic", "java"),
-        ("/tmp/repos/flask", "python"),
+        ("rs", "rust", 1u64),
+        ("java", "java", 3u64),
+        ("py", "python", 1u64),
     ];
-    for (repo, lang) in repos {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["loc", repo, "--format", "json"]);
+    for (dir, lang, files) in repos {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["loc", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr loc rc != 0", lang);
         let v = parse_json(&out);
         let top = v["total_files"].as_u64();
@@ -375,6 +493,7 @@ fn loc_top_level_files_mirrors_summary_across_langs() {
             "{}: loc top-level `total_files` must equal nested",
             lang
         );
+        assert_eq!(top, Some(files), "{}: fixture file count", lang);
     }
 }
 
@@ -382,16 +501,13 @@ fn loc_top_level_files_mirrors_summary_across_langs() {
 /// `summary.total_findings`.
 #[test]
 fn api_check_top_level_findings_mirrors_summary_across_langs() {
-    let repos = [
-        ("/tmp/repos/flask", "python"),
-        ("/tmp/repos/spring-petclinic", "java"),
-        ("/tmp/repos/ts-dom-gen", "typescript"),
-    ];
-    for (repo, lang) in repos {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["api-check", repo, "--format", "json"]);
+    let d = fixture();
+    // One rule hit per fixture: PY001 requests.get without timeout, JV001 string
+    // `==`, TS001 loose equality.
+    let repos = [("py", "python"), ("java", "java"), ("ts", "typescript")];
+    for (dir, lang) in repos {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["api-check", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr api-check rc != 0", lang);
         let v = parse_json(&out);
         let top = v["total_findings"].as_u64();
@@ -406,6 +522,7 @@ fn api_check_top_level_findings_mirrors_summary_across_langs() {
             "{}: api-check top-level `total_findings` must equal nested",
             lang
         );
+        assert_eq!(top, Some(1), "{}: fixture api-check findings", lang);
     }
 }
 
@@ -413,16 +530,15 @@ fn api_check_top_level_findings_mirrors_summary_across_langs() {
 /// `stats.clones_found` (clones uses `stats` instead of `summary`).
 #[test]
 fn clones_top_level_total_mirrors_stats_across_langs() {
+    let d = fixture();
     let repos = [
-        ("/tmp/repos/ripgrep", "rust"),
-        ("/tmp/repos/flask", "python"),
-        ("/tmp/repos/scala-cats-effect", "scala"),
+        ("clones/rs", "rust"),
+        ("clones/py", "python"),
+        ("clones/scala", "scala"),
     ];
-    for (repo, lang) in repos {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["clones", repo, "--format", "json"]);
+    for (dir, lang) in repos {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["clones", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr clones rc != 0", lang);
         let v = parse_json(&out);
         let top = v["total_clones"].as_u64();
@@ -439,6 +555,8 @@ fn clones_top_level_total_mirrors_stats_across_langs() {
              `stats.clones_found`",
             lang
         );
+        // Two identical files with two near-identical functions: 4 Type-1 pairs.
+        assert_eq!(top, Some(4), "{}: fixture clone pairs", lang);
     }
 }
 
@@ -454,23 +572,20 @@ fn clones_top_level_total_mirrors_stats_across_langs() {
 /// JS/TS lang hint that preserves `build`/`dist`/`out`/`bin`/`obj`.
 #[test]
 fn ts_dead_walks_into_src_build_dir() {
-    let repo = "/tmp/repos/ts-dom-gen";
-    if !Path::new(repo).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["dead", repo, "--format", "json"]);
+    let d = fixture();
+    let repo = at(d.path(), "tsb");
+    let (rc, out) = run_tldr(&["dead", &repo, "--format", "json"]);
     assert_eq!(rc, 0, "tldr dead rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let analyzed = v["functions_analyzed"].as_u64().unwrap_or(0);
     let total = v["total_functions"].as_u64().unwrap_or(0);
-    assert!(
-        analyzed >= 1,
-        "ts dead must analyze ≥ 1 function (entire authored surface \
+    assert_eq!(
+        analyzed, 2,
+        "ts dead must analyze the 2 functions of src/build/emitter.ts (entire authored surface \
          lives at src/build/emitter.ts; pre-fix the walker silently \
          skipped src/build/, returning functions_analyzed: 0). Got \
          analyzed={}, total={}",
-        analyzed,
-        total
+        analyzed, total
     );
     assert_eq!(
         analyzed, total,
@@ -485,17 +600,15 @@ fn ts_dead_walks_into_src_build_dir() {
 /// behaviour for directories that don't need it.
 #[test]
 fn ts_dead_non_build_path_unaffected() {
-    let path = "/tmp/repos/ts-dom-gen/src/build/emitter.ts";
-    if !Path::new(path).exists() {
-        return;
-    }
-    let (rc, out) = run_tldr(&["dead", path, "--format", "json"]);
+    let d = fixture();
+    let path = at(d.path(), "tsb/src/build/emitter.ts");
+    let (rc, out) = run_tldr(&["dead", &path, "--format", "json"]);
     assert_eq!(rc, 0, "tldr dead rc != 0; stdout={}", out);
     let v = parse_json(&out);
     let analyzed = v["functions_analyzed"].as_u64().unwrap_or(0);
-    assert!(
-        analyzed >= 1,
-        "ts dead on a single file must still analyze ≥ 1 function; got {}",
+    assert_eq!(
+        analyzed, 2,
+        "ts dead on a single file must still analyze its 2 functions; got {}",
         analyzed
     );
 }
@@ -504,31 +617,42 @@ fn ts_dead_non_build_path_unaffected() {
 // Cross-language non-regression for Bug 5: dead still works on non-JS/TS
 // ============================================================================
 
-/// **dead non-regression: rust/python/java** — the JS/TS-only walker
-/// hint must not affect other languages. ripgrep / flask / petclinic
-/// must still produce ≥ 1 analyzed function.
+/// hint must not affect other languages. The rust / python / java fixtures
+/// (ripgrep / flask / petclinic in the original audit) must still produce
+/// their analyzed functions (≥ 1 analyzed function each).
+/// must still produce their analyzed functions.
 #[test]
 fn dead_other_langs_unaffected_by_walker_hint() {
+    let d = fixture();
+    // `dead` lists each java method twice (bare and `Class.method`), so the java
+    // count is a lower bound: 4 methods in the fixture.
     let cases = [
-        ("/tmp/repos/ripgrep", "rust", 100u64),
-        ("/tmp/repos/flask", "python", 50u64),
-        ("/tmp/repos/spring-petclinic", "java", 50u64),
+        ("rs", "rust", 1u64),
+        ("py", "python", 2u64),
+        ("java", "java", 4u64),
     ];
-    for (repo, lang, min_funcs) in cases {
-        if !Path::new(repo).exists() {
-            continue;
-        }
-        let (rc, out) = run_tldr(&["dead", repo, "--format", "json"]);
+    for (dir, lang, min_funcs) in cases {
+        let repo = at(d.path(), dir);
+        let (rc, out) = run_tldr(&["dead", &repo, "--format", "json"]);
         assert_eq!(rc, 0, "{}: tldr dead rc != 0", lang);
         let v = parse_json(&out);
         let analyzed = v["functions_analyzed"].as_u64().unwrap_or(0);
-        assert!(
-            analyzed >= min_funcs,
-            "{}: dead must analyze ≥ {} functions (lang-hint must not \
-             shrink the walker for non-JS/TS langs); got {}",
-            lang,
-            min_funcs,
-            analyzed
-        );
+        if lang == "java" {
+            assert!(
+                analyzed >= min_funcs,
+                "{}: dead must analyze ≥ {} functions (lang-hint must not \
+                 shrink the walker for non-JS/TS langs); got {}",
+                lang,
+                min_funcs,
+                analyzed
+            );
+        } else {
+            assert_eq!(
+                analyzed, min_funcs,
+                "{}: dead must analyze exactly {} functions (lang-hint must not \
+                 shrink the walker for non-JS/TS langs); got {}",
+                lang, min_funcs, analyzed
+            );
+        }
     }
 }

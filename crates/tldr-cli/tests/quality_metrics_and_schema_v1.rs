@@ -1,18 +1,10 @@
 //! quality-metrics-and-schema-v1 — regression tests for the P13.AGG13
 //! (round C) milestone.
 //!
-//! Test gating, two kinds:
-//!
-//! - **AGG13-17 is HERMETIC**: it generates its per-language fixtures in a
-//!   tempdir and has no external dependency. It used to iterate real repos
-//!   under `/tmp/repos/<repo>` and FAIL whenever none was checked out (the
-//!   `tested >= 1` assertion) — a spurious failure on every machine without
-//!   the corpus.
-//! - All other tests use real repos under `/tmp/repos/<repo>` and gate on
-//!   existence so they're skipped silently when the corpus isn't checked
-//!   out (per the no-synthetic-fixtures-v1 strategy). These are true
-//!   big-repo audits: their assertions are calibrated to specific upstream
-//!   material and cannot be served by synthetic fixtures.
+//! TRDD-2U7D9PNS: AGG13-17 was already hermetic (tempdir fixtures). The other tests used
+//! to read upstream clones under `/tmp/repos/<repo>` and silently RETURNED when a clone
+//! was missing; they now build a small inline fixture in a temp folder with the code shape
+//! each bug needed (numeric thresholds scaled to the fixture) and run the binary cargo built.
 //!
 //! Bugs covered (8 total — 6 implemented, 2 already-fixed and only
 //! pinned with regression tests):
@@ -88,35 +80,47 @@
 
 use assert_cmd::Command;
 use serde_json::Value;
+use std::fs;
 use std::path::Path;
+use tempfile::TempDir;
 
 fn tldr_cmd() -> Command {
     Command::new(assert_cmd::cargo::cargo_bin!("tldr"))
 }
 
-/// Skip helper: returns true and prints a notice when `path` doesn't
-/// exist. Tests gate on real-repo presence per no-synthetic-fixtures-v1.
-fn skip_if_missing(path: &str) -> bool {
-    if !Path::new(path).exists() {
-        eprintln!("[skip] {} not present", path);
-        return true;
-    }
-    false
+/// Write `content` to `<root>/<rel>` (creating folders); return the absolute path.
+fn put(root: &Path, rel: &str, content: &str) -> String {
+    let path = root.join(rel);
+    fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+    fs::write(&path, content).expect("write fixture");
+    path.display().to_string()
 }
 
 fn run_json(args: &[&str]) -> Value {
     let out = tldr_cmd().args(args).output().expect("spawn tldr");
     let stdout = String::from_utf8_lossy(&out.stdout);
-    serde_json::from_str(&stdout).unwrap_or_else(|e| {
-        panic!(
-            "parse JSON for `tldr {}`: {}\nstdout: {}\nstderr: {}",
-            args.join(" "),
-            e,
-            stdout,
-            String::from_utf8_lossy(&out.stderr)
-        )
-    })
+    serde_json::from_str(&stdout)
+        .map_err(|e| {
+            format!(
+                "parse JSON for `tldr {}`: {}\nstdout: {}\nstderr: {}",
+                args.join(" "),
+                e,
+                stdout,
+                String::from_utf8_lossy(&out.stderr)
+            )
+        })
+        .expect("JSON output")
 }
+
+const OWNER_JAVA: &str = "package demo;\n\npublic class Owner {\n    private Integer id;\n    private String lastName;\n\n    public Integer getId() { return id; }\n    public void setId(Integer id) { this.id = id; }\n    public String getLastName() { return lastName; }\n}\n";
+
+const OWNER_CONTROLLER_JAVA: &str = "package demo;\n\nimport java.util.List;\nimport org.springframework.data.domain.PageRequest;\nimport org.springframework.data.domain.Sort;\n\npublic class OwnerController {\n    private final OwnerRepository owners;\n\n    public OwnerController(OwnerRepository owners) {\n        this.owners = owners;\n    }\n\n    public String findPaginatedForOwnersLastName(Owner owner, int page) {\n        int pageSize = 5;\n        Sort sort = Sort.by(\"lastName\");\n        PageRequest pageable = PageRequest.of(page - 1, pageSize, sort);\n        owner.setId(page);\n        String last = owner.getLastName();\n        Integer id = owner.getId();\n        List<Owner> found = owners.findByLastNameStartingWith(last, pageable);\n        return found.isEmpty() ? \"none\" : \"list\" + id;\n    }\n}\n";
+
+const VISIT_CONTROLLER_JAVA: &str = "package demo;\n\nimport java.util.Map;\n\npublic class VisitController {\n    private final OwnerRepository owners;\n\n    public VisitController(OwnerRepository owners) {\n        this.owners = owners;\n    }\n\n    public String initNewVisitForm(Map<String, Object> model, int petId) {\n        model.put(\"petId\", petId);\n        String view = \"pets/createOrUpdateVisitForm\";\n        if (petId < 0) {\n            view = \"error\";\n        }\n        return view;\n    }\n\n    public String processNewVisitForm(Map<String, Object> model, int petId, boolean hasErrors) {\n        if (hasErrors) {\n            return \"pets/createOrUpdateVisitForm\";\n        }\n        model.put(\"saved\", petId);\n        return \"redirect:/owners/{ownerId}\";\n    }\n}\n";
+
+/// OCaml module in the shape of opamStd.ml: record-pattern lets (`n2 == 0`: no
+/// distinct operands) next to ordinary lets.
+const OPAM_STD_ML: &str = "let node_id { id; _ } = id\nlet node_name { name; _ } = name\nlet node_kind { kind; _ } = kind\nlet fatal msg = failwith msg\nlet add a b = a + b\nlet sub a b = a - b\nlet scale k x = k * x + 1\nlet both a b = (a, b)\nlet print_all xs = List.iter print_endline xs\nlet double x = x + x\n";
 
 // =============================================================================
 // AGG13-6: Java coupling resolves parameter-typed object method calls
@@ -130,12 +134,14 @@ fn run_json(args: &[&str]) -> Value {
 /// verdict: low`.
 #[test]
 fn agg13_6_java_coupling_finds_param_typed_calls() {
-    let owner_ctrl = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    let owner = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/Owner.java";
-    if skip_if_missing(owner_ctrl) || skip_if_missing(owner) {
-        return;
-    }
-    let report = run_json(&["coupling", owner_ctrl, owner, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let owner_ctrl = put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER_JAVA,
+    );
+    let owner = put(d.path(), "src/main/java/demo/Owner.java", OWNER_JAVA);
+    let report = run_json(&["coupling", &owner_ctrl, &owner, "--format", "json"]);
     let total = report["total_calls"].as_u64().unwrap_or(0);
     assert!(
         total >= 3,
@@ -146,14 +152,16 @@ fn agg13_6_java_coupling_finds_param_typed_calls() {
     let calls = report["a_to_b"]["calls"]
         .as_array()
         .expect("a_to_b.calls array");
-    let owner_methods: Vec<&str> = calls
+    let mut owner_methods: Vec<&str> = calls
         .iter()
         .filter_map(|c| c["callee"].as_str())
         .filter(|s| s.starts_with("Owner."))
         .collect();
-    assert!(
-        !owner_methods.is_empty(),
-        "expected at least one `Owner.<method>` callee, got: {:?}",
+    owner_methods.sort_unstable();
+    assert_eq!(
+        owner_methods,
+        vec!["Owner.getId", "Owner.getLastName", "Owner.setId"],
+        "expected the 3 `Owner.<method>` callees, got: {:?}",
         calls
     );
 }
@@ -170,18 +178,23 @@ fn agg13_6_java_coupling_finds_param_typed_calls() {
 /// the dice 3 times to catch any reintroduced cache race.
 #[test]
 fn agg13_8_java_dice_tokens2_consistent_across_calls() {
-    let a = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    let b = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/VisitController.java";
-    if skip_if_missing(a) || skip_if_missing(b) {
-        return;
-    }
+    let d = TempDir::new().expect("tempdir");
+    let a = put(
+        d.path(),
+        "owner/OwnerController.java",
+        OWNER_CONTROLLER_JAVA,
+    );
+    let b = put(
+        d.path(),
+        "owner/VisitController.java",
+        VISIT_CONTROLLER_JAVA,
+    );
     let mut tokens2_seen = Vec::new();
     for _ in 0..3 {
-        let report = run_json(&["dice", a, b, "--format", "json"]);
+        let report = run_json(&["dice", &a, &b, "--format", "json"]);
         let t2 = report["tokens2_count"].as_u64().unwrap_or(0);
-        // VisitController.java is ~104 LOC; expect tokens2 at least
-        // in the low hundreds. A value < 50 indicates the
-        // pre-fix tokens2=4 corruption.
+        // VisitController.java is ~27 LOC (133 tokens here); a value < 50
+        // indicates the pre-fix tokens2=4 corruption.
         assert!(
             t2 >= 100,
             "tokens2_count={} suggests cache-race corruption; report: {report}",
@@ -198,6 +211,10 @@ fn agg13_8_java_dice_tokens2_consistent_across_calls() {
             tokens2_seen
         );
     }
+    assert_eq!(
+        first, 133,
+        "tokens2_count of the fixture VisitController.java"
+    );
 }
 
 // =============================================================================
@@ -212,18 +229,16 @@ fn agg13_8_java_dice_tokens2_consistent_across_calls() {
 /// difficulty value.
 #[test]
 fn agg13_9_ocaml_halstead_no_difficulty_sentinel() {
-    let path = "/tmp/repos/ocaml-dune/vendor/opam/src/core/opamStd.ml";
-    if skip_if_missing(path) {
-        return;
-    }
-    let report = run_json(&["halstead", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(d.path(), "vendor/opam/src/core/opamStd.ml", OPAM_STD_ML);
+    let report = run_json(&["halstead", &path, "--format", "json"]);
     let funcs = report["functions"].as_array().expect("functions array");
-    assert!(
-        funcs.len() >= 50,
-        "expected >= 50 functions in opamStd.ml, got {}",
+    assert_eq!(
+        funcs.len(),
+        10,
+        "expected the 10 functions of the fixture opamStd.ml, got {}",
         funcs.len()
     );
-
     let sentinel_count = funcs
         .iter()
         .filter(|f| {
@@ -238,7 +253,6 @@ fn agg13_9_ocaml_halstead_no_difficulty_sentinel() {
         "expected 0 functions hitting the difficulty=1000.0 sentinel, got {}",
         sentinel_count
     );
-
     // n2=0 functions should now report a low, meaningful difficulty
     // (the "operator-only" component n1/2). At least one such
     // function MUST exist in opamStd.ml (record-pattern lets are
@@ -274,12 +288,31 @@ fn agg13_9_ocaml_halstead_no_difficulty_sentinel() {
 /// "identical".
 #[test]
 fn agg13_11_ocaml_diff_ml_vs_mli_reports_changes() {
-    let ml = "/tmp/repos/ocaml-dune/vendor/opam/src/format/opamFile.ml";
-    let mli = "/tmp/repos/ocaml-dune/vendor/opam/src/format/opamFile.mli";
-    if skip_if_missing(ml) || skip_if_missing(mli) {
-        return;
+    let d = TempDir::new().expect("tempdir");
+    // 12 let bindings in the .ml, 12 `val` declarations in the .mli.
+    let names = [
+        "read",
+        "write",
+        "exists",
+        "to_string",
+        "of_string",
+        "fatal",
+        "load",
+        "save",
+        "parse",
+        "print",
+        "check",
+        "close",
+    ];
+    let mut ml = String::new();
+    let mut mli = String::new();
+    for n in names {
+        ml.push_str(&format!("let {n} x = x\n"));
+        mli.push_str(&format!("val {n} : 'a -> 'a\n"));
     }
-    let report = run_json(&["diff", ml, mli, "--format", "json"]);
+    let ml_path = put(d.path(), "vendor/opam/src/format/opamFile.ml", &ml);
+    let mli_path = put(d.path(), "vendor/opam/src/format/opamFile.mli", &mli);
+    let report = run_json(&["diff", &ml_path, &mli_path, "--format", "json"]);
     assert_eq!(report["identical"], false);
     let changes = report["changes"].as_array().expect("changes array");
     // opamFile.ml is ~4061 LOC, opamFile.mli is ~1162 LOC. Pre-fix
@@ -295,6 +328,30 @@ fn agg13_11_ocaml_diff_ml_vs_mli_reports_changes() {
     );
 }
 
+/// The claim of AGG13-11 in its own words: `.mli` declarations pair against
+/// `.ml` `let` bindings. A `val read` and a `let read` are the same function,
+/// so the diff must not report `read` as deleted.
+#[test]
+#[ignore = "product bug: `tldr diff a.ml a.mli` reports every .ml let as `delete` (and tokenises the .mli: inserts for `val`, `:`, `->`, `string`) instead of pairing `val read` with `let read`"]
+fn agg13_11_ocaml_diff_ml_vs_mli_pairs_declarations_with_bindings() {
+    let d = TempDir::new().expect("tempdir");
+    let ml = put(d.path(), "one.ml", "let read path = path\n");
+    let mli = put(d.path(), "one.mli", "val read : string -> string\n");
+    let report = run_json(&["diff", &ml, &mli, "--format", "json"]);
+    let deleted: Vec<&str> = report["changes"]
+        .as_array()
+        .expect("changes array")
+        .iter()
+        .filter(|c| c["change_type"].as_str() == Some("delete"))
+        .filter_map(|c| c["name"].as_str())
+        .collect();
+    assert!(
+        !deleted.contains(&"read"),
+        "`val read` in the .mli must pair with `let read` in the .ml, got deletes {:?}; report: {report}",
+        deleted
+    );
+}
+
 // =============================================================================
 // AGG13-14: references definitions[] is populated for csharp/ocaml/java
 // =============================================================================
@@ -306,15 +363,25 @@ fn agg13_11_ocaml_diff_ml_vs_mli_reports_changes() {
 /// per-language detection for python/ts/js/go/rust.
 #[test]
 fn agg13_14_references_definitions_populated_java() {
-    let root = "/tmp/repos/spring-petclinic/src/main/java";
-    if skip_if_missing(root) {
-        return;
-    }
-    let report = run_json(&["references", "findOwner", root, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "src/main/java/demo/OwnerRepository.java",
+        "package demo;\n\npublic interface OwnerRepository {\n    Owner findOwner(int id);\n}\n",
+    );
+    put(
+        d.path(),
+        "src/main/java/demo/OwnerService.java",
+        "package demo;\n\npublic class OwnerService {\n    private final OwnerRepository repo;\n    public OwnerService(OwnerRepository repo) { this.repo = repo; }\n    public Owner findOwner(int id) {\n        return repo.findOwner(id);\n    }\n    public Owner other(int id) {\n        return findOwner(id);\n    }\n}\n",
+    );
+    let root = d.path().join("src/main/java").display().to_string();
+    let report = run_json(&["references", "findOwner", &root, "--format", "json"]);
     let defs = report["definitions"].as_array().expect("definitions array");
-    assert!(
-        !defs.is_empty(),
-        "expected >= 1 definition for findOwner, got 0\nreport: {report}"
+    assert_eq!(
+        defs.len(),
+        2,
+        "expected the 2 definitions of findOwner (interface + class), got {}\nreport: {report}",
+        defs.len()
     );
     // Schema invariant: every definition recorded under
     // references[] (kind=definition) appears in definitions[] too.
@@ -329,6 +396,11 @@ fn agg13_14_references_definitions_populated_java() {
             Some((f, l))
         })
         .collect();
+    assert_eq!(
+        ref_def_locs.len(),
+        2,
+        "references[] must carry the 2 kind=definition entries; report: {report}"
+    );
     for (f, l) in &ref_def_locs {
         let promoted = defs
             .iter()
@@ -345,46 +417,55 @@ fn agg13_14_references_definitions_populated_java() {
 /// for OCaml; the promotion path supplies the definitions).
 #[test]
 fn agg13_14_references_definitions_populated_ocaml() {
-    let path = "/tmp/repos/ocaml-dune/vendor/opam/src/core/opamStd.ml";
-    if skip_if_missing(path) {
-        return;
-    }
-    let report = run_json(&["references", "fatal", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    let path = put(d.path(), "vendor/opam/src/core/opamStd.ml", OPAM_STD_ML);
+    let report = run_json(&["references", "fatal", &path, "--format", "json"]);
     let defs = report["definitions"].as_array().expect("definitions array");
     let refs = report["references"].as_array().expect("references array");
     let ref_defs: Vec<&Value> = refs
         .iter()
         .filter(|r| r["kind"].as_str() == Some("definition"))
         .collect();
-    if !ref_defs.is_empty() {
-        assert!(
-            !defs.is_empty(),
-            "ocaml: references[] contains kind=definition entries but definitions[] is empty"
-        );
-    }
+    // The original only checked the promotion `if` references[] held a definition;
+    // with this fixture it does, so the check always runs.
+    assert_eq!(ref_defs.len(), 1, "fixture defines `fatal` once: {report}");
+    assert!(
+        !defs.is_empty(),
+        "ocaml: references[] contains kind=definition entries but definitions[] is empty"
+    );
 }
 
 /// Same schema invariant on C# (also has `find_definitions` ->
 /// Ok(None)).
 #[test]
 fn agg13_14_references_definitions_populated_csharp() {
-    let root = "/tmp/repos/csharp-newtonsoft-bson/Src/Newtonsoft.Json.Bson";
-    if skip_if_missing(root) {
-        return;
-    }
-    let report = run_json(&["references", "ReadAsync", root, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "Src/Newtonsoft.Json.Bson/BsonReader.cs",
+        "namespace Demo\n{\n    public class BsonReader\n    {\n        public int Read() { return 1; }\n        public int ReadAsync() { return Read(); }\n        public int Other() { return ReadAsync(); }\n    }\n}\n",
+    );
+    let root = d
+        .path()
+        .join("Src/Newtonsoft.Json.Bson")
+        .display()
+        .to_string();
+    let report = run_json(&["references", "ReadAsync", &root, "--format", "json"]);
     let defs = report["definitions"].as_array().expect("definitions array");
     let refs = report["references"].as_array().expect("references array");
     let ref_defs: Vec<&Value> = refs
         .iter()
         .filter(|r| r["kind"].as_str() == Some("definition"))
         .collect();
-    if !ref_defs.is_empty() {
-        assert!(
-            !defs.is_empty(),
-            "csharp: references[] has kind=definition but definitions[] is empty"
-        );
-    }
+    assert_eq!(
+        ref_defs.len(),
+        1,
+        "fixture defines `ReadAsync` once: {report}"
+    );
+    assert!(
+        !defs.is_empty(),
+        "csharp: references[] has kind=definition but definitions[] is empty"
+    );
 }
 
 // =============================================================================
@@ -398,13 +479,15 @@ fn agg13_14_references_definitions_populated_csharp() {
 /// imported class names + the `name` field of a method invocation.
 #[test]
 fn agg13_15_java_reaching_defs_no_import_or_method_fps() {
-    let path = "/tmp/repos/spring-petclinic/src/main/java/org/springframework/samples/petclinic/owner/OwnerController.java";
-    if skip_if_missing(path) {
-        return;
-    }
+    let d = TempDir::new().expect("tempdir");
+    let path = put(
+        d.path(),
+        "src/main/java/demo/OwnerController.java",
+        OWNER_CONTROLLER_JAVA,
+    );
     let report = run_json(&[
         "reaching-defs",
-        path,
+        &path,
         "findPaginatedForOwnersLastName",
         "--format",
         "json",
@@ -426,6 +509,33 @@ fn agg13_15_java_reaching_defs_no_import_or_method_fps() {
         fps.is_empty(),
         "expected zero false-positive uninitialized flags for imports / method names, got {:?}",
         fps
+    );
+    // Control: the function was really analysed. The same source WITHOUT its
+    // `import` lines makes `Sort` and `PageRequest` show up as uninitialized.
+    let no_imports: String = OWNER_CONTROLLER_JAVA
+        .lines()
+        .filter(|l| !l.starts_with("import "))
+        .map(|l| format!("{l}\n"))
+        .collect();
+    let path2 = put(d.path(), "noimports/OwnerController.java", &no_imports);
+    let report2 = run_json(&[
+        "reaching-defs",
+        &path2,
+        "findPaginatedForOwnersLastName",
+        "--format",
+        "json",
+    ]);
+    let mut flagged: Vec<&str> = report2["uninitialized"]
+        .as_array()
+        .expect("uninitialized array")
+        .iter()
+        .filter_map(|u| u["var"].as_str())
+        .collect();
+    flagged.sort_unstable();
+    assert_eq!(
+        flagged,
+        vec!["PageRequest", "Sort"],
+        "without imports the two types are free names; report: {report2}"
     );
 }
 
@@ -592,7 +702,8 @@ fn agg13_17_smells_summary_populated_multi_lang() {
         );
         let stdout = String::from_utf8_lossy(&out.stdout);
         let report: Value = serde_json::from_str(&stdout)
-            .unwrap_or_else(|e| panic!("{lang}: parse smells JSON: {e}\nstdout: {stdout}"));
+            .map_err(|e| format!("{lang}: parse smells JSON: {e}\nstdout: {stdout}"))
+            .expect("smells JSON");
 
         let summary = &report["summary"];
         assert!(
@@ -633,11 +744,14 @@ fn agg13_17_smells_summary_populated_multi_lang() {
 /// etc.). Pre-fix the audit reported 5 such false positives.
 #[test]
 fn agg13_18_php_patterns_allows_magic_methods() {
-    let path = "/tmp/repos/php-symfony-string";
-    if skip_if_missing(path) {
-        return;
-    }
-    let report = run_json(&["patterns", path, "--format", "json"]);
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "Str.php",
+        "<?php\nclass Str\n{\n    public function __construct(private string $v = '') {}\n\n    public function __invoke(): string { return $this->v; }\n\n    public function __toString(): string { return $this->v; }\n\n    public function upper_case(): string { return strtoupper($this->v); }\n\n    public function lowerCase(): string { return strtolower($this->v); }\n\n    public function trimAll(): string { return trim($this->v); }\n\n    public function _helper(): string { return $this->v; }\n}\n",
+    );
+    let path = d.path().display().to_string();
+    let report = run_json(&["patterns", &path, "--format", "json"]);
     // Post-fix `naming.violations` may be omitted entirely when there
     // are no violations (default-skipped Vec serializer). Pre-fix the
     // array was always present and contained 5 dunder false positives.
@@ -662,6 +776,18 @@ fn agg13_18_php_patterns_allows_magic_methods() {
         dunder_violations.is_empty(),
         "expected zero dunder violations, got {:?}",
         dunder_violations
+    );
+    // The violation list is really computed on this fixture: the two camelCase
+    // methods are flagged, the three magic methods and `_helper` are not.
+    let mut flagged: Vec<&str> = violations
+        .iter()
+        .filter_map(|v| v["name"].as_str())
+        .collect();
+    flagged.sort_unstable();
+    assert_eq!(
+        flagged,
+        vec!["lowerCase", "trimAll"],
+        "violations: {report}"
     );
     // Sanity check: the patterns scan still ran (naming object
     // present with at least the `functions` field). Pre-fix this was
