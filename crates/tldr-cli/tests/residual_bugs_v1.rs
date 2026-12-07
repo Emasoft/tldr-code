@@ -390,11 +390,12 @@ fn patterns_schema_no_top_level_patterns_key_across_langs() {
 #[test]
 fn smells_top_level_total_mirrors_summary_across_langs() {
     let d = fixture();
-    // (folder, language, smells the fixture holds). Java is a lower bound: the
-    // fixture's java method is listed twice by `smells` (see the TRDD report).
+    // (folder, language, smells the fixture holds). Java: long_parameter_list and
+    // primitive_obsession of A.f, lazy_element of Owner and of OwnerController. A.f
+    // used to be listed twice (no-double-count-v1, TRDD-G5J0E86R), which made it 5.
     let repos = [
         ("rs", "rust", 2u64),
-        ("java", "java", 2u64),
+        ("java", "java", 4u64),
         ("py", "python", 1u64),
         ("ts", "typescript", 1u64),
         ("scala", "scala", 1u64),
@@ -420,17 +421,7 @@ fn smells_top_level_total_mirrors_summary_across_langs() {
             lang, top, nested
         );
         // The fixture must really hold smells: a report with 0 would mirror 0.
-        if lang == "java" {
-            assert!(
-                top.unwrap_or(0) >= smells,
-                "{}: expected ≥ {} smells, got {:?}",
-                lang,
-                smells,
-                top
-            );
-        } else {
-            assert_eq!(top, Some(smells), "{}: smell count", lang);
-        }
+        assert_eq!(top, Some(smells), "{}: smell count", lang);
     }
 }
 
@@ -624,8 +615,8 @@ fn ts_dead_non_build_path_unaffected() {
 #[test]
 fn dead_other_langs_unaffected_by_walker_hint() {
     let d = fixture();
-    // `dead` lists each java method twice (bare and `Class.method`), so the java
-    // count is a lower bound: 4 methods in the fixture.
+    // java: Owner.getName, OwnerController.show, A.same, A.f. Each method used to be
+    // counted twice (no-double-count-v1, TRDD-G5J0E86R), which made it 8.
     let cases = [
         ("rs", "rust", 1u64),
         ("py", "python", 2u64),
@@ -637,22 +628,11 @@ fn dead_other_langs_unaffected_by_walker_hint() {
         assert_eq!(rc, 0, "{}: tldr dead rc != 0", lang);
         let v = parse_json(&out);
         let analyzed = v["functions_analyzed"].as_u64().unwrap_or(0);
-        if lang == "java" {
-            assert!(
-                analyzed >= min_funcs,
-                "{}: dead must analyze ≥ {} functions (lang-hint must not \
-                 shrink the walker for non-JS/TS langs); got {}",
-                lang,
-                min_funcs,
-                analyzed
-            );
-        } else {
-            assert_eq!(
-                analyzed, min_funcs,
-                "{}: dead must analyze exactly {} functions (lang-hint must not \
-                 shrink the walker for non-JS/TS langs); got {}",
-                lang, min_funcs, analyzed
-            );
-        }
+        assert_eq!(
+            analyzed, min_funcs,
+            "{}: dead must analyze exactly {} functions (lang-hint must not \
+             shrink the walker for non-JS/TS langs); got {}",
+            lang, min_funcs, analyzed
+        );
     }
 }

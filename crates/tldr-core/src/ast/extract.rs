@@ -266,7 +266,11 @@ pub(crate) fn extract_functions_detailed(
         }
         Language::Go => extract_go_functions_detailed(&root, source, &mut functions),
         Language::Rust => extract_rust_functions_detailed(&root, source, &mut functions),
-        Language::Java => extract_java_functions_detailed(&root, source, &mut functions),
+        // no-double-count-v1 (TRDD-G5J0E86R): Java has no function outside a class. Every
+        // method is listed once, under its own class, by `extract_java_classes_detailed`;
+        // listing it here too made `dead`, `smells` and `health` count it twice (three
+        // times when the class is nested).
+        Language::Java => {}
         Language::C => extract_c_functions_detailed(&root, source, &mut functions),
         Language::Cpp => extract_cpp_functions_detailed(&root, source, &mut functions),
         Language::Ruby => extract_ruby_functions_detailed(&root, source, &mut functions),
@@ -3277,6 +3281,21 @@ fn extract_java_functions_detailed(node: &Node, source: &str, functions: &mut Ve
     let mut cursor = node.walk();
 
     for child in node.children(&mut cursor) {
+        // no-double-count-v1 (TRDD-G5J0E86R): a nested class, interface, enum or record
+        // owns its methods and `extract_java_classes_detailed` lists them under that
+        // type. Descending into it here listed a nested type's methods under the outer
+        // class as well, so every reader that sums class methods counted them twice.
+        // Anonymous classes have no declaration of their own, so their methods stay
+        // with the class around them.
+        if matches!(
+            child.kind(),
+            "class_declaration"
+                | "interface_declaration"
+                | "enum_declaration"
+                | "record_declaration"
+        ) {
+            continue;
+        }
         if child.kind() == "method_declaration" {
             let info = extract_java_function_info(&child, source);
             functions.push(info);
@@ -5783,15 +5802,17 @@ fn extract_csharp_functions_detailed(node: &Node, source: &str, functions: &mut 
                 let info = extract_csharp_function_info(&child, source);
                 functions.push(info);
             }
-            // Skip into class/struct/namespace bodies to find methods
-            "class_declaration"
-            | "struct_declaration"
-            | "namespace_declaration"
-            | "interface_declaration" => {
+            // no-double-count-v1 (TRDD-G5J0E86R): a class, struct or interface owns its
+            // methods; `extract_csharp_classes_detailed` lists them under it (nested types
+            // included). Listing them here too made `dead`, `smells` and `health` count
+            // every method twice, so this walk only looks inside a namespace. What it
+            // still returns is a method outside any listed type (a record, for example).
+            "namespace_declaration" => {
                 if let Some(body) = child.child_by_field_name("body") {
                     extract_csharp_functions_detailed(&body, source, functions);
                 }
             }
+            "class_declaration" | "struct_declaration" | "interface_declaration" => {}
             _ => {
                 extract_csharp_functions_detailed(&child, source, functions);
             }
@@ -5942,6 +5963,13 @@ fn extract_csharp_classes_detailed(node: &Node, source: &str, classes: &mut Vec<
             "class_declaration" | "struct_declaration" | "interface_declaration" => {
                 let info = extract_csharp_class_info(&child, source);
                 classes.push(info);
+                // no-double-count-v1 (TRDD-G5J0E86R): a nested type is a class of its own.
+                // It was skipped here and found only through the flat function walk, which
+                // is why that walk listed every method; now the nested type is listed with
+                // its own methods and the function walk no longer repeats them.
+                if let Some(body) = child.child_by_field_name("body") {
+                    extract_csharp_classes_detailed(&body, source, classes);
+                }
             }
             _ => {
                 extract_csharp_classes_detailed(&child, source, classes);
@@ -6785,15 +6813,10 @@ fn extract_elixir_functions_detailed(node: &Node, source: &str, functions: &mut 
                     // Recurse into non-module calls
                     extract_elixir_functions_detailed(&child, source, functions);
                 }
-                // For defmodule, recurse into its do_block to find nested functions
-                if text == "defmodule" {
-                    let mut mod_cursor = child.walk();
-                    for mod_child in child.children(&mut mod_cursor) {
-                        if mod_child.kind() == "do_block" {
-                            extract_elixir_functions_detailed(&mod_child, source, functions);
-                        }
-                    }
-                }
+                // no-double-count-v1 (TRDD-G5J0E86R): a `defmodule` is not entered. Its `def`s
+                // are listed once, under the module, by `extract_elixir_classes_detailed`;
+                // listing them here too made `dead`, `smells` and `health` count every
+                // function twice. This walk keeps only a `def` outside any module.
             } else {
                 extract_elixir_functions_detailed(&child, source, functions);
             }
@@ -6981,6 +7004,15 @@ fn extract_elixir_classes_detailed(node: &Node, source: &str, classes: &mut Vec<
                 if text == "defmodule" {
                     let info = extract_elixir_module_info(&child, source);
                     classes.push(info);
+                    // no-double-count-v1 (TRDD-G5J0E86R): a module nested in this one is a
+                    // class of its own. The function walk used to reach its `def`s; it no
+                    // longer enters a module, so the nested module is listed here instead.
+                    let mut mod_cursor = child.walk();
+                    for mod_child in child.children(&mut mod_cursor) {
+                        if mod_child.kind() == "do_block" {
+                            extract_elixir_classes_detailed(&mod_child, source, classes);
+                        }
+                    }
                 } else {
                     extract_elixir_classes_detailed(&child, source, classes);
                 }

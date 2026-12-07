@@ -1526,21 +1526,19 @@ fn augment_with_project_call_graph(
     let suffix_a = relative_suffix(&canon_a, &root);
     let suffix_b = relative_suffix(&canon_b, &root);
 
-    // Avoid double-counting calls already recorded by the AST walker.
-    // The AST walker keys cross-calls on (caller_func, callee_name,
-    // line); the call graph emits (src_func, dst_func, src_file,
-    // dst_file). Deduplicate by `(caller, callee, line)` triplet,
-    // treating absent line numbers as 0.
-    let existing_a_to_b: HashSet<(String, String)> = a_to_b
-        .calls
-        .iter()
-        .map(|c| (c.caller.clone(), c.callee.clone()))
-        .collect();
-    let existing_b_to_a: HashSet<(String, String)> = b_to_a
-        .calls
-        .iter()
-        .map(|c| (c.caller.clone(), c.callee.clone()))
-        .collect();
+    // no-double-count-v1 (TRDD-G5J0E86R): the AST walker names a call by the bare
+    // names it reads in the file (`show` -> `getCity`, with a line number) while the
+    // call graph names the same call by qualified names (`OwnerController.show` ->
+    // `Owner.getCity`, no line). Comparing the exact pair of names never matched, so
+    // every call both sources find was counted twice and the score doubled with it.
+    // Match on the last segment of each name instead, let each file-walk row stand for
+    // at most ONE edge (the same method called on two lines, or the same method name on
+    // two classes, are different calls and stay different rows), and keep the file-walk
+    // row, which carries the line number.
+    let file_rows_a = a_to_b.calls.len();
+    let file_rows_b = b_to_a.calls.len();
+    let mut claimed_a = vec![false; file_rows_a];
+    let mut claimed_b = vec![false; file_rows_b];
 
     for edge in graph.edges() {
         let src = edge.src_file.to_string_lossy();
@@ -1554,27 +1552,103 @@ fn augment_with_project_call_graph(
         if src_is_a && dst_is_b {
             let caller = edge.src_func.clone();
             let callee = edge.dst_func.clone();
-            if !existing_a_to_b.contains(&(caller.clone(), callee.clone())) {
-                a_to_b.calls.push(CrossCall {
-                    caller,
-                    callee,
-                    line: 0,
-                });
-                a_to_b.count = a_to_b.count.saturating_add(1);
+            match claim_file_walk_row(
+                &a_to_b.calls[..file_rows_a],
+                &mut claimed_a,
+                &caller,
+                &callee,
+            ) {
+                // Same call: keep the file-walk line; take the call graph's qualified names
+                // only when the row is unambiguous (see `claim_file_walk_row`).
+                Some((i, rename)) => {
+                    if rename {
+                        a_to_b.calls[i].caller = caller;
+                        a_to_b.calls[i].callee = callee;
+                    }
+                }
+                None => {
+                    a_to_b.calls.push(CrossCall {
+                        caller,
+                        callee,
+                        line: 0,
+                    });
+                    a_to_b.count = a_to_b.count.saturating_add(1);
+                }
             }
         } else if src_is_b && dst_is_a {
             let caller = edge.src_func.clone();
             let callee = edge.dst_func.clone();
-            if !existing_b_to_a.contains(&(caller.clone(), callee.clone())) {
-                b_to_a.calls.push(CrossCall {
-                    caller,
-                    callee,
-                    line: 0,
-                });
-                b_to_a.count = b_to_a.count.saturating_add(1);
+            match claim_file_walk_row(
+                &b_to_a.calls[..file_rows_b],
+                &mut claimed_b,
+                &caller,
+                &callee,
+            ) {
+                Some((i, rename)) => {
+                    if rename {
+                        b_to_a.calls[i].caller = caller;
+                        b_to_a.calls[i].callee = callee;
+                    }
+                }
+                None => {
+                    b_to_a.calls.push(CrossCall {
+                        caller,
+                        callee,
+                        line: 0,
+                    });
+                    b_to_a.count = b_to_a.count.saturating_add(1);
+                }
             }
         }
     }
+}
+
+/// Last segment of a possibly qualified name: `Owner.getCity`, `Owner::getCity` and
+/// `getCity` all give `getCity`.
+fn last_name_segment(name: &str) -> &str {
+    name.rsplit(['.', ':']).next().unwrap_or(name)
+}
+
+/// Pick the not yet claimed file-walk row that is the same call as the call-graph edge
+/// `caller -> callee` and mark it claimed. Returns `None` when no unclaimed row matches
+/// (the edge is a call the file walk did not find); otherwise `Some((index, rename))`.
+///
+/// Rows and edges match when the last segment of the caller and of the callee are equal.
+/// A row is claimed at most once: two rows with the same names (the same method called on
+/// two lines) are two calls, and each needs its own edge to be absorbed. `rename` says
+/// whether the row may take the edge's qualified names: only when the row's callee already
+/// equals the edge's, or when it is the ONLY row with those last segments. When several
+/// rows share them (same method on two lines, or on two classes) the call graph carries no
+/// line, so it cannot tell which row is which edge; the rows keep their own names and line
+/// and only the count is merged.
+fn claim_file_walk_row(
+    rows: &[CrossCall],
+    claimed: &mut [bool],
+    caller: &str,
+    callee: &str,
+) -> Option<(usize, bool)> {
+    let same_names = |row: &CrossCall| {
+        last_name_segment(&row.caller) == last_name_segment(caller)
+            && last_name_segment(&row.callee) == last_name_segment(callee)
+    };
+    let sharing = rows.iter().filter(|r| same_names(r)).count();
+    let mut best: Option<(u8, usize)> = None;
+    for (i, row) in rows.iter().enumerate() {
+        if claimed[i] || !same_names(row) {
+            continue;
+        }
+        let rank = if row.callee == callee { 0 } else { 1 };
+        let better = match best {
+            Some((r, _)) => rank < r,
+            None => true,
+        };
+        if better {
+            best = Some((rank, i));
+        }
+    }
+    let (rank, i) = best?;
+    claimed[i] = true;
+    Some((i, rank == 0 || sharing == 1))
 }
 
 /// Why the project call-graph augmentation must not run, if it must not:

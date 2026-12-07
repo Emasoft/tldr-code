@@ -833,10 +833,11 @@ fn agg17_3_non_regression_java_coupling_param_typed() {
     let v = parse_json(&out);
     let total = v.get("total_calls").and_then(|x| x.as_u64()).unwrap_or(0);
     assert_eq!(
-        total, 10,
-        "AGG13-6 java OwnerController×Owner must continue to surface the 10 \
-         cross-calls (parameter-typed receivers; the fixture has 5 call sites, \
-         each counted twice); got {}",
+        total, 5,
+        "AGG13-6 java OwnerController×Owner must surface the 5 cross-calls \
+         (parameter-typed receivers; the fixture has 5 call sites, each counted \
+         once: the file walk and the call graph find the same calls, and a call \
+         both find is one call, no-double-count-v1); got {}",
         total
     );
 }
