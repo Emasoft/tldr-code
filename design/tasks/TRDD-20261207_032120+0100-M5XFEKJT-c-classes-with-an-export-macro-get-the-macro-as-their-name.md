@@ -1,10 +1,10 @@
 ---
 trdd-id: M5XFEKJT
 title: C++ classes with an export macro get the macro as their name
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T03:21:20+0100
-updated: 2026-12-07T03:21:20+0100
+updated: 2026-12-07T18:13:20+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
