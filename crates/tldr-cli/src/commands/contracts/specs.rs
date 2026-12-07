@@ -1595,7 +1595,7 @@ fn go_call_binding<'a>(if_node: &Node<'a>, name: &str, source: &[u8]) -> Option<
 /// assertion helper that only inspects a value (`len(got)`, `reflect.DeepEqual(got, want)`,
 /// `errors.Is(err, E)`, `bytes.Equal(a, b)`, `strings.Contains(s, sub)`)? Such a call is
 /// never the function under test. Bare names match only the Go builtins and the conversions to a
-/// builtin type (`string(out)`, `[]byte(s)`, `float64(n)`: a type conversion is a wrapper, not
+/// builtin type (`string(out)`, `float64(n)`: a type conversion is a wrapper, not
 /// a function under test, so the caller descends through it); dotted names only
 /// when the receiver is the standard-library package itself, so a project method named
 /// `Contains` (`s.Contains(x)`) is still a real function under test.
@@ -1629,8 +1629,8 @@ fn is_go_neutral_helper_call(call: &Node, source: &[u8]) -> bool {
 }
 
 /// go-specs-stored-result-v1: the Go builtin type names, the callees of a type conversion
-/// (`string(out)`, `float64(n)`). `[]byte` and `[]rune` come through as the callee text of the
-/// conversion call.
+/// (`string(out)`, `float64(n)`). The `[]byte` and `[]rune` entries never match: tree-sitter-go
+/// parses `[]byte(s)` as a type_conversion_expression, not a call (TRDD-7ZUNHAHA note).
 fn is_go_builtin_type_name(name: &str) -> bool {
     matches!(
         name,

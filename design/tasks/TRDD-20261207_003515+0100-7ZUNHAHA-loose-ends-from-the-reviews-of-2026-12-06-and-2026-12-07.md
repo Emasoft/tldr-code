@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: dev
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T20:13:20+0100
+updated: 2026-12-07T20:16:02+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -60,3 +60,4 @@ Small items that reviews found and nobody has done. Each box is one item.
 - 2026-12-07: Go specs rule decided by the main agent (go-specs-stored-result-v1): a helper condition call (Go builtin len/cap/min/max or a stdlib package call) is skipped; then the if initializer, then the helper's own arguments first to last with want*/expect* last; a non-helper call argument is taken, a helper argument is searched recursively, any other argument is traced to the call that produced its variable (enclosing blocks too, nearest binding wins); the helper is named only when nothing resolves.
 - 2026-12-07: the d99b9709 commit message says HEAD named the helper in the three open Go shapes; that is inferred from code, not run: HEAD took first_callable_inside(cond), which checks the node itself before its children (specs.rs:2521-2532), so it returns the outermost call (strings.Contains, math.Abs, len).
 - 2026-12-07: three-shape follow-up: the old code failed 3 of the 4 new tests (arithmetic with a call, string conversion, two len calls). The []byte(out) test passed on the old code too: tree-sitter-go does not give []byte(out) as a call, so the []byte and []rune entries of is_go_builtin_type_name never match (dead, kept). Known limit of the expected-side rule decided by the main agent: a final selector segment starting with want or expect makes the argument expected-side even on the actual result, so reflect.DeepEqual(got.expectedLen, other) after other := Other() would rank other first (not tested).
+- 2026-12-07: verified the []byte claim of 7982984a: in tree-sitter-go 0.23.4 grammar.js:758 a conversion whose type is not an identifier ([]byte, []rune) can only parse as type_conversion_expression, which looks_like_call (specs.rs:2732) does not accept; string(out) parses as call_expression. Probe /tmp/7zb: bytes.Equal([]byte(Name()), want) gives no spec on the old code (falls back to the helper) and Name on the fixed code. The []byte/[]rune entries of is_go_builtin_type_name are dead; the two code comments that claim them need fixing.
