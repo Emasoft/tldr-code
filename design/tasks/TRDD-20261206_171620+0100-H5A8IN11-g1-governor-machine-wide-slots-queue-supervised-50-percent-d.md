@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-07T23:14:00+0100
+updated: 2026-12-07T23:33:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -37,3 +37,4 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 - 2026-12-07 phase 2 decisions by the main agent: (1) a tldr started inside a governed job (TLDR_GOVERNED_THREADS set) takes no slot and runs in-process in its parent's process group, so the parent's duty cycle covers it; this fixes bugbot's nested tldr, which could never be admitted on a 1-slot heavy lane. (2) The front prints the child's stdout on any exit the child chose (diagnostics exits 60, bugbot check 1-3 with a report), never when the governor ends the job (75, 76, signal). This replaces 'stdout only on exit 0' in the spec. (3) Test (d) bounds CPU share from above only, because real machine load forces duty back-off. Open: the light-lane 20 ms contract was met in one of two hyperfine runs at load average 13-35; re-measure on an idle machine.
 - 2026-12-07 correction to decision (1) above, which is superseded: an inherited or hand-set env var must not open a bypass. A nested tldr or a __job call skips the slot only when getpgrp() equals the governed pgid passed by the supervisor AND a slot file currently held (flock) records that pgid; anything else queues normally, so __job run by hand and detached descendants are governed. The duty-cycle coverage of a nested tldr is PENDING: the phase-2 report says the supervisor signals only the child pid; the worker must switch it to the process group before this holds.
 - 2026-12-07 grant proof, final form sent to the worker: inside a grant = flock on the inherited slot fd succeeds AND getpgrp() equals the pgid the supervisor wrote into that slot record before releasing the child (pipe barrier). A hand-opened free slot fails the pgid check and runs supervised. Supersedes the env-only and fd-only rules above.
+- 2026-12-07 decisions sent to the worker, superseding '200 ms grace then release': the grant check reads the pgid from the slot record through the inherited fd and calls flock only on a match; it never calls LOCK_UN on an inherited descriptor. When the direct child has exited, the supervisor waits 200 ms, sends SIGTERM to the job's process group, SIGKILL after 1 s, and only then releases the slot. Checked: start_daemon_background (daemon.rs:2348, used by daemon start and warm) runs setsid and closes inherited fds, so the group cleanup cannot kill an auto-started daemon. The pipe barrier before the child starts is an instruction, not yet confirmed in the diff.
