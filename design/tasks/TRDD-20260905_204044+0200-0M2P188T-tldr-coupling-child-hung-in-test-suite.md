@@ -3,7 +3,7 @@ trdd-id: 0M2P188T
 title: tldr coupling child hung 30 CPU-minutes once inside the test suite
 column: todo
 created: 2026-09-05T20:40:44+0200
-updated: 2026-12-07T20:41:50+0100
+updated: 2026-12-07T20:55:00+0100
 current-owner: codebase-scan-2026-09-05
 task-type: bugfix
 min-approval-requirement: user
@@ -394,3 +394,4 @@ never observed at the parent commit.
 - Commit d240c4fb. Pair mode (the 2026-09-06 hang): likely cause is the call graph over the folder shared by the two files, the temp folder for the named test; it is now skipped for home, temp and root folders. The test has a 120 s bound. The hang was not reproduced.
 - Still open: the single-folder hang of 2026-09-05 has no known cause, so this card stays open. A large ordinary shared folder still has no bound.
 - 2026-12-07: at HEAD 592f81b2, 20 runs with --test-threads=1 and 20 with the default thread count of the path_and_schema_cleanup_v3 test file all passed (40/40 exit 0, 1-3 s each, no hang); report reports/0M2P188T/20261207_204029+0100-coupling-loop.md. Box 1 stays OPEN: these runs had d240c4fb's temp-folder skip active, so they never exercise the call graph over the temp folder, the suspected pair-mode trigger; 0/20 is not proof of absence, the runs were sequential on an idle machine, and the single-folder hang of 2026-09-05 still has no cause. Box 2 ticked: the test bounds the child with assert_cmd .timeout(120 s), read at path_and_schema_cleanup_v3.rs:328-332.
+- 2026-12-07 check: the skip claim above is now VERIFIED, not taken from the card: the test binary at 592f81b2 run on /tmp/0m2-ska/mod.py + /tmp/0m2-skb/client.py (same shape as the test's /tmp/<unique> fixtures) printed call_graph_skipped 'a system temp folder (/private/tmp)' (broad_common_root_reason, coupling.rs:1657-1668). Correction: machine load during the 40 runs was NOT measured; 'idle machine' above is unmeasured.
