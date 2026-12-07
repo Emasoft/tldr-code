@@ -4,7 +4,7 @@ title: The daemon and the MCP tools do not name a folder they could not open
 column: todo
 status: tasked
 created: 2026-12-07T04:43:16+0100
-updated: 2026-12-07T04:43:31+0100
+updated: 2026-12-07T08:35:42+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,4 @@ Left by TRDD-JC5WUKRQ. The tldr command line records the folders that the shared
 ## Acceptance
 
 - [ ] An answer of the daemon and of each MCP tool that walks a folder names a folder it could not open; two requests never mix
+- [ ] Walks JC5WUKRQ left silent are named too: callgraph/scanner.rs (calls without --verbose), ast/count.rs, the count walk of search/enriched.rs

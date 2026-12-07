@@ -4,7 +4,7 @@ title: Call graph build with cheaper tree walks, no redundant parses and paralle
 column: dev
 status: tasked
 created: 2026-12-07T00:26:46+0100
-updated: 2026-12-07T00:26:59+0100
+updated: 2026-12-07T08:35:42+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: refactor
@@ -30,3 +30,4 @@ Second speed round after commit 4673d923. Profile in reports/search-callgraph-s1
 - [ ] Calls, impact, search and whatbreaks output is byte-identical to the build before, on several languages
 - [ ] Call-graph suites of tldr-core, tldr-cli, tldr-daemon and tldr-mcp pass
 - [ ] Instructions before and after are measured on the same command and recorded here
+- [x] Landed in d067ea9c: calls output byte-identical on 21 folders; Lua and Scala samples had no calls at all, C++, Kotlin and Swift none across files
