@@ -4420,7 +4420,10 @@ fn resolve_cross_file_walk(
         .follow_links(false)
         .sort_by(|a, b| a.path().cmp(b.path()))
         .into_iter()
-        .filter_entry(|e| !is_skipped_dir(e.path()));
+        // definition-skip-root-v1: the skip list names folders BELOW the root. The root
+        // the user passed (e.g. `--project /x/build`) is always walked; before this the
+        // root itself was pruned when its own name was `build`, `dist`, `target`, ...
+        .filter_entry(|e| e.depth() == 0 || !is_skipped_dir(e.path()));
 
     // An unreadable folder may hold the symbol: record it, so "not found" names it
     // (TRDD-JC5WUKRQ).

@@ -821,6 +821,14 @@
 
 ### Fixed
 
+- **`tldr definition --project DIR` walks DIR when its own name is `build`, `dist`, `target` or another
+  skipped name**
+  (definition-skip-root-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/remaining/definition.rs`). The
+  generic project walk (every language but Python, which resolves through its imports; the test covers
+  Rust, the fixing worker also ran Ruby and Lua by hand) applied
+  its skip list to the root too, so a root such as `/x/build` was pruned whole and the symbol came back
+  `not found` (exit 20). The skip list now applies only to folders below the root; a `build/` below a
+  normal root is still skipped.
 - **`tldr dead --call-graph FILE` works on a single file instead of exiting 2 with `Path not found`**
   (dead-callgraph-file-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/dead.rs`). The call-graph builder
   only takes a directory root, so a file that exists was reported as missing. The graph is now built over
@@ -834,8 +842,9 @@
   `EmbeddingCache::open` deleted every `*.tmp` file as crash debris, so one process could remove or rename
   the temp file another had just written. The error names no path; that this rename is the failing call is
   inferred from the code and from a new unit test, which fails with `NotFound` at `flush()` without the lock
-  (a 3-process `embed` repro by the fixing worker, not rerun, failed 23 of 60 runs before the fix). `open` (temp cleanup, skipped when the
-  lock cannot be taken) and `flush` (write + rename) now hold an exclusive lock on `<cache_dir>/cache.lock`.
+  (a 3-process `embed` repro by the fixing worker, not rerun, failed 23 of 60 runs before the fix).
+  `open` (temp cleanup, skipped when the lock cannot be taken) and `flush` (write + rename) now hold an
+  exclusive lock on `<cache_dir>/cache.lock`.
   An older tldr binary running at the same time takes no lock and can still race. The lost update of
   concurrent flushes (last writer wins) is unchanged.
 
