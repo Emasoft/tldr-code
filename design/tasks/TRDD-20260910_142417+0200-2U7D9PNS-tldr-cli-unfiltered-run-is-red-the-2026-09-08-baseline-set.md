@@ -3,7 +3,7 @@ trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
 column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-07T03:38:05+0100
+updated: 2026-12-07T04:43:10+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -94,9 +94,14 @@ a green run bought by a machine-local side effect is not a green run.
 - [ ] The count of reds is re-derived from a fresh run before this card is
       closed, not carried over from the 2026-09-08 report. The set is a
       snapshot and this card must not outlive its accuracy.
-- [ ] The ten test files of a45817fc are read in full by someone who did not write them
+- [x] The ten test files of a45817fc are read in full by someone who did not write them
 - [ ] The weak tests of a45817fc fail when their fixture is hidden (by the worker's report, four semantic tests and agg12_6; its report counts five, the commit message six)
 - [ ] The new fixtures of hygiene_and_crash_fixes_v1 reach the Kotlin and OCaml paths that the old header names; the old tests used real projects on purpose
+- [ ] non_judgment_call_bugs_v1 agg17_6: the in-bounds chop test reaches the branch it is named after (now its lines are plain statements, and it accepts any error); the out-of-bounds test asks for the words outside function (now it accepts could not)
+- [ ] context_relative_and_ts_colon_v1 one_file puts a root marker (.git) in its fixture, so the graph path is a nested relative path, as in the bug
+- [ ] quality_metrics_and_schema_v1 agg13_11 fails without the OCaml fix (EU2KD3SR); real_repo_fixes_v1 test_r2 compares class names (M5XFEKJT)
+- [ ] Exact counts: halstead per language, the two one-definition checks of quality_metrics_and_schema_v1, the search mode of ux_and_explain_completeness_v1; the header of non_judgment_call_bugs_v1 about aggregate matches its test
+- [ ] hygiene_and_crash_fixes_v1: the cold cache test uses an empty cache folder (now the real one); the semantic tests check that the fixture produced chunks; agg12_6 does not claim that its fixture matters
 
 ## Relationships
 
@@ -117,6 +122,7 @@ The 32 other files: residual_bugs_v1, language_specific_bugs_v1, non_judgment_ca
 State 2026-12-07 after a45817fc, which wins over the two lists above: 16 of the 38 files use inline fixtures (6 in a47cb0e7, 10 in a45817fc). 22 are left: verification_and_metrics_completeness_v1 and every file after it in the list above.
 Correction to the message of 85dc40eb: hygiene_and_crash_fixes_v1 did not build any fixture before a45817fc; it used the clones on purpose. The statement is right for cross_command_consistency_v3 and quality_metrics_and_schema_v1.
 Weak tests in a45817fc, by the worker's own report: four semantic tests of hygiene_and_crash_fixes_v1 and agg12_6 (SARIF) still pass when their fixture is hidden, so they prove little.
+2026-12-07: the ten files of a45817fc were read in full by a worker who did not write them (by its report). Most tests were found sound; the boxes list the weak ones. It built no old binary, so its verdict that a test passes with the bug present comes from reading.
 
 ## Unexplained failure 2026-12-06
 

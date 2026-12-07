@@ -1,10 +1,10 @@
 ---
 trdd-id: EU2KD3SR
 title: tldr diff mispairs an OCaml interface with its implementation
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T03:21:19+0100
-updated: 2026-12-07T03:21:19+0100
+updated: 2026-12-07T04:43:32+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,8 @@ tldr diff one.ml one.mli, with 'let read path = path' and 'val read : string -> 
 ## Approval log
 
 - 2026-12-07T03:21:19+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T04:43:12+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+
+## Acceptance
+
+- [ ] diff of two .mli files reports whole declarations by name; diff of an .ml with its .mli pairs equal names; the two agg13_11 tests fail without the fix
