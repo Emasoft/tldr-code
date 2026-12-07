@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-07T23:52:43+0100
+updated: 2026-12-08T00:14:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -16,7 +16,7 @@ approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T17:16:20+0100
 parent-trdd: 20BE6NQT
-implementation-commits: [bf439042]
+implementation-commits: [bf439042, 1675ca0b]
 ---
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
@@ -41,3 +41,7 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 - 2026-12-07 checked by the main agent in the working tree: the barrier exists. gate.rs run() writes the job's pgid into every slot record (set_pgid in on_spawn) before it writes the barrier byte, and the job blocks in wait_for_supervisor() at the top of main() until then. Known gap until phase 3: a descendant that calls setsid leaves the job group, so it escapes both the duty cycle and the job-end cleanup and holds no slot. The auto-started daemon (start_daemon_background, daemon.rs:2348, from daemon start and warm) is such a descendant. Spawn sites in tldr-cli/src (search of .spawn()): start_daemon_background (setsid), run_tldr_raw (nested tldr, waited), bugbot run_tool (waited), plus test-only sites in daemon_registry, daemon_active and kill_guard. EPERM correction sent: EPERM counts as gone only when try_wait shows the direct child exited.
 - 2026-12-07 ungoverned paths after phase 2 (to close in phase 3): (1) requests a governed CLI routes to the daemon run inside the daemon process, outside the job group; (2) the tldr-mcp binary; (3) the tldr-daemon binary; (4) setsid descendants such as the auto-started daemon; (5) library callers of tldr-core; (6) a nested tldr started from a spawn site that does not call pass_inherited_grant queues behind its own parent (only tldr_differential.rs is adapted). Open review points for the final phase-2 diff: barrier fd must be checked as a pipe (fstat S_IFIFO) before reading; group_alive must treat EPERM as gone only after the direct child is reaped; confirm set_cloexec on the inherited slot fd in the job before any non-tldr spawn; the setsid-escape test depends on a sleep 0.5 and needs a marker file; the 1.5 s slot-free leak assertion; process-start search must cover .output() and .status() in tldr-cli and tldr-core.
 - 2026-12-07 main-agent decisions in the phase-2 review: (4) TLDR_MAX_WORKERS can only LOWER the ceiling, never raise it above floor(ncpu/2): that ceiling is the 50% goal and there is no off switch. (5) Output fidelity rests on the supervisor unit test run_returns_stdout_publishes_state_and_reports_cpu (exact bytes); the CLI test compares governed runs with each other only, since no ungoverned path exists. (6) Known, harmless: pass_inherited_grant dups whatever fd TLDR_GOVERNOR_SLOT_FD names without checking in_grant; the nested child rejects a non-slot fd, but the fd leaks into that child. Gate it on fd_is_slot_file in a later change.
+
+## Phase 2 decisions
+
+- 2026-12-08 phase 2 committed as 1675ca0b. Decisions (4)-(6) of 2026-12-07 sit under Step 0 status. Limits found in review: governor_cli_v1 assumes at least 4 cores (hold_every_slot expects 2 slots, test (b) 2 heavy slots); program_that_left_the_group_survives_and_does_not_hold_the_slot needs perl, ps and tr and is the only guard of close-on-exec in adopt_grant (red with set_cloexec removed); the clean-copy red build shared the project target dir, so rebuild before using target/debug/tldr. Next: phase 3 (daemon, MCP, tldr-daemon), light-lane 20 ms re-measure with the release profile.
