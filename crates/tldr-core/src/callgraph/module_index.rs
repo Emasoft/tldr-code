@@ -215,6 +215,10 @@ impl ModuleIndex {
             .git_global(respect_ignore)
             .git_exclude(respect_ignore)
             .filter_entry(|entry| {
+                // callgraph-skip-root-v1: no depth-0 guard needed here. The
+                // `ignore` walker does not run `filter_entry` on the walk root
+                // (test_build_root_named_like_a_skipped_dir_is_indexed pins it),
+                // so a root named `build`/`dist`/`target` is already indexed.
                 // Skip common non-source directories
                 let file_name = entry.file_name().to_string_lossy();
                 !should_skip_directory(&file_name)
@@ -1913,6 +1917,27 @@ mod tests {
         assert!(pkg_path.is_some());
         // Package wins - should point to __init__.py
         assert!(pkg_path.unwrap().ends_with("__init__.py"));
+    }
+
+    // callgraph-skip-root-v1: the walk root is indexed even when its own
+    // folder name is on the skip list; a skipped name BELOW the root is not.
+    #[test]
+    fn test_build_root_named_like_a_skipped_dir_is_indexed() {
+        for name in ["build", "dist", "target"] {
+            let dir = tempdir().unwrap();
+            let root = dir.path().join(name);
+            fs::create_dir_all(root.join(name)).unwrap();
+            fs::write(root.join("a.py"), "").unwrap();
+            fs::write(root.join(name).join("skipped_mod.py"), "").unwrap();
+
+            let index = ModuleIndex::build(&root, "python").unwrap();
+
+            assert!(index.lookup("a").is_some(), "root named {name} not walked");
+            assert!(
+                index.lookup("skipped_mod").is_none(),
+                "{name}/ below the root must stay skipped"
+            );
+        }
     }
 
     #[test]

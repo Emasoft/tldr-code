@@ -821,6 +821,15 @@
 
 ### Fixed
 
+- **Call-graph commands no longer prune a project root named `build`, `dist`, `target`, ...**
+  (callgraph-skip-root-v1, TRDD-RPIRCIM8, `crates/tldr-core/src/callgraph/scanner.rs`).
+  `tldr calls <root>` returned an empty graph when the root folder itself was named like a
+  skipped directory: the `scan_project_files` walk filter applied `should_skip_directory` (and
+  the per-language `build`/`dist`/`out`/`bin`/`obj` exclusion) to the walk root too. The root
+  (depth 0) is now always walked; folders with those names BELOW the root keep being skipped.
+  Same shape as definition-skip-root-v1. `ModuleIndex::build_with_workspace_roots` needed no
+  change (the `ignore` walker never filters the root; a regression test pins it).
+  `scanner::should_skip_path` (path-only, no root context) is unchanged.
 - **`tldr specs --from-tests` on Go names the function under test, not `len` or `reflect.DeepEqual`**
   (go-specs-stored-result-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/contracts/specs.rs`).
   For `got := Parse(x)` / `if len(got) != 2 { t.Errorf(..) }` the `if` condition call came first,

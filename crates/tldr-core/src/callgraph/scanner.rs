@@ -341,6 +341,15 @@ pub fn scan_project_files(
                 // Skip hidden files/dirs and known ignored directories
                 let file_name = entry.file_name().to_string_lossy();
 
+                // callgraph-skip-root-v1: a scan root (depth 0) is never pruned by
+                // name. A project whose own folder is named `build`/`dist`/
+                // `target`/`out`/`bin`/`obj` was skipped entirely and the call
+                // graph came back empty; the name filters below apply to
+                // folders BELOW the root only.
+                if entry.depth() == 0 {
+                    return true;
+                }
+
                 // Skip hidden files/directories (except root)
                 if entry.depth() > 0 && file_name.starts_with('.') {
                     return false;
