@@ -3,7 +3,7 @@ trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
 column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-07T03:28:28+0100
+updated: 2026-12-07T03:33:44+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -112,6 +112,8 @@ a green run bought by a machine-local side effect is not a green run.
 2026-12-07: 6 of 38 files that mention /tmp/repos now use inline fixtures (93 tests: 89 run, 4 ignored). List of the other 32 in reports/tmp-repos-tests/20261207_002237+0100-tmp-repos-tests.md. The fixtures were built against current behaviour; the original bugs were not put back to see the tests fail. Product bugs found: TRDD-1VQ21MO3.
 The 32 other files: residual_bugs_v1, language_specific_bugs_v1, non_judgment_call_bugs_v1, ux_and_explain_completeness_v1, context_relative_and_ts_colon_v1, quality_metrics_and_schema_v1, real_repo_fixes_v1, hygiene_and_crash_fixes_v1, critical_regressions_v1, cross_command_consistency_v3 (a worker has these ten); then verification_and_metrics_completeness_v1, schema_cleanup_v1 (already ignored), pattern_match_arm_undercount_v1, p19_secondary_fixes_v1, surface_gaps_v1, resources_ast_gate_v1, language_coverage_fixes_v1, vuln_secure_autodetect_parity_v1, interface_extraction_ocaml_elixir_v1, deps_and_surface_graceful_degrade_v1, explain_cross_command_consistency_v1, determinism_and_stderr_hygiene_v1, vuln_js_test_file_suppression_v1_test, vuln_js_res_json_fp_narrowing_v1_test, vuln_format_sql_fp_narrowing_v1_test, typescript_large_file_perf_v1, secure_utf8_tolerance_v1, review_followup_v1, med_cleanup_bundle_v1, hubs_line_population_v1, cross_command_consistency_v1, api_check_and_patterns_accuracy_v1. Some may only mention the folder in comments.
 State 2026-12-07 after a45817fc, which wins over the two lists above: 16 of the 38 files use inline fixtures (6 in a47cb0e7, 10 in a45817fc). 22 are left: verification_and_metrics_completeness_v1 and every file after it in the list above.
+Correction to the message of 85dc40eb: hygiene_and_crash_fixes_v1 did not build any fixture before a45817fc; it used the clones on purpose. The statement is right for cross_command_consistency_v3 and quality_metrics_and_schema_v1.
+Weak tests in a45817fc, by the worker's own report: four semantic tests of hygiene_and_crash_fixes_v1 and agg12_6 (SARIF) still pass when their fixture is hidden, so they prove little.
 
 ## Unexplained failure 2026-12-06
 
