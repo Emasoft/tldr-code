@@ -3,7 +3,7 @@ trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
 column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-07T03:33:44+0100
+updated: 2026-12-07T03:38:05+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -94,6 +94,9 @@ a green run bought by a machine-local side effect is not a green run.
 - [ ] The count of reds is re-derived from a fresh run before this card is
       closed, not carried over from the 2026-09-08 report. The set is a
       snapshot and this card must not outlive its accuracy.
+- [ ] The ten test files of a45817fc are read in full by someone who did not write them
+- [ ] The weak tests of a45817fc fail when their fixture is hidden (by the worker's report, four semantic tests and agg12_6; its report counts five, the commit message six)
+- [ ] The new fixtures of hygiene_and_crash_fixes_v1 reach the Kotlin and OCaml paths that the old header names; the old tests used real projects on purpose
 
 ## Relationships
 

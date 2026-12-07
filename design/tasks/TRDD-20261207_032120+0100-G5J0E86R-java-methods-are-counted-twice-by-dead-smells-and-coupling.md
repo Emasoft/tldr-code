@@ -30,7 +30,7 @@ dead counts getName and Owner.getName as two functions, smells lists one long_pa
 Reproduced 2026-12-07 on committed code (85dc40eb) with two Java files. dead: 4 methods give functions_analyzed 8, and each unused method is listed as many and as Owner.many. smells: one long_parameter_list is listed twice. coupling: 2 call sites give total_calls 4.
 Cause of dead and smells: ast/extract.rs extract_java_functions_detailed walks the whole tree, so ModuleInfo.functions holds every method that ModuleInfo.classes also holds. Callers that chain the two lists count each method twice. A method of a nested class is also listed under the outer class. Python does not do this; the other languages with classes were not checked.
 Cause of coupling: CLI patterns/coupling.rs finds calls in the file under bare names (show, getCity), then augment_with_project_call_graph adds the same calls under qualified names (OwnerController.show, Owner.getCity, line 0). Its duplicate check compares the exact pair of names, so it never matches. The score and verdict are computed from the doubled count. Languages other than Java were not checked.
-Checked in the code: run_pair_mode computes the score after the call-graph rows are added, so the example gives 0.5 (4 calls over 2 x 4 functions) where 2 calls would give 0.25. A Python class with two methods gives functions_analyzed 2 and one smell, so Python is right.
+Checked in the code: run_pair_mode computes the score after the call-graph rows are added, so the example gives 0.5 (4 calls over 2 x 4 functions) where 2 calls would give 0.25. A Python class with two methods gives functions_analyzed 2 and one smell, so dead and smells are right for this Python class. Python coupling and nested classes were not tried.
 
 ## Acceptance
 
