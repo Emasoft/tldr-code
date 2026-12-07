@@ -130,28 +130,7 @@ fn extract_macro_prefixed_class(
     file_path: &Path,
     lang: Language,
 ) -> Option<InheritanceNode> {
-    // Must have type field that is itself a class_specifier (for `class MACRO`).
-    let type_node = node.child_by_field_name("type")?;
-    if type_node.kind() != "class_specifier" && type_node.kind() != "struct_specifier" {
-        return None;
-    }
-
-    // Real class name comes from the declarator field of the misparse —
-    // a bare `identifier` for `function_definition`, or for `declaration`
-    // it's a direct `identifier` child (with init_declarator handling for
-    // multi-base which we treat as same single-class with the first base).
-    let declarator = node.child_by_field_name("declarator")?;
-    let class_name: String = match declarator.kind() {
-        "identifier" => declarator
-            .utf8_text(source.as_bytes())
-            .ok()?
-            .trim()
-            .to_string(),
-        _ => return None,
-    };
-    if class_name.is_empty() {
-        return None;
-    }
+    let class_name = macro_prefixed_class_name(node, source)?;
 
     let line = node.start_position().row as u32 + 1;
     let mut class_node = InheritanceNode::new(class_name, file_path.to_path_buf(), line, lang);
@@ -164,6 +143,59 @@ fn extract_macro_prefixed_class(
     Some(class_node)
 }
 
+/// Real class name of a `class MACRO Name ...` misparse, or `None` when
+/// `node` is a genuine function definition / variable declaration.
+///
+/// cpp-export-macro-class-name-v1: shared with `ast::extract` so `tldr extract`
+/// names these classes the same way `tldr inheritance` does. Before, `extract`
+/// took the `name` field of the inner `class MACRO` specifier (the export
+/// macro) and also listed the misparse as a function.
+pub fn macro_prefixed_class_name(node: &Node, source: &str) -> Option<String> {
+    // Must have type field that is itself a class_specifier (for `class MACRO`).
+    let type_node = node.child_by_field_name("type")?;
+    if type_node.kind() != "class_specifier" && type_node.kind() != "struct_specifier" {
+        return None;
+    }
+    // A real misparse leaves the macro specifier bodyless; `struct P { int x; } p;`
+    // is a genuine declaration of the variable `p`, not a class named `p`.
+    if type_node.child_by_field_name("body").is_some() {
+        return None;
+    }
+    // `class Foo f;` / `struct stat st;` (variable declarations) parse as a
+    // `declaration` with an identifier declarator too; the misparse is told
+    // apart by the stray body / base-clause nodes tree-sitter leaves behind.
+    if node.kind() == "declaration" {
+        let mut cursor = node.walk();
+        let has_leftover = node.children(&mut cursor).any(|c| {
+            matches!(
+                c.kind(),
+                "ERROR" | "compound_statement" | "field_declaration_list"
+            )
+        });
+        if !has_leftover {
+            return None;
+        }
+    }
+
+    // Real class name comes from the declarator field of the misparse —
+    // a bare `identifier` for `function_definition`, or for `declaration`
+    // it's a direct `identifier` child (with init_declarator handling for
+    // multi-base which we treat as same single-class with the first base).
+    let declarator = node.child_by_field_name("declarator")?;
+    if declarator.kind() != "identifier" {
+        return None;
+    }
+    let class_name = declarator
+        .utf8_text(source.as_bytes())
+        .ok()?
+        .trim()
+        .to_string();
+    if class_name.is_empty() {
+        return None;
+    }
+    Some(class_name)
+}
+
 /// Pull base class names out of the `ERROR` siblings of a misparsed
 /// macro-prefixed class declaration.
 ///
@@ -172,7 +204,7 @@ fn extract_macro_prefixed_class(
 /// Any number of identifiers may be present (single inheritance is the
 /// common case; multiple inheritance with macros is not always recoverable
 /// because tree-sitter scrambles the parse further).
-fn extract_macro_error_base_clause(node: &Node, source: &str) -> Vec<String> {
+pub fn extract_macro_error_base_clause(node: &Node, source: &str) -> Vec<String> {
     let mut bases = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -393,5 +425,21 @@ mod tests {
             nodes.iter().map(|n| &n.name).collect::<Vec<_>>()
         );
         assert_eq!(xt.unwrap().bases, vec!["XMLNode"]);
+    }
+
+    #[test]
+    fn test_variable_declarations_are_not_macro_prefixed_classes() {
+        // cpp-export-macro-class-name-v1: `struct stat st;`, `class Foo f;` and
+        // `struct P { int x; } p;` declare variables; the variable name must not
+        // be taken for a class name by the macro-misparse recovery.
+        let source = "struct stat st;\nclass Foo f;\nstruct P { int x; } p;\n";
+        let nodes = parse_and_extract(source);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        for var in ["st", "f", "p"] {
+            assert!(
+                !names.contains(&var),
+                "variable {var} became a class: {names:?}"
+            );
+        }
     }
 }

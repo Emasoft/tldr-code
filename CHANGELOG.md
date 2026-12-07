@@ -821,6 +821,22 @@
 
 ### Fixed
 
+- **C++ `class MACRO Name {..};` is named `Name` in `extract` and `interface`, and no longer a function**
+  (cpp-export-macro-class-name-v1, TRDD-M5XFEKJT, `crates/tldr-core/src/ast/extract.rs`,
+  `crates/tldr-core/src/inheritance/cpp.rs`, `crates/tldr-cli/src/commands/patterns/interface.rs`).
+  tree-sitter-cpp parses an export-macro class (`class TINYXML2_LIB XMLNode : public Base {..};`) as a
+  `function_definition` whose `type` is a `class TINYXML2_LIB` specifier. `extract` named every such
+  class after the macro and also listed it in `functions[]` (`return_type: "class TINYXML2_LIB"`);
+  `interface` did the same and listed it as a function with signature `: class TINYXML2_LIB`. Both now
+  recover the real name and base classes with the helper `tldr inheritance` already used (now shared:
+  `inheritance::cpp::macro_prefixed_class_name`). The helper also no longer takes `struct stat st;`
+  or `struct P { int x; } p;` (variable declarations) as classes named `st` and `p`; `inheritance`
+  now lists the referenced type names (`stat`, `P`) instead, as `extract` already did, so a type that
+  a declaration only names (`struct timeval tv;`, `class Foo f;`) still shows as a node (TRDD-Y5QF9M88).
+  Methods of a macro-prefixed class are still not listed (unchanged). `structure` `definitions[]` and
+  the call graph still show the macro name. `macro_prefixed_class_name` and
+  `extract_macro_error_base_clause` in `tldr_core::inheritance::cpp` are now `pub` (the CLI
+  `interface` command uses them).
 - **The secrets scan finds more passwords and judges each value on its own**
   (secrets-gaps-v1, TRDD-24VWBPHO, `crates/tldr-core/src/security/secrets.rs`,
   `crates/tldr-core/tests/secrets_gaps_v1.rs`).

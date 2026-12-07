@@ -201,7 +201,6 @@ fn test_n1_extract_cpp_h_uses_cpp_parser() {
 /// tinyxml2.h spelling): the classes must be listed under their own names and must not
 /// leak into `functions[]` as `return_type: "class ..."` entries.
 #[test]
-#[ignore = "product bug: `tldr extract` on `class TINYXML2_LIB XMLNode {..}` (macro-prefixed export attribute) names all 6 classes `TINYXML2_LIB` and also lists them in functions[] with return_type `class TINYXML2_LIB`"]
 fn test_n1_extract_cpp_macro_prefixed_classes_are_named_and_not_functions() {
     let d = TempDir::new().expect("tempdir");
     let header = put(

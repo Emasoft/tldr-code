@@ -5022,7 +5022,12 @@ fn extract_cpp_functions_detailed(node: &Node, source: &str, functions: &mut Vec
     for child in node.children(&mut cursor) {
         if child.kind() == "function_definition" {
             // Only top-level functions (not inside class/struct bodies)
-            if !is_inside_cpp_class(&child) {
+            // cpp-export-macro-class-name-v1: `class MACRO Name {..};` is
+            // misparsed as a function_definition; it is a class (reported by
+            // `extract_cpp_classes_detailed`), not a function.
+            if !is_inside_cpp_class(&child)
+                && crate::inheritance::cpp::macro_prefixed_class_name(&child, source).is_none()
+            {
                 let info = extract_cpp_function_info(&child, source, false);
                 functions.push(info);
             }
@@ -5092,6 +5097,34 @@ fn extract_cpp_classes_detailed(node: &Node, source: &str, classes: &mut Vec<Cla
             // Only add named classes/structs (skip anonymous)
             if !info.name.is_empty() {
                 classes.push(info);
+            }
+        } else if matches!(child.kind(), "function_definition" | "declaration") {
+            // cpp-export-macro-class-name-v1 (WHY): tree-sitter-cpp misparses
+            // `class MACRO Name : public Base {..};` as a function_definition /
+            // declaration whose `type` is a `class_specifier` for `class MACRO`.
+            // Taking that specifier's `name` field named every such class after
+            // the export macro. The real name is the `declarator` identifier
+            // (same recovery as `tldr inheritance`). The node is fully
+            // accounted for here, so only its body is walked for nested
+            // classes; walking the `type` child would emit the macro as a class.
+            if let Some(name) = crate::inheritance::cpp::macro_prefixed_class_name(&child, source) {
+                classes.push(ClassInfo {
+                    name,
+                    bases: crate::inheritance::cpp::extract_macro_error_base_clause(&child, source),
+                    docstring: extract_c_docstring(&child, source),
+                    methods: Vec::new(),
+                    fields: Vec::new(),
+                    decorators: Vec::new(),
+                    line_number: child.start_position().row as u32 + 1,
+                    line_end: child.end_position().row as u32 + 1,
+                });
+                let mut inner = child.walk();
+                for part in child.children(&mut inner) {
+                    if matches!(part.kind(), "compound_statement" | "field_declaration_list") {
+                        extract_cpp_classes_detailed(&part, source, classes);
+                    }
+                }
+                continue;
             }
         }
         extract_cpp_classes_detailed(&child, source, classes);

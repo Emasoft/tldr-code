@@ -1728,6 +1728,18 @@ fn collect_top_level_definitions(
         let node = entry.node;
         match entry.info.kind.as_str() {
             "function" => {
+                // cpp-export-macro-class-name-v1: a misparsed `class MACRO Name
+                // {..};` surfaces as a function_definition named Name; it is a class.
+                if let Some((parent, name)) = cpp_macro_misparse_node(node, source, lang) {
+                    ensure_cpp_macro_class_entry(
+                        parent,
+                        name,
+                        source,
+                        &mut seen_class_nodes,
+                        &mut classes,
+                    );
+                    continue;
+                }
                 if lang == Language::Elixir {
                     // BUG-AGG-9: visibility is keyword-based (`def`/`defmacro`
                     // export, `defp`/`defmacrop` do not) — `is_node_public`
@@ -1781,6 +1793,19 @@ fn collect_top_level_definitions(
                 }
             }
             "class" | "struct" | "enum" | "trait" | "interface" | "module" => {
+                // cpp-export-macro-class-name-v1: the `class MACRO` specifier
+                // of a misparsed `class MACRO Name {..};` is not a class named
+                // MACRO; report the real class from the enclosing node.
+                if let Some((parent, name)) = cpp_macro_misparse_parent(node, source, lang) {
+                    ensure_cpp_macro_class_entry(
+                        parent,
+                        name,
+                        source,
+                        &mut seen_class_nodes,
+                        &mut classes,
+                    );
+                    continue;
+                }
                 if let Some(anchor) = class_anchor_node(node, class_kinds) {
                     ensure_class_entry(
                         anchor,
@@ -1822,6 +1847,54 @@ fn collect_top_level_definitions(
     }
 
     (functions, classes)
+}
+
+/// cpp-export-macro-class-name-v1 (WHY): tree-sitter-cpp misparses
+/// `class MACRO Name : public Base {..};` as a function_definition /
+/// declaration (type = `class MACRO`, declarator = `Name`). Same recovery as
+/// `tldr inheritance` (shared helper), so this command names the class `Name`
+/// instead of the export macro and no longer lists it as a function.
+fn cpp_macro_misparse_node<'a>(
+    node: Node<'a>,
+    source: &str,
+    lang: Language,
+) -> Option<(Node<'a>, String)> {
+    if lang != Language::Cpp || !matches!(node.kind(), "function_definition" | "declaration") {
+        return None;
+    }
+    let name = tldr_core::inheritance::cpp::macro_prefixed_class_name(&node, source)?;
+    Some((node, name))
+}
+
+/// The misparse node whose `type` field is exactly this `class MACRO` specifier.
+fn cpp_macro_misparse_parent<'a>(
+    specifier: Node<'a>,
+    source: &str,
+    lang: Language,
+) -> Option<(Node<'a>, String)> {
+    let parent = specifier.parent()?;
+    let (parent, name) = cpp_macro_misparse_node(parent, source, lang)?;
+    let type_node = parent.child_by_field_name("type")?;
+    (type_node.id() == specifier.id()).then_some((parent, name))
+}
+
+fn ensure_cpp_macro_class_entry(
+    node: Node,
+    name: String,
+    source: &str,
+    seen: &mut HashSet<usize>,
+    classes: &mut Vec<ClassInfo>,
+) {
+    if !seen.insert(node.id()) || !is_node_public(node, source.as_bytes(), Language::Cpp) {
+        return;
+    }
+    classes.push(ClassInfo {
+        name,
+        lineno: node.start_position().row as u32 + 1,
+        bases: tldr_core::inheritance::cpp::extract_macro_error_base_clause(&node, source),
+        methods: Vec::new(),
+        private_method_count: 0,
+    });
 }
 
 /// Enrich a function entry with this command's language-specific extractor.
@@ -2020,6 +2093,7 @@ fn merge_rust_impl_entries(classes: &mut Vec<ClassInfo>) {
             let already = canonical_entry
                 .methods
                 .iter()
+                // ubs:ignore - compares method names and signature text, not a secret or token
                 .any(|existing| existing.name == m.name && existing.signature == m.signature);
             if !already {
                 canonical_entry.methods.push(m);
@@ -2986,6 +3060,21 @@ void Widget::draw() const {}
             "no empty function names expected, got {:?}",
             fn_names
         );
+    }
+
+    #[test]
+    fn test_extract_interface_cpp_export_macro_class_is_named_and_not_a_function() {
+        // cpp-export-macro-class-name-v1: `class MACRO Name : public Base {..};`
+        // is misparsed as a function_definition; it must surface as class `Name`
+        // (with its base), never as class `MACRO` nor as a function.
+        let source = "class EXP XMLNode {\npublic:\n  int x;\n};\nclass EXP XMLText : public XMLNode {\npublic:\n  int y;\n};\nint main() { return 0; }\n";
+        let info = extract_interface(Path::new("test.cpp"), source).unwrap();
+        let class_names: Vec<&str> = info.classes.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(class_names, vec!["XMLNode", "XMLText"]);
+        let text = info.classes.iter().find(|c| c.name == "XMLText").unwrap();
+        assert_eq!(text.bases, vec!["XMLNode"]);
+        let fn_names: Vec<&str> = info.functions.iter().map(|f| f.name.as_str()).collect();
+        assert_eq!(fn_names, vec!["main"]);
     }
 
     // -------------------------------------------------------------------------
