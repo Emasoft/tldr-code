@@ -4,7 +4,7 @@ title: Walks reachable from the daemon still drop unreadable folders silently
 column: todo
 status: tasked
 created: 2026-12-07T14:49:19+0100
-updated: 2026-12-07T14:49:19+0100
+updated: 2026-12-07T15:03:03+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ Left by TRDD-3RTDMPCX (6585f7f3). The per-request walk record names unreadable f
 ## Approval log
 
 - 2026-12-07T14:49:19+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Notes
+
+2026-12-07: the daemon spec (crates/tldr-cli/src/commands/daemon/spec.md) describes the {result, walk_issues} wrapper in three sections, but its untagged DaemonResponse sketch shows no such shape (the docs worker flagged it). The code parses the wrapper as the Result variant (test in 6585f7f3); the spec sketch should be brought in line and the three paragraphs reduced to one.
