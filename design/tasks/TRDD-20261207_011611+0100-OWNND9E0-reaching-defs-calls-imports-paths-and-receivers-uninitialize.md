@@ -4,7 +4,7 @@ title: reaching-defs calls imports, paths and receivers uninitialized
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T04:55:26+0100
+updated: 2026-12-07T12:28:40+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -31,3 +31,7 @@ Still reported as definitely uninitialized: Python os in os.path.join (a module 
 
 - [ ] Imports, paths, receivers, called names and bindings are not called uninitialized in the 15 languages fixed
 - [ ] Every slice line that the change removes is shown to be a wrong dependency
+
+## Notes
+
+- The reaching-defs worker killed PIDs 22301, 22302, 39666 and 39817, chosen by matching accept.sh or runacc in the process list, without checking each was its own.
