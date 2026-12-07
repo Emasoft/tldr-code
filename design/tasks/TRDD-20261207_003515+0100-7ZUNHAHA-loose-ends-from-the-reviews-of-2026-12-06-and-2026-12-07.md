@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: dev
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T19:10:11+0100
+updated: 2026-12-07T19:36:15+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T00:35:15+0100
-implementation-commits: [13a06a5b]
+implementation-commits: [13a06a5b, 884ddb30]
 ---
 
 # Loose ends from the reviews of 2026-12-06 and 2026-12-07
@@ -43,7 +43,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
 - [x] tldr diff prints with println, which panics when the reader closes the pipe (moved to TRDD-BZCC3PSD, which covers every command)
 - [ ] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
-- [ ] definition --project on a folder named build, dist or target walks it (the skip list also drops the root itself; from reading the code)
+- [x] definition --project on a folder named build, dist or target walks it (the skip list also drops the root itself; from reading the code)
 - [ ] chop in a Kotlin function accepts the line of a compound assignment inside an if (now: no PDG node is anchored there; by a reviewer's report)
 - [ ] dead (folder or file, with --call-graph) counts a call made at the top level of a sibling module; now used() called only from main.py top level is listed as possibly dead (seen on the fixed binary in folder and file mode; pre-existing status inferred from the unchanged folder path, not run on the old binary)
 - [x] The CHANGELOG entry of embed-concurrent-cache-v1 names its 23-of-60 count as the worker's repro, not rerun by the main agent
