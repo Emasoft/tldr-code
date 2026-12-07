@@ -964,6 +964,10 @@
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
+- **The call graph is built with less work** (TRDD-30GUQQ9K). About 20% fewer CPU instructions, and
+  about 2x faster on several cores for Python projects; memory use grows by 2 to 10%. The output is the
+  same: compared byte for byte on projects in 15 languages (few calls cross files in the C++, Kotlin,
+  Swift, Lua and Scala samples, so those prove less).
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
   - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
     Python).

@@ -37,9 +37,6 @@ pub(crate) fn extract_definitions(
     // All other languages: use the language handler registry
     let registry = LanguageRegistry::with_defaults();
     if let Some(handler) = registry.get(language) {
-        // Parse imports via the language handler
-        let imports = handler.parse_imports(source, file_path).unwrap_or_default();
-
         // Parse the tree using the builder's own parser (handles all languages)
         let tree = match parse_source(source, language) {
             Ok(t) => t,
@@ -50,6 +47,14 @@ pub(crate) fn extract_definitions(
                 };
             }
         };
+
+        // Parse imports via the language handler, over the tree just built:
+        // the handler used to parse the whole file a second time on its own
+        // (a fresh parser per file for several languages). Handlers that do
+        // not override `parse_imports_from_tree` still re-parse, as before.
+        let imports = handler
+            .parse_imports_from_tree(source, file_path, &tree)
+            .unwrap_or_default();
 
         // Extract calls via the language handler
         let calls = handler

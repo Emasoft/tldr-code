@@ -1492,8 +1492,17 @@ impl CallGraphLanguageSupport for TypeScriptHandler {
         &[".ts", ".tsx", ".js", ".jsx", ".mjs", ".cjs"]
     }
 
-    fn parse_imports(&self, source: &str, _path: &Path) -> Result<Vec<ImportDef>, ParseError> {
+    fn parse_imports(&self, source: &str, path: &Path) -> Result<Vec<ImportDef>, ParseError> {
         let tree = self.parse_source(source)?;
+        self.parse_imports_from_tree(source, path, &tree)
+    }
+
+    fn parse_imports_from_tree(
+        &self,
+        source: &str,
+        _path: &Path,
+        tree: &Tree,
+    ) -> Result<Vec<ImportDef>, ParseError> {
         let source_bytes = source.as_bytes();
         let mut imports = Vec::new();
 

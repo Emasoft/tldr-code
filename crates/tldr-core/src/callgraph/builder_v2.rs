@@ -603,6 +603,33 @@ fn resolve_method_or_attr_call(
     }
 }
 
+/// Clone the `FileIR` of each path (in order) and, when `type_lang` is set,
+/// apply receiver-type resolution to the clone using the file's source.
+///
+/// Runs the files in parallel; the result keeps the order of `paths`, and a
+/// path with no entry yields `None`. Each task touches only its own clone (the
+/// type resolver's scan cache is thread-local), so the result does not depend
+/// on thread count or scheduling.
+fn prepare_file_irs(
+    files: &std::collections::HashMap<PathBuf, FileIR>,
+    paths: &[PathBuf],
+    root: &Path,
+    type_lang: Option<Language>,
+) -> Vec<Option<FileIR>> {
+    paths
+        .par_iter()
+        .map(|path| {
+            let mut file_ir = files.get(path)?.clone();
+            if let Some(lang) = type_lang {
+                if let Ok(source) = fs::read_to_string(root.join(&file_ir.path)) {
+                    apply_type_resolution(&mut file_ir, &source, lang);
+                }
+            }
+            Some(file_ir)
+        })
+        .collect()
+}
+
 // =============================================================================
 // Main Entry Point (Spec Section 14.2)
 // =============================================================================
@@ -941,20 +968,32 @@ pub fn build_project_call_graph_v2(
     let mut file_paths: Vec<PathBuf> = ir.files.keys().cloned().collect();
     file_paths.sort();
 
-    for file_path in file_paths {
-        // Get the FileIR (need to clone to avoid borrow issues)
-        let mut file_ir = match ir.files.get(&file_path) {
-            Some(f) => f.clone(),
+    // TRDD-30GUQQ9K: the receiver-type pass (`apply_type_resolution`) only
+    // reads one file's source and writes that file's own `FileIR` clone (its
+    // only shared state is a per-thread scan cache), so it runs in parallel for
+    // a chunk of files. The resolution that follows keeps the serial, sorted
+    // order: it feeds the shared `ImportResolver` cache and `ReExportTracer`,
+    // whose query order decides which calls resolve (see above). A chunk bounds
+    // the number of cloned `FileIR`s alive at once.
+    const TYPE_RESOLUTION_CHUNK: usize = 128;
+    let type_lang = if config.use_type_resolution {
+        Language::from_str(&config.language).ok()
+    } else {
+        None
+    };
+    let mut prepared: std::vec::IntoIter<Option<FileIR>> = Vec::new().into_iter();
+
+    for (index, file_path) in file_paths.iter().enumerate() {
+        if index % TYPE_RESOLUTION_CHUNK == 0 {
+            let end = (index + TYPE_RESOLUTION_CHUNK).min(file_paths.len());
+            prepared =
+                prepare_file_irs(&ir.files, &file_paths[index..end], root, type_lang).into_iter();
+        }
+        // The FileIR clone (type resolution applied), or skip a file that vanished.
+        let file_ir = match prepared.next().flatten() {
+            Some(f) => f,
             None => continue,
         };
-
-        if config.use_type_resolution {
-            if let Ok(lang) = Language::from_str(&config.language) {
-                if let Ok(source) = fs::read_to_string(root.join(&file_ir.path)) {
-                    apply_type_resolution(&mut file_ir, &source, lang);
-                }
-            }
-        }
 
         // Step 10a: Resolve imports for this file
         let resolved_imports = resolve_imports_for_file(&file_ir, &mut import_resolver, root);

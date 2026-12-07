@@ -181,6 +181,21 @@ pub trait CallGraphLanguageSupport: Send + Sync {
     /// A vector of `ImportDef` representing all import statements in the file.
     fn parse_imports(&self, source: &str, path: &Path) -> Result<Vec<ImportDef>, ParseError>;
 
+    /// Same as [`parse_imports`](Self::parse_imports), over a tree the caller
+    /// already parsed from `source` with this language's grammar, so the file is
+    /// not parsed a second time (the call-graph builder parses every file once
+    /// for calls and definitions). The default re-parses through `parse_imports`;
+    /// a handler overrides it only when its `parse_imports` is "parse, then walk
+    /// the tree" and the tree it would build is the one the caller passes.
+    fn parse_imports_from_tree(
+        &self,
+        source: &str,
+        path: &Path,
+        _tree: &Tree,
+    ) -> Result<Vec<ImportDef>, ParseError> {
+        self.parse_imports(source, path)
+    }
+
     /// Extract function calls from a file.
     ///
     /// # Arguments

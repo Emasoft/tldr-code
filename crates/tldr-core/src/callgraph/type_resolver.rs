@@ -298,6 +298,11 @@ struct ScanCache {
     /// needle -> None after the first request (answered by a plain search, so a needle
     /// used once costs what it did before); Some(start of every match) from the second.
     needles: std::collections::HashMap<String, Option<Vec<usize>>>,
+    /// Requests made to [`rfind_token`] so far (the first is answered by a plain scan).
+    token_requests: u8,
+    /// Start offsets of every identifier token, by token text; built on the second
+    /// [`rfind_token`] request.
+    tokens: Option<std::collections::HashMap<String, Vec<usize>>>,
 }
 
 thread_local! {
@@ -316,6 +321,8 @@ impl ScanScope {
                 len: source.len(),
                 newlines: None,
                 needles: std::collections::HashMap::new(),
+                token_requests: 0,
+                tokens: None,
             });
         });
         ScanScope(())
@@ -393,6 +400,31 @@ fn lines_before_containing<'a>(
     call_line: u32,
     needle: &'a str,
 ) -> impl Iterator<Item = &'a str> + 'a {
+    lines_before(source, call_line, needle, false)
+}
+
+/// [`lines_before_containing`] for a caller that only looks at lines where `var_name`
+/// occurs as a whole identifier (it checks that itself, e.g. with `find_var_in_line`):
+/// the lines where the name occurs as a whole identifier token, nearest first. A name
+/// that is not a plain identifier falls back to the substring search, so the caller
+/// sees a superset of the lines it accepts either way (TRDD-30GUQQ9K).
+fn lines_before_with_token<'a>(
+    source: &'a str,
+    call_line: u32,
+    var_name: &'a str,
+) -> impl Iterator<Item = &'a str> + 'a {
+    lines_before(source, call_line, var_name, is_identifier(var_name))
+}
+
+/// Shared walk of [`lines_before_containing`] and [`lines_before_with_token`]:
+/// `whole_token` makes `needle` match only where it is a whole identifier token
+/// (`needle` must then be a plain identifier).
+fn lines_before<'a>(
+    source: &'a str,
+    call_line: u32,
+    needle: &'a str,
+    whole_token: bool,
+) -> impl Iterator<Item = &'a str> + 'a {
     let mut head = call_line
         .checked_sub(1)
         .filter(|_| !source.is_empty())
@@ -402,7 +434,12 @@ fn lines_before_containing<'a>(
         });
     std::iter::from_fn(move || {
         let text = head?;
-        let Some(hit) = rfind_needle(source, text.len(), needle) else {
+        let found = if whole_token {
+            rfind_token(source, text.len(), needle)
+        } else {
+            rfind_needle(source, text.len(), needle)
+        };
+        let Some(hit) = found else {
             head = None;
             return None;
         };
@@ -419,14 +456,85 @@ fn lines_before_containing<'a>(
     })
 }
 
+/// True when `text` is a non-empty run of identifier bytes (`is_ident_byte`).
+fn is_identifier(text: &str) -> bool {
+    !text.is_empty() && text.bytes().all(is_ident_byte)
+}
+
+/// Start of the last place where `token` occurs as a whole identifier (neither
+/// neighbour is an identifier byte) inside `source[..head_len]`. Same answer as a plain
+/// backward scan checked with `is_boundary`; inside a [`ScanScope`] the second and later
+/// requests are a binary search in a per-file index of identifier tokens, built once.
+fn rfind_token(source: &str, head_len: usize, token: &str) -> Option<usize> {
+    SCAN_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(cache) = guard.as_mut() {
+            if cache.ptr == source.as_ptr() as usize && cache.len == source.len() {
+                cache.token_requests = cache.token_requests.saturating_add(1);
+                // The first request is answered by a plain scan, so a file that is asked
+                // once costs what it did before; the index is built from the second.
+                if cache.token_requests >= 2 {
+                    let index = cache
+                        .tokens
+                        .get_or_insert_with(|| build_token_index(source));
+                    let positions = index.get(token)?;
+                    let fit = positions.partition_point(|at| at + token.len() <= head_len);
+                    return fit.checked_sub(1).map(|last| positions[last]);
+                }
+            }
+        }
+        let bytes = source.as_bytes();
+        source[..head_len]
+            .rmatch_indices(token)
+            .map(|(at, _)| at)
+            .find(|&at| is_boundary(bytes, at, token.len()))
+    })
+}
+
+/// Start offsets (ascending) of every identifier token of `source`, by token text.
+/// Only looked up by key, never iterated, so its hash order cannot reach any output.
+fn build_token_index(source: &str) -> std::collections::HashMap<String, Vec<usize>> {
+    let bytes = source.as_bytes();
+    let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    let mut i = 0;
+    while i < bytes.len() {
+        if is_ident_byte(bytes[i]) {
+            let start = i;
+            while i < bytes.len() && is_ident_byte(bytes[i]) {
+                i += 1;
+            }
+            // Identifier bytes are ASCII, so `start..i` lies on char boundaries.
+            let token = &source[start..i];
+            match index.get_mut(token) {
+                Some(positions) => positions.push(start),
+                None => {
+                    index.insert(token.to_string(), vec![start]);
+                }
+            }
+        } else {
+            i += 1;
+        }
+    }
+    index
+}
+
 /// Find type annotation for a variable
 ///
 /// Searches backwards from call_line to find `var: Type = ...` pattern
 fn find_type_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    // Search backwards from call_line
-    for line in lines_before_containing(source, call_line, &format!("{var_name}: ")) {
+    // Search backwards from call_line. For a plain identifier the candidate lines are
+    // those where it occurs as a whole token (a line accepted below must contain it as
+    // one: the boundary check needs the match to sit between non-identifier bytes), which
+    // a per-file token index answers without one file scan per variable (TRDD-30GUQQ9K).
+    let pattern = format!("{}: ", var_name);
+    let whole_token = is_identifier(var_name);
+    let needle = if whole_token {
+        var_name
+    } else {
+        pattern.as_str()
+    };
+    for line in lines_before(source, call_line, needle, whole_token) {
         // Pattern: `var_name: Type = ` or `var_name: Type`
-        let pattern = format!("{}: ", var_name);
         if let Some(idx) = line.find(&pattern) {
             // why: a plain substring match also matches "userid: " when var_name is
             // "id", silently attributing another variable's annotation. Require a
@@ -511,7 +619,7 @@ fn extract_type_from_annotation(s: &str) -> Option<String> {
 /// Searches backwards from call_line to find `var = Type(...)` pattern
 fn find_constructor_assignment(source: &str, var_name: &str, call_line: u32) -> Option<String> {
     // Search backwards from call_line
-    for line in lines_before_containing(source, call_line, var_name) {
+    for line in lines_before_with_token(source, call_line, var_name) {
         let idx = match find_var_in_line(line, var_name) {
             Some(i) => i,
             None => continue,
@@ -1271,7 +1379,7 @@ fn extract_rhs_type(rhs: &str) -> Option<String> {
 }
 
 fn find_generic_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    for line in lines_before_containing(source, call_line, var_name) {
+    for line in lines_before_with_token(source, call_line, var_name) {
         // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
         let Some(idx) = find_var_in_line(line, var_name) else {
             continue;
@@ -1295,7 +1403,7 @@ fn find_generic_constructor_assignment(
     var_name: &str,
     call_line: u32,
 ) -> Option<String> {
-    for line in lines_before_containing(source, call_line, var_name) {
+    for line in lines_before_with_token(source, call_line, var_name) {
         // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
         let Some(idx) = find_var_in_line(line, var_name) else {
             continue;
@@ -1316,7 +1424,7 @@ fn find_generic_constructor_assignment(
 }
 
 fn find_generic_typed_declaration(source: &str, var_name: &str, call_line: u32) -> Option<String> {
-    for line in lines_before_containing(source, call_line, var_name) {
+    for line in lines_before_with_token(source, call_line, var_name) {
         // A line without the variable is skipped, not the end of the search (TRDD-Z4387RNJ).
         let Some(idx) = find_var_in_line(line, var_name) else {
             continue;
@@ -1633,6 +1741,52 @@ mod tests {
                             assert_eq!(
                                 got, expected,
                                 "{source:?} {needle:?} {call_line} scoped={scoped} round={round}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    // TRDD-30GUQQ9K: for a plain identifier the token variant yields exactly the lines
+    // of the substring variant that hold the name as a whole identifier (the only
+    // lines the resolvers accept: they check `find_var_in_line`), in the same order;
+    // for anything else it is the substring variant.
+    #[test]
+    fn lines_before_with_token_equals_the_boundary_filtered_substring_scan() {
+        let sources = [
+            "",
+            "x = A()\n",
+            "x = A()\nxx = B()\ny.x = C()\nx2 = D()\n_x = E()\n$x = F()\nx_ = G()\nx.run()\n",
+            "a x\r\nb\r\nx c\r",
+            "é x\n日本 x\nx日本 x\nend x",
+            "x x x\nxx\nxxx x\nx\n",
+            "self.x = 1\nx: Foo = make()\nxs: Bar\nuse(x)\n",
+        ];
+        for scoped in [false, true] {
+            for source in sources {
+                let _scope = scoped.then(|| ScanScope::enter(source));
+                for name in ["x", "xx", "$x", "é", "absent", "x.run", ""] {
+                    for call_line in 0..10u32 {
+                        let substring: Vec<&str> =
+                            lines_before_containing(source, call_line, name).collect();
+                        let expected: Vec<&str> = if is_identifier(name) {
+                            substring
+                                .into_iter()
+                                .filter(|line| find_var_in_line(line, name).is_some())
+                                .collect()
+                        } else {
+                            substring
+                        };
+                        // Asked three times: the first (plain) and later (indexed)
+                        // answers are both checked.
+                        for round in 0..3 {
+                            let got: Vec<&str> =
+                                lines_before_with_token(source, call_line, name).collect();
+                            assert_eq!(
+                                got, expected,
+                                "{source:?} {name:?} {call_line} scoped={scoped} round={round}"
                             );
                         }
                     }

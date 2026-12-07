@@ -62,19 +62,29 @@ pub(crate) fn extract_python_definitions(source: &str, _file_path: &Path) -> Fil
     // "exported but no callers" for any function that is only used as a value
     // inside the same project — yet `tldr references` finds the use trivially.
     let mut defined_names: HashSet<String> = HashSet::new();
+    // One walk collects everything the later passes iterate, so the tree is
+    // walked once here instead of three times (names, definitions/imports,
+    // var types). `def_nodes` and `vt_nodes` are in document order, the same
+    // order the former separate walks visited these kinds in.
+    let mut def_nodes: Vec<tree_sitter::Node> = Vec::new();
+    let mut vt_nodes: Vec<tree_sitter::Node> = Vec::new();
     for node in walk_tree(root) {
         match node.kind() {
             "function_definition" | "class_definition" => {
                 if let Some(name_node) = node.child_by_field_name("name") {
                     defined_names.insert(get_node_text(&name_node, source_bytes).to_string());
                 }
+                def_nodes.push(node);
             }
+            "import_statement" | "import_from_statement" => def_nodes.push(node),
+            "assignment" | "typed_parameter" | "typed_default_parameter" => vt_nodes.push(node),
             _ => {}
         }
     }
 
-    // One-pass extraction for structure and calls.
-    for node in walk_tree(root) {
+    // One-pass extraction for structure and calls, over the nodes collected
+    // above (document order, so the output order is unchanged).
+    for node in def_nodes {
         match node.kind() {
             "import_statement" => {
                 // import X or import X as Y
@@ -204,19 +214,15 @@ pub(crate) fn extract_python_definitions(source: &str, _file_path: &Path) -> Fil
                         func_name.clone()
                     };
 
-                    // Extract calls within this function using the qualified caller name
-                    let mut calls = extract_python_calls(&node, source_bytes, &caller_name);
-
-                    // BUG-5: also extract function-as-value (Ref) edges so
-                    // `tldr impact` can find higher-order use of locally
-                    // defined functions (return / assignment / kwarg /
-                    // positional argument).
-                    collect_python_value_refs(
+                    // Extract calls within this function using the qualified caller name,
+                    // plus the BUG-5 function-as-value (Ref) edges so `tldr impact` can
+                    // find higher-order use of locally defined functions (return /
+                    // assignment / kwarg / positional argument). One walk yields both.
+                    let calls = extract_python_calls_and_refs(
                         &node,
                         source_bytes,
                         &caller_name,
                         &defined_names,
-                        &mut calls,
                     );
 
                     if !calls.is_empty() {
@@ -229,7 +235,7 @@ pub(crate) fn extract_python_definitions(source: &str, _file_path: &Path) -> Fil
     }
 
     // Extract VarType information from the tree before dropping it
-    result.var_types = extract_python_var_types(&tree, source_bytes);
+    result.var_types = extract_python_var_types_from_nodes(vt_nodes.into_iter(), source_bytes);
 
     // Explicitly drop the tree to free memory (per spec)
     drop(tree);
@@ -262,60 +268,113 @@ fn collect_python_value_refs(
         if node.kind() != "identifier" {
             continue;
         }
-        let name = get_node_text(&node, source);
-        if !defined_names.contains(name) {
-            continue;
-        }
-        let parent = match node.parent() {
-            Some(p) => p,
-            None => continue,
-        };
-        // Skip the identifier-form of a call's `function` field — that
-        // is the regular "Direct" / "Method" call path handled by
-        // parse_python_call.
-        if parent.kind() == "call" && parent.child_by_field_name("function").as_ref() == Some(&node)
+        if let Some(call_site) =
+            python_value_ref(&node, source, caller, defined_names, &mut emitted)
         {
-            continue;
+            sink.push(call_site);
         }
-        // Skip definition sites: `def name(...)` and `class name:`.
-        if matches!(parent.kind(), "function_definition" | "class_definition")
-            && parent.child_by_field_name("name").as_ref() == Some(&node)
-        {
-            continue;
-        }
-        // Skip attribute accesses where this identifier is the
-        // attribute name (`obj.name` — that's a method/attr access,
-        // not a free reference to the local function).
-        if parent.kind() == "attribute"
-            && parent.child_by_field_name("attribute").as_ref() == Some(&node)
-        {
-            continue;
-        }
-        // Skip parameter lists — `def f(x):` parameters are not Refs.
-        if matches!(
-            parent.kind(),
-            "parameters" | "default_parameter" | "typed_parameter" | "typed_default_parameter"
-        ) {
-            continue;
-        }
-        // Dedup per (caller, target) to keep the edge set bounded.
-        if !emitted.insert(name.to_string()) {
-            continue;
-        }
-        let line = node.start_position().row as u32 + 1;
-        sink.push(CallSite::new(
-            caller.to_string(),
-            name.to_string(),
-            CallType::Ref,
-            Some(line),
-            None,
-            None,
-            None,
-        ));
     }
 }
 
-/// Extract calls from a Python function body.
+/// The `CallType::Ref` call site for one `identifier` node, or `None` when the
+/// identifier is not a free use of a locally-defined function/class, or the
+/// name was already emitted for this caller (`emitted` carries the dedup set).
+/// Shared by [`collect_python_value_refs`] and
+/// [`extract_python_calls_and_refs`] so both make the same decision.
+fn python_value_ref(
+    node: &tree_sitter::Node,
+    source: &[u8],
+    caller: &str,
+    defined_names: &HashSet<String>,
+    emitted: &mut HashSet<String>,
+) -> Option<CallSite> {
+    let name = get_node_text(node, source);
+    if !defined_names.contains(name) {
+        return None;
+    }
+    let parent = node.parent()?;
+    // Skip the identifier-form of a call's `function` field — that
+    // is the regular "Direct" / "Method" call path handled by
+    // parse_python_call.
+    if parent.kind() == "call" && parent.child_by_field_name("function").as_ref() == Some(node) {
+        return None;
+    }
+    // Skip definition sites: `def name(...)` and `class name:`.
+    if matches!(parent.kind(), "function_definition" | "class_definition")
+        && parent.child_by_field_name("name").as_ref() == Some(node)
+    {
+        return None;
+    }
+    // Skip attribute accesses where this identifier is the
+    // attribute name (`obj.name` — that's a method/attr access,
+    // not a free reference to the local function).
+    if parent.kind() == "attribute"
+        && parent.child_by_field_name("attribute").as_ref() == Some(node)
+    {
+        return None;
+    }
+    // Skip parameter lists — `def f(x):` parameters are not Refs.
+    if matches!(
+        parent.kind(),
+        "parameters" | "default_parameter" | "typed_parameter" | "typed_default_parameter"
+    ) {
+        return None;
+    }
+    // Dedup per (caller, target) to keep the edge set bounded.
+    if !emitted.insert(name.to_string()) {
+        return None;
+    }
+    let line = node.start_position().row as u32 + 1;
+    Some(CallSite::new(
+        caller.to_string(),
+        name.to_string(),
+        CallType::Ref,
+        Some(line),
+        None,
+        None,
+        None,
+    ))
+}
+
+/// `extract_python_calls` followed by `collect_python_value_refs` for one
+/// function node, in ONE walk of its subtree instead of two. The calls come
+/// first in walk order, then the value refs in walk order, exactly the order
+/// the two separate walks appended them in, so the call list is identical.
+fn extract_python_calls_and_refs(
+    func_node: &tree_sitter::Node,
+    source: &[u8],
+    caller: &str,
+    defined_names: &HashSet<String>,
+) -> Vec<CallSite> {
+    let mut calls = Vec::new();
+    let mut refs = Vec::new();
+    let mut emitted: HashSet<String> = HashSet::new();
+    let want_refs = !defined_names.is_empty();
+    for node in walk_tree(*func_node) {
+        match node.kind() {
+            "call" => {
+                if let Some(call_site) = parse_python_call(&node, source, caller) {
+                    calls.push(call_site);
+                }
+            }
+            "identifier" if want_refs => {
+                if let Some(call_site) =
+                    python_value_ref(&node, source, caller, defined_names, &mut emitted)
+                {
+                    refs.push(call_site);
+                }
+            }
+            _ => {}
+        }
+    }
+    calls.extend(refs);
+    calls
+}
+
+/// Extract calls from a Python function body. Reference implementation for the
+/// one-walk `extract_python_calls_and_refs` (compared against it in the tests);
+/// the builder itself no longer calls it.
+#[cfg(test)]
 pub(crate) fn extract_python_calls(
     func_node: &tree_sitter::Node,
     source: &[u8],
@@ -405,19 +464,26 @@ pub(crate) fn enclosing_function_scope(node: &tree_sitter::Node, source: &[u8]) 
 // Python VarType extraction
 // =============================================================================
 
-/// Extract VarType entries from a Python source tree.
+/// Extract VarType entries from Python AST nodes (document order).
 ///
-/// Walks the AST to find:
+/// `extract_python_definitions` gathers the `assignment`, `typed_parameter`
+/// and `typed_default_parameter` nodes in the one walk it makes of the tree,
+/// so the tree is not walked again for them. Every other node kind is ignored
+/// by the match below, so passing every node of a tree gives the same result.
+///
+/// Finds:
 /// - **Constructor assignments**: `x = Foo()` -> VarType { source: "assignment" }
 /// - **Annotated assignments**: `x: Foo` or `x: Foo = ...` -> VarType { source: "annotation" }
 /// - **Parameter annotations**: `def f(x: Foo)` -> VarType { source: "parameter" }
 ///
 /// Scope is determined by the enclosing function definition, or None for module-level.
-pub(crate) fn extract_python_var_types(tree: &tree_sitter::Tree, source: &[u8]) -> Vec<VarType> {
+pub(crate) fn extract_python_var_types_from_nodes<'a>(
+    nodes: impl Iterator<Item = tree_sitter::Node<'a>>,
+    source: &[u8],
+) -> Vec<VarType> {
     let mut var_types = Vec::new();
-    let root = tree.root_node();
 
-    for node in walk_tree(root) {
+    for node in nodes {
         match node.kind() {
             // Pattern 1: x = Foo() -- constructor assignment
             // Pattern 1b: x = {} / [] / "" / () -- builtin literal assignment
@@ -2720,6 +2786,66 @@ def main():
         assert!(helper_call.is_some(), "Should find helper.run() call");
         assert_eq!(helper_call.unwrap().call_type, CallType::Method);
         assert_eq!(helper_call.unwrap().receiver, Some("helper".to_string()));
+    }
+
+    /// The one-walk `extract_python_calls_and_refs` must return exactly what the
+    /// two separate walks it replaced return: the calls of the function, then
+    /// its function-as-value refs, in the same order.
+    #[test]
+    fn test_extract_python_calls_and_refs_matches_separate_walks() {
+        let source = r#"
+def helper():
+    pass
+
+def _cb():
+    pass
+
+class K:
+    def m(self):
+        run(_cb)
+        self.helper()
+        return helper
+
+def main():
+    process(callback=_cb)
+    x = helper
+    def inner():
+        helper()
+        other(_cb)
+    inner()
+    return _cb
+"#;
+        let tree = parse_source(source, "python").unwrap();
+        let source_bytes = source.as_bytes();
+        let mut defined_names = HashSet::new();
+        for node in walk_tree(tree.root_node()) {
+            if matches!(node.kind(), "function_definition" | "class_definition") {
+                if let Some(name_node) = node.child_by_field_name("name") {
+                    defined_names.insert(get_node_text(&name_node, source_bytes).to_string());
+                }
+            }
+        }
+
+        let mut functions = 0;
+        let mut ref_edges = 0;
+        for node in walk_tree(tree.root_node()) {
+            if node.kind() != "function_definition" {
+                continue;
+            }
+            let mut expected = extract_python_calls(&node, source_bytes, "caller");
+            collect_python_value_refs(&node, source_bytes, "caller", &defined_names, &mut expected);
+            let fused =
+                extract_python_calls_and_refs(&node, source_bytes, "caller", &defined_names);
+            assert_eq!(format!("{:?}", fused), format!("{:?}", expected));
+            ref_edges += fused
+                .iter()
+                .filter(|c| c.call_type == CallType::Ref)
+                .count();
+            functions += 1;
+        }
+        // helper, _cb, K.m, main, inner
+        assert_eq!(functions, 5);
+        assert!(ref_edges > 0, "the fixture must produce Ref edges");
     }
 
     // ==========================================================================
