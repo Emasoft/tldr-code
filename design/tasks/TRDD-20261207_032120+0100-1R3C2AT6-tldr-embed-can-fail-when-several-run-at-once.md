@@ -1,10 +1,10 @@
 ---
 trdd-id: 1R3C2AT6
 title: tldr embed can fail when several run at once
-column: todo
+column: dev
 status: tasked
 created: 2026-12-07T03:21:20+0100
-updated: 2026-12-07T03:21:20+0100
+updated: 2026-12-07T18:32:23+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,4 @@ By the worker of 2U7D9PNS, three tldr embed processes started together on differ
 ## Approval log
 
 - 2026-12-07T03:21:20+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T18:32:23+0100 — column → dev by main-agent@tldr-code.
