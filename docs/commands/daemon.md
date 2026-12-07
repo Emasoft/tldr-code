@@ -55,6 +55,8 @@ Send raw query to daemon.
 tldr daemon query '{"cmd":"stats"}'
 ```
 
+When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
+
 ### daemon notify
 
 Notify daemon of file changes (invalidates cache).
