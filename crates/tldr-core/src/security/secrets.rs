@@ -113,7 +113,9 @@ pub struct SecretsReport {
     /// not counted (TRDD-9LWUVMOU).
     #[serde(default, skip_serializing_if = "is_zero")]
     pub files_skipped: usize,
-    /// One line per skipped file or folder. Absent when empty.
+    /// One line per skipped file or folder, plus one line when a folder had
+    /// candidates but every one was left out as a test file (not counted in
+    /// `files_skipped`). Absent when empty.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub warnings: Vec<String>,
 }
@@ -146,7 +148,7 @@ lazy_static::lazy_static! {
         // Private Key Header
         SecretPattern {
             name: "Private Key",
-            pattern: Regex::new(r"-----BEGIN\s*(RSA |EC |DSA |OPENSSH |PGP )?PRIVATE KEY-----").unwrap(),
+            pattern: Regex::new(r"-----BEGIN\s*(RSA |EC |DSA |OPENSSH |PGP |ENCRYPTED )?PRIVATE KEY( BLOCK)?-----").unwrap(),
             severity: Severity::Critical,
             description: "Private key header detected",
         },
@@ -208,9 +210,13 @@ lazy_static::lazy_static! {
         },
     ];
 
-    /// Test file patterns to skip by default
+    /// Test file patterns to skip by default. Matched on the part of the path
+    /// BELOW the scanned folder only (a project under `/x/latest/` is not a test
+    /// folder). `test`/`spec` must start a path segment or word: `latest/` and
+    /// `contest_x.py` are not test files, `test/`, `test_x.py`, `x_test.go`,
+    /// `x.test.js` are. (`tests/` never matched `test[_/]` and still does not.)
     static ref TEST_FILE_PATTERNS: Regex = Regex::new(
-        r"(?i)(test[_/]|_test\.|\.test\.|spec[_/]|_spec\.|\.spec\.|conftest|fixture|mock)"
+        r"(?i)((^|[^[:alnum:]])(test|spec)[_/\\]|[_.](test|spec)\.|conftest|fixture|mock)"
     ).unwrap();
 }
 
@@ -252,17 +258,30 @@ pub fn scan_secrets(
     let mut files_scanned = 0;
     // What the scan could not read, one line each (TRDD-9LWUVMOU).
     let mut warnings: Vec<String> = Vec::new();
+    // Candidates the test-file rule left out (reported when nothing else is scanned).
+    let mut left_out_as_test = 0usize;
 
     // Collect files to scan
     // walk-determinism-v2 (T5 ripple of 1491e826): sort by full path so the
     // scan runs in lexicographic order instead of OS readdir order. Findings
     // keep file order and `format_secrets_text` renders them unsorted, so
     // the report row order was filesystem-dependent before this sort.
-    let files: Vec<PathBuf> = if path.is_file() {
-        vec![path.to_path_buf()]
+    let files: Vec<(PathBuf, FileKind)> = if path.is_file() {
+        // A file named on purpose is scanned whatever it is called.
+        vec![(
+            path.to_path_buf(),
+            classify_candidate(path).unwrap_or(FileKind::Text),
+        )]
     } else {
         let mut found = Vec::new();
-        for entry in WalkDir::new(path).sort_by(|a, b| a.path().cmp(b.path())) {
+        // `.git` internals (objects, hooks, config) are never entered.
+        let walk = WalkDir::new(path)
+            .sort_by(|a, b| a.path().cmp(b.path()))
+            .into_iter()
+            .filter_entry(|e| {
+                !(e.depth() > 0 && e.file_type().is_dir() && e.file_name() == ".git")
+            });
+        for entry in walk {
             // An entry the walk cannot read (an unreadable subfolder) is a skip,
             // not a silent drop: its files were never looked at.
             let e = match entry {
@@ -276,46 +295,24 @@ pub fn scan_secrets(
             if !e.file_type().is_file() {
                 continue;
             }
-            // Filter by extension (only scan text files)
-            let ext = e.path().extension().and_then(|e| e.to_str()).unwrap_or("");
-            let scanned_type = matches!(
-                ext,
-                "py" | "js"
-                    | "ts"
-                    | "jsx"
-                    | "tsx"
-                    | "go"
-                    | "rs"
-                    | "java"
-                    | "rb"
-                    | "php"
-                    | "yaml"
-                    | "yml"
-                    | "json"
-                    | "toml"
-                    | "xml"
-                    | "env"
-                    | "sh"
-                    | "bash"
-                    | "zsh"
-                    | "config"
-                    | "cfg"
-                    | "conf"
-                    | "properties"
-            );
-            // Skip test files unless requested
-            if scanned_type
-                && (include_test || !TEST_FILE_PATTERNS.is_match(&e.path().to_string_lossy()))
-            {
-                found.push(e.path().to_path_buf());
+            // Which files are candidates, and how each is scanned: see
+            // `classify_candidate`. Skip test files unless requested; only the
+            // part below the scanned folder counts, never the folders above it.
+            if let Some(kind) = classify_candidate(e.path()) {
+                let below_root = e.path().strip_prefix(path).unwrap_or(e.path());
+                if include_test || !TEST_FILE_PATTERNS.is_match(&below_root.to_string_lossy()) {
+                    found.push((e.path().to_path_buf(), kind));
+                } else {
+                    left_out_as_test += 1;
+                }
             }
         }
         found
     };
 
     // Scan each file
-    for file_path in &files {
-        match scan_file_outcome(file_path, entropy_threshold) {
+    for (file_path, kind) in &files {
+        match scan_file_outcome(file_path, entropy_threshold, *kind) {
             FileOutcome::Scanned(file_findings) => {
                 findings.extend(file_findings);
                 files_scanned += 1;
@@ -328,6 +325,15 @@ pub fn scan_secrets(
         }
     }
     let files_skipped = warnings.len();
+    // A folder whose every candidate was left out as a test file scans nothing:
+    // say so, or an empty report reads as "no secrets here". Not a skipped file,
+    // so it is added after the count.
+    if files.is_empty() && left_out_as_test > 0 {
+        warnings.push(format!(
+            "No file was scanned: {left_out_as_test} candidate file(s) were left out as test files \
+             (tldr_secrets scans them with include_test)"
+        ));
+    }
 
     // Apply severity filter
     if let Some(min_severity) = severity_filter {
@@ -362,6 +368,139 @@ pub fn scan_secrets(
 // Internal Implementation
 // =============================================================================
 
+/// How a candidate file is scanned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum FileKind {
+    /// Source, config, dotenv, Dockerfile, script: every pattern and the entropy rule.
+    Text,
+    /// A lock file: every pattern, but not the entropy rule (integrity hashes).
+    Lock,
+    /// A private-key or certificate file: every pattern, but not the entropy rule
+    /// (the same as `Lock`); a file that is not UTF-8 is scanned lossily when it
+    /// carries a PEM header, and is a deliberate silent skip otherwise (a DER key).
+    KeyMaterial,
+}
+
+/// The start of every PEM block: what tells a PEM key with a stray non-UTF-8
+/// byte from a DER key.
+const PEM_MARK: &[u8] = b"-----BEGIN";
+
+/// The first byte of every DER key or certificate (an ASN.1 SEQUENCE). A key
+/// file of any other non-UTF-8 kind is listed as skipped like ordinary text.
+const DER_SEQUENCE: u8 = 0x30;
+
+/// Extensions of the files a folder scan opens as text.
+const SCANNED_EXTENSIONS: &[&str] = &[
+    "py",
+    "js",
+    "ts",
+    "jsx",
+    "tsx",
+    "go",
+    "rs",
+    "java",
+    "rb",
+    "php",
+    "yaml",
+    "yml",
+    "json",
+    "toml",
+    "xml",
+    "env",
+    "sh",
+    "bash",
+    "zsh",
+    "config",
+    "cfg",
+    "conf",
+    "properties",
+    // TRDD-S9RDV4P2: more places keys live.
+    "ini",
+    "tf",
+    "tfvars",
+    "kt",
+    "kts",
+    "swift",
+    "cs",
+    "scala",
+    "dockerfile",
+];
+
+/// Well-known file names (lower case) with no usable extension that commonly
+/// hold credentials. `.git` internals are never walked, so `.git/config` is not
+/// among them; `.git-credentials` is a plain file in a home or project folder.
+const CREDENTIAL_FILE_NAMES: &[&str] = &[
+    ".env",
+    ".envrc",
+    ".npmrc",
+    ".netrc",
+    "_netrc",
+    ".pypirc",
+    ".pgpass",
+    ".git-credentials",
+    "dockerfile",
+];
+
+/// Private-key file names (an `.pub` public key is not one).
+const KEY_FILE_NAMES: &[&str] = &["id_rsa", "id_dsa", "id_ecdsa", "id_ed25519"];
+
+/// Lock files that are scanned as JSON/YAML but hold integrity hashes, not secrets.
+const LOCK_FILE_NAMES: &[&str] = &["package-lock.json", "npm-shrinkwrap.json", "pnpm-lock.yaml"];
+
+/// Whether a file found in a folder walk is scanned, and how. Deterministic:
+/// by name and extension, and by shebang for an extensionless file.
+fn classify_candidate(path: &Path) -> Option<FileKind> {
+    // A lossy name: a file name that is not UTF-8 (possible on Linux) is still
+    // classified by what it is called, not dropped.
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    if KEY_FILE_NAMES.contains(&name.as_str()) || matches!(ext.as_deref(), Some("pem" | "key")) {
+        return Some(FileKind::KeyMaterial);
+    }
+    if LOCK_FILE_NAMES.contains(&name.as_str()) {
+        return Some(FileKind::Lock);
+    }
+    // `.env.local`, `.env.production`, `Dockerfile.prod`: the extension is the
+    // environment, not the type.
+    if CREDENTIAL_FILE_NAMES.contains(&name.as_str())
+        || name.starts_with(".env.")
+        || name.starts_with("dockerfile.")
+    {
+        return Some(FileKind::Text);
+    }
+    // `~/.aws/credentials` and `~/.aws/config` have no extension either.
+    if matches!(name.as_str(), "credentials" | "config")
+        && path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|d| d == ".aws")
+    {
+        return Some(FileKind::Text);
+    }
+    match ext.as_deref() {
+        Some(e) if SCANNED_EXTENSIONS.contains(&e) => Some(FileKind::Text),
+        Some(_) => None,
+        // No extension at all: a script with a `#!` line (the first two bytes are
+        // read, nothing else; content sniffing would also open a Makefile).
+        None => shebang_or_unreadable(path).then_some(FileKind::Text),
+    }
+}
+
+/// Whether an extensionless file is a script candidate: it starts with `#!`
+/// (reads two bytes), or it could not be opened or read. A file that is too
+/// short for two bytes (end of file) is not a script; any other error makes it
+/// a candidate so that the scan lists it as skipped instead of losing it.
+fn shebang_or_unreadable(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 2];
+    match std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut head)) {
+        Ok(()) => head == *b"#!",
+        Err(e) => e.kind() != std::io::ErrorKind::UnexpectedEof,
+    }
+}
+
 /// What scanning one file produced.
 enum FileOutcome {
     Scanned(Vec<SecretFinding>),
@@ -373,13 +512,27 @@ enum FileOutcome {
 }
 
 /// Read `path` and scan it, classifying why it could not be scanned.
-fn scan_file_outcome(path: &Path, entropy_threshold: f64) -> FileOutcome {
+fn scan_file_outcome(path: &Path, entropy_threshold: f64, kind: FileKind) -> FileOutcome {
     let bytes = match std::fs::read(path) {
         Ok(bytes) => bytes,
         Err(e) => return FileOutcome::Skipped(format!("could not be read ({e})")),
     };
     match String::from_utf8(bytes) {
-        Ok(content) => FileOutcome::Scanned(scan_content(path, &content, entropy_threshold)),
+        Ok(content) => FileOutcome::Scanned(scan_content(path, &content, entropy_threshold, kind)),
+        // A PEM key with a stray non-UTF-8 byte (a Latin-1 comment) still carries its
+        // header: scan it lossily so the key is not hidden. A DER key or
+        // certificate has no PEM header, cannot be pattern-scanned and is not a
+        // failure.
+        Err(e)
+            if kind == FileKind::KeyMaterial
+                && e.as_bytes().windows(PEM_MARK.len()).any(|w| w == PEM_MARK) =>
+        {
+            let content = String::from_utf8_lossy(e.as_bytes());
+            FileOutcome::Scanned(scan_content(path, &content, entropy_threshold, kind))
+        }
+        Err(e) if kind == FileKind::KeyMaterial && e.as_bytes().first() == Some(&DER_SEQUENCE) => {
+            FileOutcome::Binary
+        }
         // UTF-16 text is full of NUL bytes: its byte-order mark tells it from binary.
         Err(e)
             if !e.as_bytes().starts_with(&[0xFF, 0xFE])
@@ -396,11 +549,21 @@ fn scan_file_outcome(path: &Path, entropy_threshold: f64) -> FileOutcome {
 #[cfg(test)]
 fn scan_file(path: &Path, entropy_threshold: f64) -> TldrResult<Vec<SecretFinding>> {
     let content = std::fs::read_to_string(path)?;
-    Ok(scan_content(path, &content, entropy_threshold))
+    Ok(scan_content(
+        path,
+        &content,
+        entropy_threshold,
+        FileKind::Text,
+    ))
 }
 
 /// Scan the text of one file for secrets.
-fn scan_content(path: &Path, content: &str, entropy_threshold: f64) -> Vec<SecretFinding> {
+fn scan_content(
+    path: &Path,
+    content: &str,
+    entropy_threshold: f64,
+    kind: FileKind,
+) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
 
     for (line_num, line) in content.lines().enumerate() {
@@ -427,7 +590,15 @@ fn scan_content(path: &Path, content: &str, entropy_threshold: f64) -> Vec<Secre
         }
 
         // Check for high-entropy strings
-        for word in extract_strings(line) {
+        // The entropy rule is for source and config text only: a key file or a
+        // lock file is full of base64 bodies and integrity hashes that are not
+        // secrets.
+        let words = if kind == FileKind::Text {
+            extract_strings(line)
+        } else {
+            Vec::new()
+        };
+        for word in words {
             if word.len() >= 16 && shannon_entropy(&word) > entropy_threshold {
                 // Skip if it looks like a common non-secret pattern
                 if !is_likely_false_positive(&word) {
@@ -687,6 +858,21 @@ mod tests {
         let pattern = &SECRET_PATTERNS[2];
         assert!(pattern.pattern.is_match("-----BEGIN RSA PRIVATE KEY-----"));
         assert!(pattern.pattern.is_match("-----BEGIN PRIVATE KEY-----"));
+        let pgp = ["-----BEGIN PGP", " PRIVATE KEY", " BLOCK-----"].concat();
+        assert!(pattern.pattern.is_match(&pgp));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_classify_candidate_with_a_non_utf8_file_name() {
+        use std::os::unix::ffi::OsStrExt;
+        let name = std::ffi::OsStr::from_bytes(b"caf\xe9.py");
+        assert_eq!(classify_candidate(Path::new(name)), Some(FileKind::Text));
+        let key = std::ffi::OsStr::from_bytes(b"caf\xe9.pem");
+        assert_eq!(
+            classify_candidate(Path::new(key)),
+            Some(FileKind::KeyMaterial)
+        );
     }
 
     #[test]

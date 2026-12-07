@@ -964,7 +964,17 @@
     report files of every language (TRDD-FTUZ01GV).
   - `tldr cohesion` on a folder says `nothing was analyzed` also when C headers without classes sit
     next to the files that failed. The daemon `dead` route now says it too.
-- **`tldr diff` and `tldr fix apply --diff` always write their output file** (output-file-honored-v1, TRDD-J3RNWLAP).
+- **The secrets scan opens the files that usually hold keys** (secrets-candidates-v1, TRDD-S9RDV4P2,
+  the MCP tools that look for secrets, the `tldr-daemon` program).
+  - A folder scan never opened `.env`, `.env.local`, `Dockerfile`, `.npmrc`, `.netrc`, `.pem` and `.key` files,
+    Terraform files or scripts without an extension. It does now. It no longer enters `.git`.
+  - A project under a folder such as `latest/` or `mock-api/` was not scanned at all, without a word.
+    Only the path below the scanned folder now decides what is a test file, and a folder with
+    nothing but test files gets a warning.
+  - PGP and encrypted private keys are found. Hashes in npm and pnpm lock files are no longer reported.
+  - Still not found: `PASSWORD=value` without quotes, unless the value has a known format.
+- **`tldr diff` and `tldr fix apply --diff` write their output file** (output-file-honored-v1,
+  TRDD-J3RNWLAP).
   `tldr diff -O FILE -f compact` and `tldr fix apply --diff -o FILE` printed their report and wrote
   no file.
 - **`tldr fix check` takes its file only as `--file`** (fix-check-short-flag-v1, TRDD-0F951YC1). The
