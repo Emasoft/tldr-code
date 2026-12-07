@@ -1,13 +1,14 @@
-//! tldr-governor (TRDD-H5A8IN11, phase 1): machine-wide CPU governor building blocks.
+//! tldr-governor (TRDD-H5A8IN11): machine-wide CPU governor.
 //!
 //! Phase 1 holds the pure admission formulas, the per-core load sampler, the flock slot
-//! files and the duty-cycle supervisor. Nothing here is wired into another crate yet.
+//! files and the duty-cycle supervisor; phase 2 adds `gate` (queue, admission loop, supervised run, status) and is wired into the `tldr` binary.
 //!
 //! Unix only: the Windows LockFileEx variant is not implemented, so the crate body is empty
 //! on Windows and the workspace keeps building there.
 #![cfg(unix)]
 
 pub mod admission;
+pub mod gate;
 pub mod load;
 pub mod slots;
 pub mod supervisor;

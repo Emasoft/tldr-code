@@ -1,0 +1,111 @@
+# The tldr governor
+
+Every `tldr` command except `--help`, `--version`, `daemon` and `governor status` goes through a
+machine-wide queue and a 50% duty cycle, so several agents or sessions running `tldr` at once
+cannot pin the machine (TRDD-H5A8IN11, spec 20BE6NQT, section G1). Unix only: on Windows `tldr`
+runs ungoverned. There is no switch to turn it off.
+
+## Contract
+
+- Each tldr compute thread runs at most 50% of every 20 ms period.
+- Heavy work starts only while external load plus tldr load stays at or below half the
+  machine with half a core of margin.
+- Light work starts on its reserved slots and refreshes the load reading.
+- tldr cannot hold a core under 50% against another program. macOS has no core pinning, so two
+  tldr threads may briefly share a core.
+
+## How a command runs
+
+1. The `tldr` process you start is the front process. It parses the arguments itself (help,
+   version and usage errors never wait for a slot).
+2. It takes a slot through the queue: a flock on `turnstile.lock` (heavy lane) or
+   `light-turnstile.lock` (light lane), then a flock on a `slot-N.lock` file. The kernel drops a
+   slot when its holder dies, so nothing goes stale.
+3. It re-executes itself as a child running the same arguments, in its own process group. The
+   child waits on a pipe until the front has written the child process group id into the slot
+   file. The front then stops and resumes the whole process group (SIGSTOP and SIGCONT) with a
+   20 ms period and a duty of 0.5. The front itself is never stopped. The child sizes rayon to
+   the threads the grant allows.
+4. It buffers the child stdout, forwards stderr and exits with the child exit code. The output
+   is printed whenever the child exited on its own, with any exit code (`diagnostics` and
+   `bugbot check` report and then exit non-zero). It is never printed when the governor ends the
+   job: exit 75 (queue timeout), exit 76 (memory budget, later phase) or a job killed by a signal.
+5. When the child has exited, the front gives the stdout pipe 200 ms to drain. Anything still
+   alive in the job process group then gets SIGTERM, and SIGKILL after 1 s. Only then is the slot
+   released, so nothing keeps running unthrottled with no slot counted. A program that left the
+   group (a new session) is outside the grant: it does not hold the slot either, because the slot
+   descriptor is close-on-exec in the job, and it is not signalled. It runs unthrottled and is
+   not counted.
+
+### Nested `tldr` calls
+
+A nested front that queued for a slot its own parent holds could wait forever, so a `tldr` that
+a governed job starts can run INSIDE the parent grant instead of taking a slot. This holds only
+where the spawn site hands the grant down on purpose (today `bugbot`, through
+`gate::pass_inherited_grant`); the slot descriptor is close-on-exec in the job, so a `tldr`
+started any other way (a script, a hook, a shell) does not inherit it and queues like any
+caller. A process is INSIDE the grant only if all of these hold:
+
+1. the descriptor named by `TLDR_GOVERNOR_SLOT_FD` is open in the process and is one of the slot
+   files (same device and inode);
+2. the process group recorded in that slot file equals the process group of the process;
+3. a non-blocking flock on that descriptor succeeds (the lock is only taken after check 2 and is
+   never released there).
+
+When a check fails the descriptor is ignored and the command goes through the queue like any
+caller, so a hand-set variable, a hand-opened slot file (held or free), or a descendant in another
+process group is governed. A nested `tldr` that is inside the grant runs in-process on a 1-thread
+rayon pool.
+
+`daemon` subcommands and `governor status` run in-process, without a slot (the daemon itself is
+governed in a later phase).
+
+## Lanes and admission
+
+- Light lane: 2 reserved slots (at most `ceiling - 1`), own turnstile, no load check, fixed
+  duty 0.5. Only `body` is light for now.
+- Heavy lane: every other command. A heavy job takes one slot, plus more while the rules keep
+  admitting, up to `TLDR_MAX_THREADS_PER_JOB`. It is admitted while
+  `E + 0.5*(T+1) <= 0.5*ncpu - 0.5` and at least one core is under 45% busy over the last
+  second. With nothing held, one heavy job is always admitted.
+- Hard ceiling on threads, light slots included: `floor(ncpu/2)` (never below 1).
+  `TLDR_MAX_WORKERS` can only lower it, never raise it above `floor(ncpu/2)`.
+- `E` is the external load in cores (all busy cores minus tldr own rate `R`), `T` the threads
+  held by tldr jobs. Load comes from per-core CPU ticks (`host_processor_info` on macOS,
+  `/proc/stat` on Linux) kept in `load.snap`; a stored sample older than 5 s counts as missing.
+- Back-off: every 500 ms a heavy job re-measures. When `E + R > 0.5*ncpu` its duty is multiplied
+  by 0.8 (floor 0.1); when `E + R <= 0.5*ncpu - 1` it gains 0.05 (cap 0.5).
+
+## Queue timeout and exit 75
+
+A job waits at most `TLDR_QUEUE_TIMEOUT` seconds (default 90, so it fits inside an agent 2-minute
+timeout). On timeout it prints `tldr: busy — N jobs queued, retry` on stderr, prints nothing on
+stdout and exits with code **75**. Retry later. If the governor state directory cannot be used,
+the command exits 1: a job never runs unthrottled.
+
+## `tldr governor status`
+
+Prints JSON: `ncpu`, `ceiling`, `light_slots`, `heavy_slots`, `slots_held` (slot, lane, pid,
+`cpu_rate_cores`, `duty`), `threads_held`, `queued`, `tldr_load_cores` (R), `busy_cores`,
+`external_load_cores` (E), `free_cores`, `governor_dir`. `busy_cores`, `external_load_cores` and
+`free_cores` are `null` while no load baseline exists.
+
+## Environment variables
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `TLDR_GOVERNOR_DIR` | `<cache dir>/tldr/governor` | state directory (slots, turnstiles, `load.snap`) |
+| `TLDR_MAX_WORKERS` | `floor(ncpu/2)` | lowers the hard ceiling (it cannot raise it above `floor(ncpu/2)`) |
+| `TLDR_MAX_THREADS_PER_JOB` | 4 | most threads one heavy job takes |
+| `TLDR_QUEUE_TIMEOUT` | 90 | seconds to wait for a slot before exit 75 |
+| `TLDR_GOVERNOR_TRACE` | unset | file that receives one `start` and one `end` line per job (pid, lane, threads, cycles, wall, user and sys CPU, duty); used by the tests |
+
+## Exit codes
+
+The exit code of the command, except: 75 queue timeout, 1 governor failure, 128+N when the
+command was killed by signal N (no stdout is printed then).
+
+## Not covered yet
+
+Windows (the governor is unix only; there `tldr` runs ungoverned), the daemon, the MCP server and
+the `tldr-daemon` binary (later phases), RAM tokens, and `QOS_CLASS_UTILITY` for the job child.

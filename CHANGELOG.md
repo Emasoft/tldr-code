@@ -4,6 +4,31 @@
 
 ### Added
 
+- **Governor: every `tldr` command except `--help`, `--version`, `daemon` and `governor status`
+  runs through a machine-wide queue and a 50% duty cycle; `tldr governor status`**
+  (governor-cli-v1, TRDD-H5A8IN11 phase 2, `crates/tldr-governor`,
+  `crates/tldr-cli/src/{main.rs,governor_front.rs}`, `docs/governor.md`).
+  A `tldr` command takes a slot (heavy lane for every command, a reserved light
+  lane for `body`) through flock turnstiles and slot files, then runs as a child
+  in its own process group that a supervisor stops and resumes (20 ms period,
+  duty 0.5, lowered by the load back-off rules). Admission follows the measured
+  machine load (per-core CPU ticks, baselines older than 5 s count as missing);
+  the hard ceiling is `floor(ncpu/2)` threads, and `TLDR_MAX_WORKERS` can only
+  lower it. The child stdout is buffered and printed when the child exited on its
+  own (any exit code). A job that waits longer than `TLDR_QUEUE_TIMEOUT` seconds
+  (default 90) exits 75 with `tldr: busy — N jobs queued, retry`. When the job
+  exits, anything it left in its process group is ended (SIGTERM, SIGKILL after
+  1 s) before the slot is released. A `tldr` that a job starts through a spawn
+  site that hands the grant down (today `bugbot`) runs inside its parent grant
+  (inherited slot descriptor, recorded process group, held lock); any other
+  `tldr` queues. `--help`, `--version`, `daemon` and `governor status` run
+  in-process. New `tldr governor status` prints ncpu, ceiling, held slots (lane,
+  pid, duty), queue length and load as JSON. Env: `TLDR_GOVERNOR_DIR`,
+  `TLDR_MAX_WORKERS`, `TLDR_MAX_THREADS_PER_JOB`, `TLDR_QUEUE_TIMEOUT`,
+  `TLDR_GOVERNOR_TRACE`. Unix only; the daemon, MCP server and Windows are not
+  governed yet. `admission::ceiling` is now at least 1 and the light lane leaves
+  one heavy slot.
+
 - **Markup node-tree navigation: `DefinitionInfo::depth` +
   `structure --max-depth N` + tree-indented text mode**
   (markup-node-tree-v1, `crates/tldr-core/src/ast/elements.rs`,

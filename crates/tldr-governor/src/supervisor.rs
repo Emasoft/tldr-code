@@ -21,6 +21,7 @@ use std::io::{self, Read, Write};
 use std::os::unix::process::{CommandExt, ExitStatusExt};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use crate::admission::{DUTY_MAX, DUTY_MIN};
@@ -29,6 +30,14 @@ use crate::admission::{DUTY_MAX, DUTY_MIN};
 pub const PERIOD: Duration = Duration::from_millis(20);
 /// How often the tick callback runs (rate refresh and back-off decisions).
 pub const TICK: Duration = Duration::from_millis(500);
+/// How long the supervisor waits for the end of the stdout pipe after the direct child exited.
+pub const STDOUT_GRACE: Duration = Duration::from_millis(200);
+/// How long a leftover member of the job process group may take to end on SIGTERM before the
+/// supervisor sends SIGKILL.
+pub const TERM_GRACE: Duration = Duration::from_secs(1);
+/// How long `signal_group` waits for the child to become reapable after an EPERM before it
+/// reports the EPERM as an error.
+pub const EPERM_EXIT_WAIT: Duration = Duration::from_millis(500);
 
 /// Poll granularity while waiting for the child or an interrupt.
 const POLL: Duration = Duration::from_millis(2);
@@ -97,6 +106,8 @@ pub struct Outcome {
     pub cycles: u64,
     /// True when SIGINT was forwarded to the child.
     pub interrupted: bool,
+    /// True when the child was killed by a signal (it did not end by itself).
+    pub signaled: bool,
     /// Wall time from spawn to exit.
     pub wall: Duration,
 }
@@ -106,9 +117,12 @@ impl Outcome {
         self.code == 0
     }
 
-    /// Write the captured stdout to `out` only when the child exited 0.
-    pub fn print_stdout_if_success(&self, out: &mut dyn Write) -> io::Result<()> {
-        if self.success() {
+    /// Write the captured stdout to `out` when the child ended on its own (any exit code;
+    /// main-agent decision recorded on TRDD-H5A8IN11, 2026-12-07: `diagnostics` and `bugbot
+    /// check` report and then exit non-zero). It prints nothing when a signal ended the child
+    /// (the governor killed it, or it crashed).
+    pub fn print_stdout_unless_signaled(&self, out: &mut dyn Write) -> io::Result<()> {
+        if !self.signaled {
             out.write_all(&self.stdout)?;
             out.flush()?;
         }
@@ -116,10 +130,14 @@ impl Outcome {
     }
 }
 
-/// `kill(2)` with errors checked. ESRCH (the process is gone) is benign.
+/// `kill(2)` on the whole process GROUP of the child (`-pid`: the child is its own group
+/// leader, see `process_group(0)` in [`supervise`]), errors checked. A nested `tldr` or any
+/// other descendant that stays in the group is stopped and resumed with the child, so it is
+/// duty-cycled too. ESRCH (the group is gone) is benign; every other error, EPERM included,
+/// is returned (see `Run::signal_group` for the one EPERM case that means "the child exited").
 fn signal(pid: i32, sig: libc::c_int) -> io::Result<()> {
     // SAFETY: kill takes two integers and touches no memory of this process.
-    let rc = unsafe { libc::kill(pid, sig) };
+    let rc = unsafe { libc::kill(-pid, sig) };
     if rc == 0 {
         return Ok(());
     }
@@ -128,6 +146,36 @@ fn signal(pid: i32, sig: libc::c_int) -> io::Result<()> {
         Ok(())
     } else {
         Err(err)
+    }
+}
+
+/// True while process group `pgid` has a live member (`kill(-pgid, 0)`; macOS answers EPERM for
+/// a group that holds only a zombie, which counts as gone).
+fn group_alive(pgid: i32) -> bool {
+    // SAFETY: kill with signal 0 only checks that the group exists; it touches no memory.
+    unsafe { libc::kill(-pgid, 0) == 0 }
+}
+
+/// End what is left in the process group of the exited child: nothing when the group is
+/// empty (the normal case, no delay); else SIGTERM (and SIGCONT, a stopped process cannot act
+/// on SIGTERM), then SIGKILL once [`TERM_GRACE`] has passed, then a short wait for the kernel
+/// to reap the members.
+fn end_group(pgid: i32) {
+    if !group_alive(pgid) {
+        return;
+    }
+    let _ = signal(pgid, libc::SIGTERM);
+    let _ = signal(pgid, libc::SIGCONT);
+    let until = Instant::now() + TERM_GRACE;
+    while group_alive(pgid) && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if group_alive(pgid) {
+        let _ = signal(pgid, libc::SIGKILL);
+        let until = Instant::now() + Duration::from_millis(500);
+        while group_alive(pgid) && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 }
 
@@ -158,6 +206,33 @@ struct Run<'a> {
 }
 
 impl Run<'_> {
+    /// Signal the process group of the child. `Ok(Some(status))` when the signal failed with
+    /// EPERM AND the direct child has exited: macOS answers EPERM for a group whose only
+    /// member is a zombie or is just exiting, which means "gone". `try_wait` is polled for up
+    /// to [`EPERM_EXIT_WAIT`] because an exiting child is not reapable at that instant (seen
+    /// in practice: a bare `try_wait` right after the EPERM still says "running"). The exit
+    /// status is handed back, so a child that exits while it is stopped or about to be
+    /// stopped keeps its own exit code. Every other failure, EPERM with a child that stays
+    /// alive included, is returned as an error: a job that cannot be signalled cannot be
+    /// throttled, so it must fail, not run unthrottled.
+    fn signal_group(&mut self, sig: libc::c_int) -> io::Result<Option<ExitStatus>> {
+        match signal(self.pid, sig) {
+            Ok(()) => Ok(None),
+            Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
+                let until = Instant::now() + EPERM_EXIT_WAIT;
+                loop {
+                    if let Some(status) = self.child.try_wait()? {
+                        return Ok(Some(status));
+                    }
+                    if Instant::now() >= until {
+                        return Err(e);
+                    }
+                    std::thread::sleep(Duration::from_millis(2));
+                }
+            }
+            Err(e) => Err(e),
+        }
+    }
     /// Wait up to `d`, polling the child, the interrupt flag and the tick timer every
     /// 2 ms at most. `Some(status)` when the child ended.
     fn nap(&mut self, d: Duration) -> io::Result<Option<ExitStatus>> {
@@ -165,8 +240,12 @@ impl Run<'_> {
         loop {
             if !self.interrupted && self.interrupt.load(Ordering::SeqCst) {
                 self.interrupted = true;
-                signal(self.pid, libc::SIGCONT)?;
-                signal(self.pid, libc::SIGINT)?;
+                if let Some(status) = self.signal_group(libc::SIGCONT)? {
+                    return Ok(Some(status));
+                }
+                if let Some(status) = self.signal_group(libc::SIGINT)? {
+                    return Ok(Some(status));
+                }
             }
             if let Some(status) = self.child.try_wait()? {
                 return Ok(Some(status));
@@ -191,7 +270,9 @@ impl Run<'_> {
             // Resume at the top of every period: the previous period may have ended in
             // SIGSTOP, and the duty may now be 1.0 (no stop this period). Harmless when the
             // child is already running.
-            signal(self.pid, libc::SIGCONT)?;
+            if let Some(status) = self.signal_group(libc::SIGCONT)? {
+                return Ok((status, cycles));
+            }
             // After SIGINT the child is left running so it can shut down.
             if self.interrupted || d >= 1.0 {
                 if let Some(status) = self.nap(period)? {
@@ -206,7 +287,9 @@ impl Run<'_> {
             if self.interrupted {
                 continue;
             }
-            signal(self.pid, libc::SIGSTOP)?;
+            if let Some(status) = self.signal_group(libc::SIGSTOP)? {
+                return Ok((status, cycles));
+            }
             cycles += 1;
             if let Some(status) = self.nap(period - on)? {
                 return Ok((status, cycles));
@@ -235,19 +318,59 @@ pub fn supervise(
     tick_every: Duration,
     on_tick: &mut dyn FnMut(u32),
 ) -> io::Result<Outcome> {
+    supervise_with_spawn(
+        cmd,
+        period,
+        duty,
+        interrupt,
+        tick_every,
+        on_tick,
+        &mut |_| {},
+    )
+}
+
+/// Like [`supervise`], and `on_spawn(child_pid)` runs right after the spawn and before the
+/// first duty period. The child is the leader of its own process group, so its pid is also
+/// its group id. A caller that needs the child to wait for something that depends on that pid
+/// (the slot record with the group id) makes the child block on an inherited pipe.
+pub fn supervise_with_spawn(
+    cmd: &mut Command,
+    period: Duration,
+    duty: &Duty,
+    interrupt: &AtomicBool,
+    tick_every: Duration,
+    on_tick: &mut dyn FnMut(u32),
+    on_spawn: &mut dyn FnMut(u32),
+) -> io::Result<Outcome> {
     cmd.stdout(Stdio::piped()).process_group(0);
     let started = Instant::now();
     let mut child = cmd.spawn()?;
     let pid =
         i32::try_from(child.id()).map_err(|_| io::Error::other("child pid does not fit in i32"))?;
     let mut guard = ChildGuard { pid, armed: true };
+    on_spawn(child.id());
     let mut stdout = child
         .stdout
         .take()
         .ok_or_else(|| io::Error::other("child stdout was not piped"))?;
-    let reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        stdout.read_to_end(&mut buf).map(|_| buf)
+    let shared = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let (tx, rx) = mpsc::channel::<io::Result<()>>();
+    let reader_buf = Arc::clone(&shared);
+    // ubs:ignore - the reader thread is detached on purpose: it ends at EOF of the stdout pipe, and the supervisor bounds the wait with STDOUT_GRACE instead of joining (a descendant holding the pipe would block a join forever).
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 8192];
+        let result = loop {
+            match stdout.read(&mut chunk) {
+                Ok(0) => break Ok(()),
+                Ok(n) => reader_buf
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .extend_from_slice(&chunk[..n]),
+                Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+                Err(e) => break Err(e),
+            }
+        };
+        let _ = tx.send(result);
     });
     let mut run = Run {
         child,
@@ -267,14 +390,33 @@ pub fn supervise(
             let _ = signal(pid, libc::SIGKILL);
             let _ = run.child.wait();
             guard.armed = false;
-            let _ = reader.join();
+            // (the reader thread is detached: it ends when every writer of the pipe is gone)
             return Err(e);
         }
     };
     guard.armed = false;
-    let stdout = reader
-        .join()
-        .map_err(|_| io::Error::other("stdout reader thread panicked"))??;
+    // The direct child ended (exit code known). Final rule for what it leaves behind:
+    // 1. resume any group member that the last SIGSTOP left stopped;
+    // 2. descendants that kept the stdout pipe would keep the reader waiting for EOF, so the
+    //    reader gets a short grace ([`STDOUT_GRACE`]) to drain what is in flight;
+    // 3. whatever is still alive in the process group is ended: SIGTERM, then SIGKILL after
+    //    [`TERM_GRACE`]. The caller releases the slot only after this returns, so nothing keeps
+    //    running unthrottled with no slot counted. A descendant that left the group (setsid)
+    //    is outside the grant by its own act: it does not hold the slot (the slot descriptor
+    //    is close-on-exec in the job) and it is not signalled.
+    let _ = signal(pid, libc::SIGCONT);
+    let drained = rx.recv_timeout(STDOUT_GRACE);
+    if let Ok(Err(e)) = drained {
+        // A read error must not leave group members running after the slot is released.
+        end_group(pid);
+        return Err(e);
+    }
+    end_group(pid);
+    if drained.is_err() {
+        // The pipe closes once the group is gone: collect what arrived since the grace.
+        let _ = rx.recv_timeout(Duration::from_millis(100));
+    }
+    let stdout = std::mem::take(&mut *shared.lock().unwrap_or_else(|e| e.into_inner()));
     let code = match (status.code(), status.signal()) {
         (Some(c), _) => c,
         (None, Some(s)) => 128 + s,
@@ -285,6 +427,7 @@ pub fn supervise(
         stdout,
         cycles,
         interrupted: run.interrupted,
+        signaled: status.code().is_none(),
         wall: started.elapsed(),
     })
 }
@@ -315,7 +458,7 @@ mod tests {
     }
 
     #[test]
-    fn stdout_is_captured_and_printed_only_on_success() {
+    fn stdout_is_captured_and_printed_unless_the_job_was_signaled() {
         let no = AtomicBool::new(false);
         let mut ok = Command::new("sh");
         ok.args(["-c", "echo hi"]);
@@ -323,7 +466,7 @@ mod tests {
         assert_eq!(out.code, 0);
         assert_eq!(out.stdout, b"hi\n");
         let mut sink = Vec::new();
-        out.print_stdout_if_success(&mut sink).unwrap();
+        out.print_stdout_unless_signaled(&mut sink).unwrap();
         assert_eq!(sink, b"hi\n");
 
         let mut bad = Command::new("sh");
@@ -333,16 +476,162 @@ mod tests {
         assert!(!out.success());
         assert_eq!(out.stdout, b"partial\n");
         let mut sink = Vec::new();
-        out.print_stdout_if_success(&mut sink).unwrap();
+        out.print_stdout_unless_signaled(&mut sink).unwrap();
+        // A job that ends on its own keeps its report, also at a non-zero exit.
+        assert_eq!(sink, b"partial\n");
+
+        // A job the governor (or anything else) ends by a signal prints nothing.
+        let mut killed = Command::new("sh");
+        killed.args(["-c", "echo partial; kill -KILL $$"]);
+        let out = run_with(&mut killed, 0.5, &no);
+        assert!(out.signaled);
+        assert_eq!(out.code, 128 + libc::SIGKILL);
+        assert_eq!(out.stdout, b"partial\n");
+        let mut sink = Vec::new();
+        out.print_stdout_unless_signaled(&mut sink).unwrap();
         assert!(sink.is_empty());
     }
 
     #[test]
+    fn leftover_group_members_are_ended_before_the_supervisor_returns() {
+        let no = AtomicBool::new(false);
+        let mut pgid = 0u32;
+        // A background sleep stays in the job group after the shell exits; its stdout is the
+        // job pipe, so the reader sees no EOF until the group is ended.
+        let mut c = Command::new("sh");
+        c.args(["-c", "sleep 30 & echo hi"]);
+        let _serial = crate::testutil::serial();
+        let t = Instant::now();
+        let out = supervise_with_spawn(
+            &mut c,
+            PERIOD,
+            &Duty::new(0.5),
+            &no,
+            TICK,
+            &mut |_| {},
+            &mut |pid| pgid = pid,
+        )
+        .expect("supervise");
+        assert_eq!(out.code, 0);
+        assert_eq!(out.stdout, b"hi\n");
+        assert!(
+            t.elapsed() < Duration::from_secs(5),
+            "took {:?}",
+            t.elapsed()
+        );
+        assert!(!group_alive(pgid as i32), "the group must be gone");
+    }
+
+    #[test]
+    fn leftover_that_ignores_sigterm_is_killed_after_the_term_grace() {
+        let no = AtomicBool::new(false);
+        let mut pgid = 0u32;
+        let mut c = Command::new("sh");
+        c.args([
+            "-c",
+            "trap \"\" TERM; sleep 30 </dev/null >/dev/null 2>&1 & exit 0",
+        ]);
+        let _serial = crate::testutil::serial();
+        let t = Instant::now();
+        let out = supervise_with_spawn(
+            &mut c,
+            PERIOD,
+            &Duty::new(0.5),
+            &no,
+            TICK,
+            &mut |_| {},
+            &mut |pid| pgid = pid,
+        )
+        .expect("supervise");
+        assert_eq!(out.code, 0);
+        let took = t.elapsed();
+        assert!(
+            took >= TERM_GRACE,
+            "SIGKILL came before the grace: {took:?}"
+        );
+        assert!(took < Duration::from_secs(5), "took {took:?}");
+        assert!(!group_alive(pgid as i32), "the group must be gone");
+    }
+
+    #[test]
+    fn a_clean_job_pays_no_group_wait() {
+        let no = AtomicBool::new(false);
+        let mut c = Command::new("sh");
+        c.args(["-c", "echo done"]);
+        let _serial = crate::testutil::serial();
+        let t = Instant::now();
+        let out = supervise(&mut c, PERIOD, &Duty::new(0.5), &no, TICK, &mut |_| {}).unwrap();
+        assert_eq!(out.stdout, b"done\n");
+        assert!(
+            t.elapsed() < Duration::from_millis(150),
+            "{:?}",
+            t.elapsed()
+        );
+    }
+
+    #[test]
+    fn a_child_that_is_a_zombie_when_signalled_keeps_its_exit_code() {
+        // The child has exited but is not reaped when the supervisor signals its group: on
+        // macOS that is EPERM, which must read as "the child exited" (status 7), never as an
+        // error. On Linux the signal simply succeeds and `wait` gives the same status.
+        let _serial = crate::testutil::serial();
+        let mut cmd = Command::new("sh");
+        cmd.args(["-c", "exit 7"]).process_group(0);
+        let child = cmd.spawn().unwrap();
+        let pid = child.id() as i32;
+        std::thread::sleep(Duration::from_millis(300));
+        let no = AtomicBool::new(false);
+        let mut tick = |_: u32| {};
+        let mut run = Run {
+            child,
+            pid,
+            interrupt: &no,
+            interrupted: false,
+            tick_every: TICK,
+            last_tick: Instant::now(),
+            on_tick: &mut tick,
+        };
+        let status = match run
+            .signal_group(libc::SIGSTOP)
+            .expect("a zombie is not an error")
+        {
+            Some(status) => status,
+            None => run.child.wait().unwrap(),
+        };
+        assert_eq!(status.code(), Some(7));
+    }
+
+    #[test]
+    fn a_child_that_exits_while_the_supervisor_throttles_it_keeps_its_exit_code() {
+        // Low duty: the child spends most of every period stopped, so its exit lands next to
+        // a SIGSTOP or SIGCONT often. Every run must end with the child code, never an error.
+        let no = AtomicBool::new(false);
+        for _ in 0..15 {
+            let mut c = Command::new("sh");
+            c.args(["-c", "sleep 0.05; exit 7"]);
+            let out = run_with(&mut c, 0.1, &no);
+            assert_eq!(out.code, 7);
+            assert!(!out.signaled);
+        }
+    }
+
+    #[test]
     fn death_by_signal_maps_to_128_plus_signal() {
+        // (phase 2: a signal death is flagged, an exit code of 130 is not)
+        let by_exit = run_with(
+            // ubs:ignore - test-only: a fixed literal "exit 130" run through sh to produce an exit code, no input is interpolated.
+            Command::new("sh").args(["-c", "exit 130"]),
+            1.0,
+            &AtomicBool::new(false),
+        );
+        assert_eq!(by_exit.code, 130);
+        assert!(!by_exit.signaled);
         let no = AtomicBool::new(false);
         let mut c = Command::new("sh");
         c.args(["-c", "kill -TERM $$"]);
-        assert_eq!(run_with(&mut c, 1.0, &no).code, 128 + libc::SIGTERM);
+        let killed = run_with(&mut c, 1.0, &no);
+        assert_eq!(killed.code, 128 + libc::SIGTERM);
+        assert!(killed.signaled);
     }
 
     #[test]

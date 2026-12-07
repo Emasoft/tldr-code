@@ -237,11 +237,20 @@ impl TldrDifferentialEngine {
 
     /// Low-level: spawn `tldr` with the given arguments, capture stdout, parse as JSON.
     fn run_tldr_raw(&self, args: &[String]) -> Result<serde_json::Value, String> {
-        let child = Command::new("tldr")
-            .args(args)
+        let mut cmd = Command::new("tldr");
+        cmd.args(args)
             .stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::piped())
-            .spawn();
+            .stderr(std::process::Stdio::piped());
+        // TRDD-H5A8IN11: when this process runs inside a governor grant, the nested `tldr` is
+        // handed that grant (a dup of the slot descriptor) so it does not queue for a slot that
+        // its own parent holds. The dup is closed here right after the spawn.
+        #[cfg(unix)]
+        let grant_fd = tldr_governor::gate::pass_inherited_grant(&mut cmd)
+            .ok()
+            .flatten();
+        let child = cmd.spawn();
+        #[cfg(unix)]
+        drop(grant_fd);
 
         let child = match child {
             Ok(c) => c,

@@ -95,6 +95,10 @@ wu-diff = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+# TRDD-H5A8IN11 phase 2: machine-wide governor (queue, slots, duty cycle) and the rayon pool
+# the `__job` child sizes to its slot grant.
+tldr-governor = { path = "../tldr-governor", version = "0.4.1-fork.1" }
+rayon = "1.10"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.52", features = ["Win32_Storage_FileSystem", "Win32_System_Threading", "Win32_Foundation", "Win32_System_IO"] }

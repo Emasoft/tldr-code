@@ -35,6 +35,10 @@ use clap::{Parser, Subcommand};
 
 use tldr_core::Language;
 
+// TRDD-H5A8IN11 phase 2: the governor front process and the `__job` side (unix only).
+#[cfg(unix)]
+mod governor_front;
+
 use tldr_cli::commands::remaining::{ApiCheckArgs, VulnArgs};
 use tldr_cli::commands::{
     ApiSurfaceArgs, AvailableArgs, BodyArgs, BugbotCheckArgs, CacheClearArgs, CacheStatsArgs,
@@ -291,6 +295,10 @@ pub enum Command {
     #[command(subcommand)]
     Cache(CacheCommand),
 
+    /// Machine-wide governor: slots, queue, load and duty (see docs/governor.md)
+    #[command(subcommand)]
+    Governor(GovernorCommand),
+
     // -------------------------------------------------------------------------
     // Phase 7-8: Warm and Stats Commands
     // -------------------------------------------------------------------------
@@ -482,6 +490,14 @@ pub enum CacheCommand {
     Clear(CacheClearArgs),
 }
 
+/// Governor subcommands
+#[derive(Debug, Subcommand)]
+pub enum GovernorCommand {
+    /// Print the governor state as JSON: ncpu, ceiling, held slots (lane, pid, duty),
+    /// queue length, external load, tldr load and free cores
+    Status,
+}
+
 /// Bugbot subcommands
 #[derive(Debug, Subcommand)]
 pub enum BugbotCommand {
@@ -490,7 +506,35 @@ pub enum BugbotCommand {
 }
 
 fn main() -> ExitCode {
-    let cli = Cli::parse();
+    // TRDD-H5A8IN11 phase 2: `tldr __job <args>` is the hidden form a governed front process
+    // re-executes itself with. Help, version and usage errors are handled by clap here,
+    // in-process, before any slot is taken.
+    // The supervisor holds its job here until the slot records carry the job process group.
+    #[cfg(unix)]
+    tldr_governor::gate::wait_for_supervisor();
+    let mut raw_args: Vec<std::ffi::OsString> = std::env::args_os().collect();
+    let job_mode = raw_args.get(1).is_some_and(|a| a == "__job");
+    if job_mode {
+        raw_args.remove(1);
+    }
+    let cli = Cli::parse_from(raw_args.clone());
+    #[cfg(unix)]
+    {
+        // INSIDE a grant (gate::in_grant: inherited slot descriptor, recorded process group
+        // equal to ours, lock held): the `__job` child of a supervisor, or a tldr that job
+        // started. It takes no slot and runs in-process. Anything else, a hand-run `__job`
+        // included, goes through the queue like any caller (the front re-executes the
+        // arguments without `__job`).
+        if governor_front::inside_a_grant() {
+            if job_mode {
+                governor_front::size_job_pool();
+            } else {
+                governor_front::size_nested_pool();
+            }
+        } else if let Some(lane) = governor_lane(&cli.command) {
+            return governor_front::run_front(lane, &raw_args[1..]);
+        }
+    }
 
     // TRDD-BZCC3PSD: a reader that closes the pipe is not a failure (see
     // `exit_quietly_on_closed_stdout`). The foreground daemon is the one
@@ -727,9 +771,41 @@ fn command_name(cmd: &Command) -> &'static str {
         Command::ApiCheck(_) => "api-check",
         Command::Vuln(_) => "vuln",
         Command::Fix(_) => "fix",
+        Command::Governor(GovernorCommand::Status) => "governor status",
         Command::Bugbot(sub) => match sub {
             BugbotCommand::Check(_) => "bugbot check",
         },
+    }
+}
+
+/// `tldr governor status`: the state of the machine-wide governor as JSON.
+#[cfg(unix)]
+fn governor_status(format: OutputFormat) -> Result<()> {
+    let state = governor_front::status_json()?;
+    let text = if matches!(format, OutputFormat::Compact) {
+        serde_json::to_string(&state)?
+    } else {
+        serde_json::to_string_pretty(&state)?
+    };
+    println!("{text}");
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn governor_status(_format: OutputFormat) -> Result<()> {
+    anyhow::bail!("the governor is not implemented on this platform")
+}
+
+/// Governor lane of a command, `None` for the commands that run in-process: the long-lived
+/// daemon (phase 3) and `governor status`. Everything else is governed; `body` is the only
+/// light-lane command for now.
+#[cfg(unix)]
+fn governor_lane(cmd: &Command) -> Option<tldr_governor::slots::Lane> {
+    use tldr_governor::slots::Lane;
+    match cmd {
+        Command::Daemon(_) | Command::Governor(_) => None,
+        Command::Body(_) => Some(Lane::Light),
+        _ => Some(Lane::Heavy),
     }
 }
 
@@ -870,6 +946,8 @@ fn run_command(cli: &Cli) -> Result<()> {
         // Gvn: archived
         // Fix: error diagnosis and auto-fix
         Command::Fix(args) => args.run(cli.format, q, cli.lang),
+        // Governor
+        Command::Governor(GovernorCommand::Status) => governor_status(cli.format),
         // Bugbot
         Command::Bugbot(bugbot_cmd) => match bugbot_cmd {
             BugbotCommand::Check(args) => args.run(cli.format, q, cli.lang),

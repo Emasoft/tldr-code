@@ -6,6 +6,8 @@
 //! Notation: `ncpu` logical cores, `E` external load in cores (aggregate busy cores minus
 //! the tldr CPU rate `R`), `T` threads held by tldr jobs (light slots included).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 /// Light-lane slots reserved inside the hard ceiling (never more than the ceiling itself).
 pub const LIGHT_SLOT_TARGET: usize = 2;
 /// Busy fraction below which a core counts as free for heavy admission.
@@ -22,14 +24,37 @@ pub const RESTORE_STEP: f64 = 0.05;
 /// Tolerance for the float comparisons against the thresholds.
 const EPS: f64 = 1e-9;
 
-/// Hard ceiling on tldr threads, light slots included: floor(ncpu / 2).
-pub fn ceiling(ncpu: usize) -> usize {
-    ncpu / 2
+/// Process-wide ceiling override (0 = none), see [`set_max_workers`].
+static MAX_WORKERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Lower the ceiling for this process (`TLDR_MAX_WORKERS`); 0 clears it. The override can
+/// only LOWER the ceiling: there is no off switch and the 50%-of-machine ceiling cannot be
+/// raised (see [`ceiling`]). Only the ceiling changes: the load formula keeps the real `ncpu`.
+pub fn set_max_workers(n: usize) {
+    MAX_WORKERS.store(n, Ordering::Relaxed);
 }
 
-/// Slots reserved for the light lane: 2, but never more than the ceiling.
+/// Hard ceiling on tldr threads, light slots included: floor(ncpu / 2), never below 1 so a
+/// heavy job always has a slot file to take (phase 2: phase 1 left no heavy slot at ceiling
+/// 0 or 1). The `TLDR_MAX_WORKERS` override ([`set_max_workers`]) may only lower it, never
+/// raise it above that value.
+pub fn ceiling(ncpu: usize) -> usize {
+    ceiling_with(ncpu, MAX_WORKERS.load(Ordering::Relaxed))
+}
+
+/// [`ceiling`] for an explicit override (0 = none); pure, so tests need not touch the global.
+fn ceiling_with(ncpu: usize, max_workers: usize) -> usize {
+    let machine = (ncpu / 2).max(1);
+    match max_workers {
+        0 => machine,
+        n => n.min(machine),
+    }
+}
+
+/// Slots reserved for the light lane: 2, but always leaving one heavy slot (phase 2: at
+/// ceiling 2 the reserved 2 would have emptied the heavy partition).
 pub fn light_slots(ncpu: usize) -> usize {
-    LIGHT_SLOT_TARGET.min(ceiling(ncpu))
+    LIGHT_SLOT_TARGET.min(ceiling(ncpu).saturating_sub(1))
 }
 
 /// Ceiling on heavy threads: the hard ceiling minus the reserved light slots.
@@ -163,11 +188,21 @@ mod tests {
         assert_eq!(light_slots(14), 2);
         assert_eq!(heavy_ceiling(14), 5);
         assert_eq!(ceiling(2), 1);
-        assert_eq!(light_slots(2), 1);
-        assert_eq!(heavy_ceiling(2), 0);
-        assert_eq!(ceiling(1), 0);
+        assert_eq!(light_slots(2), 0);
+        assert_eq!(heavy_ceiling(2), 1);
+        assert_eq!(ceiling(1), 1);
         assert_eq!(light_slots(1), 0);
-        assert_eq!(heavy_ceiling(1), 0);
+        assert_eq!(heavy_ceiling(1), 1);
+        assert_eq!(light_slots(4), 1);
+        assert_eq!(heavy_ceiling(4), 1);
+    }
+
+    #[test]
+    fn override_can_only_lower_the_ceiling() {
+        assert_eq!(ceiling_with(14, 100), 7);
+        assert_eq!(ceiling_with(14, 4), 4);
+        assert_eq!(ceiling_with(14, 0), 7);
+        assert_eq!(ceiling_with(2, 100), 1);
     }
 
     #[test]

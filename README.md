@@ -265,6 +265,18 @@ reflexively. It never hurts correctness — it just may not pay off.
 | `warm` | Pre-warm the caches |
 | `stats` | Usage statistics |
 
+## Governor
+
+Every `tldr` command except `--help`, `--version`, `daemon` and `governor status` waits in a
+machine-wide queue and then runs as a child that is stopped and resumed so each compute thread
+uses at most 50% of its core; the number of concurrent jobs follows the load measured on the
+machine. Unix only: on Windows `tldr` runs ungoverned. A job that waits longer than
+`TLDR_QUEUE_TIMEOUT` (default 90 s) exits **75** with `tldr: busy — N jobs queued, retry` on
+stderr. `tldr governor status` prints the slots, the queue and the load as JSON. There is no
+switch to turn it off.
+See [docs/governor.md](docs/governor.md) for the contract, the environment variables and the
+exit codes.
+
 ## Documentation
 
 For detailed documentation, see the [docs/](docs/) folder:

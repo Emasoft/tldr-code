@@ -21,6 +21,7 @@ use std::ops::Range;
 use std::os::unix::fs::FileExt;
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::admission::{self, Held};
@@ -29,7 +30,7 @@ use crate::admission::{self, Held};
 pub const ENV_DIR: &str = "TLDR_GOVERNOR_DIR";
 
 /// Length in bytes of a slot record.
-pub const RECORD_LEN: usize = 24;
+pub const RECORD_LEN: usize = 41;
 
 /// Which lane a slot or turnstile belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,13 +110,36 @@ pub fn unlock(file: &File) -> io::Result<()> {
     }
 }
 
-fn format_record(pid: u32, rate: f64) -> String {
+fn format_record(pid: u32, rate: f64, duty: f64, pgid: u32) -> String {
+    let duty = if duty.is_finite() {
+        duty.clamp(0.0, 9.999)
+    } else {
+        0.0
+    };
     let rate = if rate.is_finite() {
         rate.clamp(0.0, 1_000_000.0)
     } else {
         0.0
     };
-    format!("{pid:010} {rate:012.4}\n")
+    format!("{pid:010} {rate:012.4} {duty:05.3} {pgid:010}\n")
+}
+
+/// Third field of a slot record: the duty of the holder (0.0 when absent or garbled).
+pub fn parse_duty(text: &str) -> f64 {
+    text.split_whitespace()
+        .nth(2)
+        .and_then(|d| d.parse::<f64>().ok())
+        .filter(|d| d.is_finite() && *d >= 0.0)
+        .unwrap_or(0.0)
+}
+
+/// Fourth field of a slot record: the process group of the job the holder supervises (0 when
+/// absent or garbled).
+pub fn parse_pgid(text: &str) -> u32 {
+    text.split_whitespace()
+        .nth(3)
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(0)
 }
 
 /// Parse the first two fields of a slot record: `(pid, rate)`.
@@ -135,19 +159,41 @@ pub fn parse_record(text: &str) -> Option<(u32, f64)> {
 #[derive(Debug)]
 pub struct SlotGuard {
     file: File,
+    /// Process group of the supervised job, written into every record (0 until known).
+    pgid: AtomicU32,
     index: usize,
 }
 
 impl SlotGuard {
+    /// Raw descriptor of the locked slot file (the supervisor dups it for its job).
+    pub fn raw_fd(&self) -> i32 {
+        self.file.as_raw_fd()
+    }
+
     pub fn index(&self) -> usize {
         self.index
     }
 
-    /// Rewrite the CPU rate (in cores) of this holder in place. A job that holds several
+    /// Rewrite the CPU rate (in cores) and the duty of this holder in place. A job that holds
+    /// several slots writes its rate into ONE of them (the others pass 0.0).
+    pub fn set_state(&self, rate: f64, duty: f64) -> io::Result<()> {
+        let pgid = self.pgid.load(Ordering::Relaxed);
+        self.file.write_all_at(
+            format_record(std::process::id(), rate, duty, pgid).as_bytes(),
+            0,
+        )
+    }
+
+    /// Remember the process group of the supervised job; every later record carries it. The
+    /// caller rewrites the record afterwards ([`SlotGuard::set_state`]).
+    pub fn set_pgid(&self, pgid: u32) {
+        self.pgid.store(pgid, Ordering::Relaxed);
+    }
+
+    /// Rewrite the CPU rate (in cores) of this holder in place, duty recorded as 0. A job that holds several
     /// slots calls this on one of them only.
     pub fn set_rate(&self, rate: f64) -> io::Result<()> {
-        self.file
-            .write_all_at(format_record(std::process::id(), rate).as_bytes(), 0)
+        self.set_state(rate, 0.0)
     }
 }
 
@@ -163,8 +209,95 @@ pub fn try_acquire_slot(dir: &Path, index: usize) -> io::Result<Option<SlotGuard
     if !try_flock(&file)? {
         return Ok(None);
     }
-    file.write_all_at(format_record(std::process::id(), 0.0).as_bytes(), 0)?;
-    Ok(Some(SlotGuard { file, index }))
+    file.write_all_at(format_record(std::process::id(), 0.0, 0.0, 0).as_bytes(), 0)?;
+    Ok(Some(SlotGuard {
+        file,
+        index,
+        pgid: AtomicU32::new(0),
+    }))
+}
+
+/// True when descriptor `fd` of THIS process refers to one of the slot files of `dir` (same
+/// device and inode, regular file). Step 1 of the grant rule (`gate::in_grant`); it takes and
+/// probes no lock.
+pub fn fd_is_slot_file(dir: &Path, fd: i32) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    if fd < 3 {
+        return false;
+    }
+    // SAFETY: libc::stat is a plain C struct of integers, so all-zero is a valid value.
+    // ubs:ignore - libc::stat is a plain C struct of integers, so all-zero is a valid value; fstat fills it right after.
+    let mut st: libc::stat = unsafe { std::mem::zeroed() };
+    // SAFETY: fstat only writes into `st`; an invalid descriptor makes it return -1.
+    if unsafe { libc::fstat(fd, &mut st) } != 0 {
+        return false;
+    }
+    if (st.st_mode as u32 & libc::S_IFMT as u32) != libc::S_IFREG as u32 {
+        return false;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return false;
+    };
+    entries.flatten().any(|entry| {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        name.starts_with("slot-")
+            && name.ends_with(".lock")
+            && entry
+                .metadata()
+                .is_ok_and(|m| m.dev() == st.st_dev as u64 && m.ino() == st.st_ino as u64)
+    })
+}
+
+/// Process group recorded in the slot file behind descriptor `fd` (read with `pread`, so the
+/// descriptor can be read-only and nothing is locked or moved). 0 when it cannot be read.
+pub fn read_pgid_from_fd(fd: i32) -> u32 {
+    let mut buf = [0u8; RECORD_LEN];
+    // SAFETY: pread writes at most RECORD_LEN bytes into `buf`, which is that large.
+    let n = unsafe { libc::pread(fd, buf.as_mut_ptr().cast(), RECORD_LEN, 0) };
+    if n <= 0 {
+        return 0;
+    }
+    std::str::from_utf8(&buf[..n as usize])
+        .map(parse_pgid)
+        .unwrap_or(0)
+}
+
+/// Nonblocking exclusive flock on a raw descriptor of this process; `true` when it is locked
+/// afterwards. Step 3 of the grant rule (`gate::in_grant`), called only after the recorded
+/// process group matched: on the open file description that the supervisor passed down the lock
+/// is already held, so it changes nothing. Never followed by an unlock (that would free the
+/// supervisor slot).
+pub fn try_flock_fd(fd: i32) -> bool {
+    loop {
+        // SAFETY: flock reads no memory; an invalid descriptor makes it fail with EBADF.
+        let rc = unsafe { libc::flock(fd, libc::LOCK_EX | libc::LOCK_NB) };
+        if rc == 0 {
+            return true;
+        }
+        if io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
+            return false;
+        }
+    }
+}
+
+/// Set or clear FD_CLOEXEC on a raw descriptor of this process.
+pub fn set_cloexec(fd: i32, on: bool) -> io::Result<()> {
+    // SAFETY: fcntl F_GETFD/F_SETFD read and write only the descriptor flags.
+    let flags = unsafe { libc::fcntl(fd, libc::F_GETFD) };
+    if flags < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let new = if on {
+        flags | libc::FD_CLOEXEC
+    } else {
+        flags & !libc::FD_CLOEXEC
+    };
+    // SAFETY: as above.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, new) } < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
 }
 
 /// Try each slot of `range` in order and return the first free one.
@@ -183,6 +316,10 @@ pub struct Holder {
     pub index: usize,
     pub pid: u32,
     pub rate: f64,
+    /// Duty the holder published (0.0 when it has not written one yet).
+    pub duty: f64,
+    /// Process group of the job the holder supervises (0 when not recorded).
+    pub pgid: u32,
 }
 
 /// `T` and `R` read from the slot files.
@@ -212,16 +349,22 @@ pub fn read_totals(dir: &Path, ncpu: usize) -> io::Result<Totals> {
         }
         let mut buf = [0u8; RECORD_LEN];
         let n = file.read_at(&mut buf, 0)?;
-        let (pid, rate) = std::str::from_utf8(&buf[..n])
-            .ok()
-            .and_then(parse_record)
-            .unwrap_or((0, 0.0));
+        let text = std::str::from_utf8(&buf[..n]).unwrap_or("");
+        let duty = parse_duty(text);
+        let pgid = parse_pgid(text);
+        let (pid, rate) = parse_record(text).unwrap_or((0, 0.0));
         totals.held.total += 1;
         if index >= light {
             totals.held.heavy += 1;
         }
         totals.rate += rate;
-        totals.holders.push(Holder { index, pid, rate });
+        totals.holders.push(Holder {
+            index,
+            pid,
+            rate,
+            duty,
+            pgid,
+        });
     }
     Ok(totals)
 }
@@ -307,26 +450,69 @@ mod tests {
     fn lane_ranges_partition_the_ceiling() {
         assert_eq!(slot_range(NCPU, Lane::Light), 0..2);
         assert_eq!(slot_range(NCPU, Lane::Heavy), 2..7);
-        assert_eq!(slot_range(2, Lane::Light), 0..1);
-        assert_eq!(slot_range(2, Lane::Heavy), 1..1);
+        assert_eq!(slot_range(2, Lane::Light), 0..0);
+        assert_eq!(slot_range(2, Lane::Heavy), 0..1);
         assert_eq!(slot_range(1, Lane::Light), 0..0);
-        assert_eq!(slot_range(1, Lane::Heavy), 0..0);
+        assert_eq!(slot_range(1, Lane::Heavy), 0..1);
     }
 
     #[test]
     fn record_format_is_fixed_width_and_parses() {
-        let a = format_record(7, 0.0);
-        let b = format_record(4_000_000_000, 3.5);
-        let c = format_record(1, f64::NAN);
+        let a = format_record(7, 0.0, 0.0, 0);
+        let b = format_record(4_000_000_000, 3.5, 0.5, 4_000_000_001);
+        let c = format_record(1, f64::NAN, f64::NAN, 0);
         assert_eq!(a.len(), RECORD_LEN);
         assert_eq!(b.len(), RECORD_LEN);
         assert_eq!(c.len(), RECORD_LEN);
         assert_eq!(parse_record(&a), Some((7, 0.0)));
         assert_eq!(parse_record(&b), Some((4_000_000_000, 3.5)));
         assert_eq!(parse_record(&c), Some((1, 0.0)));
+        assert_eq!(parse_duty(&a), 0.0);
+        assert_eq!(parse_duty(&b), 0.5);
+        assert_eq!(parse_duty(&c), 0.0);
+        assert_eq!(
+            (parse_pgid(&a), parse_pgid(&b), parse_pgid(&c)),
+            (0, 4_000_000_001, 0)
+        );
+        assert_eq!(parse_pgid("0000000001 000000.5000"), 0);
+        assert_eq!(parse_duty("0000000001 000000.5000"), 0.0);
         assert_eq!(parse_record(""), None);
         assert_eq!(parse_record("abc def"), None);
         assert_eq!(parse_record("0000000001 -1.0"), None);
+    }
+
+    #[test]
+    fn fd_is_slot_file_matches_only_slot_files() {
+        use std::os::unix::io::AsRawFd;
+        let dir = temp_dir("fdcheck");
+        let slot = try_acquire_slot(&dir, 3).unwrap().unwrap();
+        assert!(fd_is_slot_file(&dir, slot.raw_fd()));
+        // An unrelated open file, a closed descriptor and the standard streams do not match.
+        let other = std::fs::File::create(dir.join("other.txt")).unwrap();
+        assert!(!fd_is_slot_file(&dir, other.as_raw_fd()));
+        assert!(!fd_is_slot_file(&dir, 0));
+        assert!(!fd_is_slot_file(&dir, 987_654));
+        // A slot file of ANOTHER governor dir does not match this dir.
+        let elsewhere = dir.join("elsewhere");
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        assert!(!fd_is_slot_file(&elsewhere, slot.raw_fd()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pgid_is_recorded_and_readable_through_a_read_only_descriptor() {
+        use std::os::unix::io::AsRawFd;
+        let dir = temp_dir("pgidrec");
+        let slot = try_acquire_slot(&dir, 1).unwrap().unwrap();
+        assert_eq!(read_pgid_from_fd(slot.raw_fd()), 0);
+        slot.set_pgid(4242);
+        slot.set_state(0.0, 0.5).unwrap();
+        let ro = File::open(slot_path(&dir, 1)).unwrap();
+        assert_eq!(read_pgid_from_fd(ro.as_raw_fd()), 4242);
+        assert_eq!(read_totals(&dir, NCPU).unwrap().holders[0].pgid, 4242);
+        // A read-only fresh open cannot take the lock the holder has.
+        assert!(!try_flock_fd(ro.as_raw_fd()));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -370,6 +556,7 @@ mod tests {
         let heavy_a = try_acquire_slot(&dir, 2).unwrap().unwrap();
         let heavy_b = try_acquire_slot(&dir, 3).unwrap().unwrap();
         light.set_rate(0.5).unwrap();
+        heavy_b.set_state(0.0, 0.35).unwrap();
         heavy_a.set_rate(1.25).unwrap();
         let t = read_totals(&dir, NCPU).unwrap();
         assert_eq!(t.held, Held { total: 3, heavy: 2 });
@@ -377,6 +564,8 @@ mod tests {
         assert_eq!(t.holders.len(), 3);
         assert_eq!(t.holders[0].pid, std::process::id());
         assert_eq!(t.holders[1].index, 2);
+        assert_eq!(t.holders[2].index, 3);
+        assert!((t.holders[2].duty - 0.35).abs() < 1e-9);
         // Dropping a guard frees the slot at once.
         drop(heavy_a);
         let t = read_totals(&dir, NCPU).unwrap();
@@ -390,7 +579,7 @@ mod tests {
     #[test]
     fn stale_record_of_a_dead_holder_is_not_counted() {
         let dir = temp_dir("stale");
-        std::fs::write(slot_path(&dir, 4), format_record(99999, 3.0)).unwrap();
+        std::fs::write(slot_path(&dir, 4), format_record(99999, 3.0, 0.5, 77)).unwrap();
         let t = read_totals(&dir, NCPU).unwrap();
         assert_eq!(t.held, Held::default());
         assert_eq!(t.rate, 0.0);

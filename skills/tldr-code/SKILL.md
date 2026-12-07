@@ -462,6 +462,16 @@ daemon session also writes a persistent JSONL request log at
 `--command` and `--tail`, which is where you look when a warmed query silently
 fell back to local compute or a request failed after the fact.
 
+## Governor (machine-wide queue, 50% duty)
+
+Every `tldr` command except `--help`, `--version`, `daemon` and `governor status` takes a slot in a
+machine-wide queue and runs at most 50% duty per thread (Unix only; Windows runs ungoverned), so
+parallel agents cannot pin the machine. Exit **75** with `tldr: busy — N jobs queued, retry` on
+stderr means no slot freed within `TLDR_QUEUE_TIMEOUT` seconds (default 90): wait and retry, do
+not loop tight. `tldr governor status` shows the slots, queue and load as JSON. `body` uses a
+reserved light lane, so it does not wait behind a long search. There is no off switch; the
+variables and the contract are in `docs/governor.md`.
+
 ## Editing code with fastedit (the WRITE companion)
 
 `tldr` is READ-ONLY. To CHANGE code, use **`fastedit`** — an AST-aware editor (it

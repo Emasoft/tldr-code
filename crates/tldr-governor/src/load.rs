@@ -28,6 +28,9 @@ pub const RING_LEN: usize = 5;
 pub const AGG_WINDOW_NS: u64 = 250_000_000;
 /// Minimum age of the baseline for the per-core load (1% resolution at 100 ticks/s).
 pub const CORE_WINDOW_NS: u64 = 1_000_000_000;
+/// Oldest baseline that still counts (phase 2 decision 5): a stored sample older than 5 s
+/// is treated as missing, so a load reading never averages over a long idle gap.
+pub const MAX_BASELINE_AGE_NS: u64 = 5_000_000_000;
 
 const MAGIC: [u8; 4] = *b"TLS1";
 const MAX_CPUS: usize = 4096;
@@ -86,7 +89,8 @@ pub fn core_busy_fraction(old: &Ticks, new: &Ticks) -> Option<f64> {
     }
 }
 
-/// Newest stored sample that is at least `min_age_ns` older than `now_ns`, has the same
+/// Newest stored sample that is at least `min_age_ns` and at most [`MAX_BASELINE_AGE_NS`]
+/// older than `now_ns`, has the same
 /// core count, and is not in the future (a reboot resets the monotonic clock).
 pub fn select_baseline(
     ring: &[Sample],
@@ -95,7 +99,12 @@ pub fn select_baseline(
     ncpu: usize,
 ) -> Option<&Sample> {
     ring.iter()
-        .filter(|s| s.ticks.len() == ncpu && s.t_ns <= now_ns && now_ns - s.t_ns >= min_age_ns)
+        .filter(|s| {
+            s.ticks.len() == ncpu
+                && s.t_ns <= now_ns
+                && now_ns - s.t_ns >= min_age_ns
+                && now_ns - s.t_ns <= MAX_BASELINE_AGE_NS
+        })
         .max_by_key(|s| s.t_ns)
 }
 
@@ -534,6 +543,11 @@ mod tests {
 
     #[test]
     fn baseline_skips_future_and_foreign_core_counts() {
+        // A baseline older than 5 s counts as missing (exactly 5 s still counts).
+        let stale = vec![uniform(0, 2, 1)];
+        assert!(select_baseline(&stale, 5000 * MS, AGG_WINDOW_NS, 2).is_some());
+        assert!(select_baseline(&stale, 5001 * MS, AGG_WINDOW_NS, 2).is_none());
+        assert!(select_baseline(&stale, 5001 * MS, CORE_WINDOW_NS, 2).is_none());
         let ring = vec![uniform(5000, 2, 1), uniform(100, 3, 1)];
         assert!(select_baseline(&ring, 1000 * MS, AGG_WINDOW_NS, 2).is_none());
         assert!(select_baseline(&[], 1000 * MS, AGG_WINDOW_NS, 2).is_none());
