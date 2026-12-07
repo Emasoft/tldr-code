@@ -981,9 +981,17 @@
   - A project under a folder such as `latest/` or `mock-api/` was not scanned at all, without a word.
     Only the path below the scanned folder now decides what is a test file, and a folder with
     nothing but test files gets a warning.
-  - PGP and encrypted private keys are found in the files it opens (an exported `.asc` key is not one). Hashes in npm and pnpm lock files are no longer reported.
-  - Still not found: a secret without quotes, as in most `.env`, `.npmrc`, `.netrc` and `Dockerfile`
-    lines, unless its format is known (AWS, GitHub, Slack and so on).
+  - PGP and encrypted private keys are found in the files it opens. Hashes in npm and pnpm lock files are no longer reported.
+- **The secrets scan finds passwords without quotes** (secrets-unquoted-v1, TRDD-ZDHRK919, TRDD-HXF79LMO).
+  - In `.env` files, `.npmrc`, `.netrc`, `.pypirc`, `.pgpass`, `.git-credentials`, `.aws/credentials` and
+    `.aws/config`, ini-style files, `export` lines of shell scripts, and `ENV` and `ARG` lines of a
+    Dockerfile. Exported PGP keys (`.asc`) are opened. Source code still needs a quoted value.
+  - References and placeholders (`${VAR}`, `$VAR`, `changeme`) stay quiet. So a real unquoted password
+    made only of `$` words is missed in most of these files. Names such as `DB_PASS` are not known.
+  - **Changed:** `line_content` no longer shows the secret, it shows stars. `masked_value` masks the
+    value alone.
+  - A file name that is not UTF-8 no longer loses the whole report. A value with accented letters no
+    longer crashes the scan.
 - **`tldr diff` and `tldr fix apply --diff` write their output file** (output-file-honored-v1,
   TRDD-J3RNWLAP).
   `tldr diff -O FILE -f compact` and `tldr fix apply --diff -o FILE` printed their report and wrote

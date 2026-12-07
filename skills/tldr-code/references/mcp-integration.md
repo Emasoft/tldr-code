@@ -131,7 +131,7 @@ and in fact with the current MCP handler, which passes no embedding client
 
 | Tool | Description | Arguments |
 |------|-------------|-----------|
-| `tldr_secrets` | Hardcoded secrets scan (API keys, passwords, private keys). A folder scan opens source and config files, `.env` files, Dockerfiles, key files and `#!` scripts, but not `.git` or test files (`include_test` adds those). A text file you name is scanned whatever its type. A secret without quotes (as in most `.env`, `.npmrc`, `.netrc` and Dockerfile lines) is found only in known formats (AWS, GitHub, Slack and so on) | `path`, `entropy_threshold?`, `include_test?`, `severity_filter?` |
+| `tldr_secrets` | Hardcoded secrets scan (API keys, passwords, private keys). A folder scan opens source and config files, `.env` files, Dockerfiles, key files and `#!` scripts, but not `.git` or test files (`include_test` adds those). A text file you name is scanned whatever its type. A secret without quotes is found in the files that normally hold one (`.env`, `.npmrc`, `.netrc`, `.pgpass`, `.aws/credentials`, ini-style files, shell `export` lines, Dockerfile `ENV` and `ARG` lines), not in source code. `line_content` shows the line with the secret as stars | `path`, `entropy_threshold?`, `include_test?`, `severity_filter?` |
 | `tldr_vuln` | Vulnerability detection via taint analysis (SQL injection, XSS, command injection, …). `files_scanned` counts analyzed files only; `files_skipped` and `warnings` appear when something was skipped or nothing was scanned. A single file it cannot analyze, or an unknown `language` or `vuln_type`, is an error | `path`, `language?`, `vuln_type?` |
 | `tldr_api_check` | Insecure API usage patterns. Same skip fields and errors as `tldr_vuln` | `path`, `language?` |
 

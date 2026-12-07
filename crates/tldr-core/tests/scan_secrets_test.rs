@@ -125,10 +125,10 @@ S3_PREFIX = "uploads/"
     // Verify the finding details
     let aws_finding = &aws_findings[0];
     assert_eq!(aws_finding.severity, Severity::Critical);
-    assert!(
-        aws_finding.line_content.as_ref().unwrap().contains("AKIA"),
-        "Line content should contain the AWS key"
-    );
+    // The line is shown, the key in it is not (TRDD-ZDHRK919).
+    let shown = aws_finding.line_content.as_ref().unwrap();
+    assert!(shown.starts_with("API_KEY = \"***"), "{shown}");
+    assert!(!shown.contains("AKIA"), "{shown}");
 }
 
 /// Test: Edge case - Clean code with no secrets

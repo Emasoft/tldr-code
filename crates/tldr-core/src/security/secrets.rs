@@ -66,7 +66,10 @@ struct SecretPattern {
 /// A single secret finding
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SecretFinding {
-    /// File containing the secret
+    /// File containing the secret. Serialized lossily: a path that is not UTF-8
+    /// (possible on Linux) would otherwise make serde fail and lose the whole
+    /// report (TRDD-HXF79LMO).
+    #[serde(serialize_with = "serialize_path_lossy")]
     pub file: PathBuf,
     /// Line number
     pub line: u32,
@@ -124,6 +127,14 @@ fn is_zero(n: &usize) -> bool {
     *n == 0
 }
 
+/// Write a path as a string, replacing bytes that are not UTF-8 with U+FFFD, so
+/// one odd file name cannot make the whole report fail to serialize
+/// (TRDD-HXF79LMO). A UTF-8 path is written exactly as before.
+#[allow(clippy::ptr_arg)] // serde `serialize_with` must take the field type, `&PathBuf`
+fn serialize_path_lossy<S: serde::Serializer>(path: &PathBuf, s: S) -> Result<S::Ok, S::Error> {
+    s.serialize_str(&path.to_string_lossy())
+}
+
 // =============================================================================
 // Secret Patterns
 // =============================================================================
@@ -141,7 +152,7 @@ lazy_static::lazy_static! {
         // AWS Secret Access Key
         SecretPattern {
             name: "AWS Secret Key",
-            pattern: Regex::new(r#"(?i)aws(.{0,20})?['"][0-9a-zA-Z/+]{40}['"]"#).unwrap(),
+            pattern: Regex::new(r#"(?i)aws(.{0,20})?['"](?P<v>[0-9a-zA-Z/+]{40})['"]"#).unwrap(),
             severity: Severity::Critical,
             description: "AWS Secret Access Key detected",
         },
@@ -162,28 +173,28 @@ lazy_static::lazy_static! {
         // Generic API Key
         SecretPattern {
             name: "API Key",
-            pattern: Regex::new(r#"(?i)(api[_-]?key|apikey)\s*[:=]\s*['"]\s*[a-zA-Z0-9]{20,}['"]\s*"#).unwrap(),
+            pattern: Regex::new(r#"(?i)(api[_-]?key|apikey)\s*[:=]\s*['"]\s*(?P<v>[a-zA-Z0-9]{20,})['"]\s*"#).unwrap(),
             severity: Severity::High,
             description: "Generic API key pattern detected",
         },
         // Password in config
         SecretPattern {
             name: "Password",
-            pattern: Regex::new(r#"(?i)(password|passwd|pwd)\s*[:=]\s*['"][^'"]{4,}['"]"#).unwrap(),
+            pattern: Regex::new(r#"(?i)(password|passwd|pwd)\s*[:=]\s*['"](?P<v>[^'"]{4,})['"]"#).unwrap(),
             severity: Severity::High,
             description: "Hardcoded password detected",
         },
         // Secret in config
         SecretPattern {
             name: "Secret",
-            pattern: Regex::new(r#"(?i)(secret|token)\s*[:=]\s*['"][^'"]{8,}['"]"#).unwrap(),
+            pattern: Regex::new(r#"(?i)(secret|token)\s*[:=]\s*['"](?P<v>[^'"]{8,})['"]"#).unwrap(),
             severity: Severity::High,
             description: "Hardcoded secret/token detected",
         },
         // Database URL with credentials
         SecretPattern {
             name: "Database URL",
-            pattern: Regex::new(r"(?i)(postgres|mysql|mongodb|redis)://[^:]+:[^@]+@").unwrap(),
+            pattern: Regex::new(r"(?i)(postgres|mysql|mongodb|redis)://[^:]+:(?P<v>[^@]+)@").unwrap(),
             severity: Severity::High,
             description: "Database URL with credentials detected",
         },
@@ -204,7 +215,7 @@ lazy_static::lazy_static! {
         // Bearer Token
         SecretPattern {
             name: "Bearer Token",
-            pattern: Regex::new(r#"(?i)bearer\s+[a-zA-Z0-9_\-\.]+[a-zA-Z0-9_\-\.]"#).unwrap(),
+            pattern: Regex::new(r#"(?i)bearer\s+(?P<v>[a-zA-Z0-9_\-\.]+[a-zA-Z0-9_\-\.])"#).unwrap(),
             severity: Severity::Medium,
             description: "Bearer token in header detected",
         },
@@ -456,7 +467,11 @@ fn classify_candidate(path: &Path) -> Option<FileKind> {
     let ext = path
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase());
-    if KEY_FILE_NAMES.contains(&name.as_str()) || matches!(ext.as_deref(), Some("pem" | "key")) {
+    // `.asc` is an ASCII-armored PGP file: a public key block is no finding, a
+    // private one is (TRDD-ZDHRK919).
+    if KEY_FILE_NAMES.contains(&name.as_str())
+        || matches!(ext.as_deref(), Some("pem" | "key" | "asc"))
+    {
         return Some(FileKind::KeyMaterial);
     }
     if LOCK_FILE_NAMES.contains(&name.as_str()) {
@@ -557,7 +572,20 @@ fn scan_file(path: &Path, entropy_threshold: f64) -> TldrResult<Vec<SecretFindin
     ))
 }
 
+/// One finding of a line, before the line is redacted.
+struct Draft {
+    column: usize,
+    pattern: &'static str,
+    severity: Severity,
+    masked: String,
+    description: String,
+}
+
 /// Scan the text of one file for secrets.
+///
+/// Every secret found on a line is masked in the `line_content` of every
+/// finding of that line (the value, never the key name), so one finding cannot
+/// show the value of another.
 fn scan_content(
     path: &Path,
     content: &str,
@@ -565,28 +593,55 @@ fn scan_content(
     kind: FileKind,
 ) -> Vec<SecretFinding> {
     let mut findings = Vec::new();
+    // Unquoted credentials count only in the file kinds that use them natively
+    // (TRDD-ZDHRK919): never in source code, where `password = get_password()`
+    // is a call, not a secret.
+    let form = if kind == FileKind::Text {
+        native_form(path)
+    } else {
+        None
+    };
 
-    for (line_num, line) in content.lines().enumerate() {
-        let line_num = (line_num + 1) as u32;
+    for (line_idx, line) in content.lines().enumerate() {
+        let line_num = (line_idx + 1) as u32;
+        let mut drafts: Vec<Draft> = Vec::new();
+        // Byte ranges of this line that hold a secret.
+        let mut spans: Vec<Span> = Vec::new();
 
         // Check each pattern
         for pattern in SECRET_PATTERNS.iter() {
-            if let Some(mat) = pattern.pattern.find(line) {
-                // Skip placeholder/example values for generic patterns
-                if is_placeholder_pattern_match(line, pattern.name) {
-                    continue;
+            let Some(caps) = pattern.pattern.captures(line) else {
+                continue;
+            };
+            let Some(mat) = caps.get(0) else {
+                continue;
+            };
+            if pattern.name == "Private Key" {
+                // The header is not secret; a key body after it on the same
+                // line (a key in a one-line JSON string) is.
+                if !line[mat.end()..].trim().is_empty() {
+                    spans.push((mat.end(), line.trim_end().len()));
                 }
-                findings.push(SecretFinding {
-                    file: path.to_path_buf(),
-                    line: line_num,
-                    column: mat.start() as u32,
-                    pattern: pattern.name.to_string(),
-                    severity: pattern.severity,
-                    masked_value: mask_secret(mat.as_str()),
-                    description: pattern.description.to_string(),
-                    line_content: Some(truncate_line(line, 100)),
-                });
+            } else {
+                // The value group when the pattern has one, else the match. Every
+                // match of the line is masked, although only the first can be a
+                // finding: a line shown for another finding must not carry it.
+                spans.extend(pattern.pattern.captures_iter(line).filter_map(|c| {
+                    let secret = c.name("v").or_else(|| c.get(0))?;
+                    Some((secret.start(), secret.end()))
+                }));
             }
+            // Skip placeholder/example values for generic patterns
+            if is_placeholder_pattern_match(line, pattern.name) {
+                continue;
+            }
+            drafts.push(Draft {
+                column: mat.start(),
+                pattern: pattern.name,
+                severity: pattern.severity,
+                masked: mask_secret(caps.name("v").unwrap_or(mat).as_str()),
+                description: pattern.description.to_string(),
+            });
         }
 
         // Check for high-entropy strings
@@ -602,21 +657,65 @@ fn scan_content(
             if word.len() >= 16 && shannon_entropy(&word) > entropy_threshold {
                 // Skip if it looks like a common non-secret pattern
                 if !is_likely_false_positive(&word) {
-                    findings.push(SecretFinding {
-                        file: path.to_path_buf(),
-                        line: line_num,
-                        column: line.find(&word).unwrap_or(0) as u32,
-                        pattern: "High Entropy".to_string(),
+                    spans.extend(
+                        line.match_indices(word.as_str())
+                            .map(|(i, w)| (i, i + w.len())),
+                    );
+                    drafts.push(Draft {
+                        column: line.find(&word).unwrap_or(0),
+                        pattern: "High Entropy",
                         severity: Severity::Medium,
-                        masked_value: mask_secret(&word),
+                        masked: mask_secret(&word),
                         description: format!(
                             "High entropy string detected (entropy: {:.2})",
                             shannon_entropy(&word)
                         ),
-                        line_content: Some(truncate_line(line, 100)),
                     });
                 }
             }
+        }
+
+        // Unquoted credentials of the native file forms. A value a quoted
+        // pattern already reported is masked but not reported twice.
+        if let Some(form) = form {
+            let quoted_findings = drafts.len();
+            for hit in native_hits(form, line) {
+                spans.push((hit.start, hit.end));
+                if drafts[..quoted_findings]
+                    .iter()
+                    .any(|d| d.pattern == hit.pattern)
+                {
+                    continue;
+                }
+                let same_name = |p: &&SecretPattern| p.name == hit.pattern; // ubs:ignore - pattern names
+                let Some(def) = SECRET_PATTERNS.iter().find(same_name) else {
+                    continue;
+                };
+                drafts.push(Draft {
+                    column: hit.start,
+                    pattern: def.name,
+                    severity: def.severity,
+                    masked: mask_secret(&line[hit.start..hit.end]),
+                    description: def.description.to_string(),
+                });
+            }
+        }
+
+        if drafts.is_empty() {
+            continue;
+        }
+        let shown = truncate_line(&redact_line(line, &mut spans), 100);
+        for d in drafts {
+            findings.push(SecretFinding {
+                file: path.to_path_buf(),
+                line: line_num,
+                column: d.column as u32,
+                pattern: d.pattern.to_string(),
+                severity: d.severity,
+                masked_value: d.masked,
+                description: d.description,
+                line_content: Some(shown.clone()),
+            });
         }
     }
 
@@ -739,6 +838,14 @@ fn is_placeholder_pattern_match(line: &str, pattern_name: &str) -> bool {
         None => return false,
     };
 
+    is_placeholder_value(&value)
+}
+
+/// Whether a bare value (quotes already removed) looks like a placeholder: an
+/// uppercase placeholder word, an angle-bracket template, a template marker or
+/// repeated filler characters. Shared by the quoted patterns and by the
+/// unquoted native forms (TRDD-ZDHRK919), so there is one placeholder rule.
+fn is_placeholder_value(value: &str) -> bool {
     let upper = value.to_uppercase();
 
     // Check uppercase placeholder words
@@ -797,9 +904,11 @@ fn extract_assigned_value(line: &str) -> Option<String> {
     rest.find(quote).map(|end| rest[..end].to_string())
 }
 
-/// Mask a secret value for safe display
+/// Mask a secret value for safe display. Works on characters, never bytes: a
+/// value with non-ASCII text must not split a character and panic.
 fn mask_secret(value: &str) -> String {
-    let len = value.len();
+    let chars: Vec<char> = value.chars().collect();
+    let len = chars.len();
     if len <= 8 {
         return "*".repeat(len);
     }
@@ -807,10 +916,35 @@ fn mask_secret(value: &str) -> String {
     let visible = 4.min(len / 4);
     format!(
         "{}{}{}",
-        &value[..visible],
+        chars[..visible].iter().collect::<String>(),
         "*".repeat(len - visible * 2),
-        &value[len - visible..]
+        chars[len - visible..].iter().collect::<String>()
     )
+}
+
+/// A byte range of a line that holds a secret: start and end.
+type Span = (usize, usize);
+
+/// The source line with every secret byte range replaced by stars, so the
+/// `line_content` of a finding never carries the value it reports. The line is
+/// masked BEFORE it is truncated: cutting first would leave the start of a value
+/// that crosses the limit. Every range comes from a match in this line, so it
+/// lies on character boundaries.
+fn redact_line(line: &str, spans: &mut [Span]) -> String {
+    spans.sort_unstable();
+    let mut out = String::with_capacity(line.len());
+    let mut pos = 0;
+    for &(start, end) in spans.iter() {
+        let start = start.max(pos); // ranges may overlap
+        if start >= end {
+            continue;
+        }
+        out.push_str(&line[pos..start]);
+        out.push_str(&"*".repeat(line[start..end].chars().count()));
+        pos = end;
+    }
+    out.push_str(&line[pos..]);
+    out
 }
 
 /// Truncate a line to max length
@@ -825,6 +959,382 @@ fn truncate_line(line: &str, max_len: usize) -> String {
         }
         format!("{}...", &line[..end])
     }
+}
+
+// =============================================================================
+// Unquoted credentials in native credential files (TRDD-ZDHRK919)
+// =============================================================================
+
+/// The file kinds whose own syntax holds credentials with no quotes around them.
+/// Source code is never one of them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NativeForm {
+    /// `.env`, `.env.*`, `*.env`, `.envrc`: `NAME=value`, optionally `export NAME=value`.
+    Dotenv,
+    /// `.sh`, `.bash`, `.zsh`: only `export NAME=value` lines.
+    ShellScript,
+    /// `.ini`, `.properties`, `.conf`, `.cfg`, `.pypirc`, `.aws/credentials`: `name = value`.
+    Ini,
+    /// `.npmrc`: `//host/:_authToken=value`, `_auth=value`.
+    Npmrc,
+    /// `.netrc`, `_netrc`: `password value`.
+    Netrc,
+    /// `.pgpass`: `host:port:database:user:password`.
+    Pgpass,
+    /// `.git-credentials`: a URL with a user and a password.
+    GitCredentials,
+    /// `Dockerfile`, `Dockerfile.*`, `*.dockerfile`: `ENV`/`ARG` lines.
+    Dockerfile,
+}
+
+impl NativeForm {
+    /// Whether the unquoted value at `start..end` of `line` is computed, so it is not a
+    /// secret. Nothing is expanded inside single quotes, nor in the three forms that
+    /// hold only literal passwords.
+    fn computes(self, line: &str, start: usize, end: usize) -> bool {
+        !matches!(
+            self,
+            NativeForm::Netrc | NativeForm::Pgpass | NativeForm::GitCredentials
+        ) && !line[..start].ends_with('\'')
+            && COMPUTED_VALUE.is_match(&line[start..end])
+    }
+}
+
+/// A credential found by a native form: the pattern it counts as and the byte
+/// range of its value in the line.
+struct NativeHit {
+    pattern: &'static str,
+    start: usize,
+    end: usize,
+}
+
+lazy_static::lazy_static! {
+    /// `password VALUE` in a `.netrc`, on its own line or after `login`.
+    static ref NETRC_PASSWORD: Regex =
+        Regex::new(r"(?i)(?:^|\s)password\s+(?P<v>\S+)").unwrap();
+    /// The password of a URL (between the user and the host) in a `.git-credentials`.
+    static ref URL_CREDENTIAL: Regex =
+        Regex::new(r"^\s*[A-Za-z][A-Za-z0-9+.\-]*://[^:/@\s]*:(?P<v>[^@\s]+)@").unwrap();
+    /// A value that only names another one, in any file: `${VAR}`, `%VAR%`, and the ini
+    /// form `%(name)s`.
+    static ref VALUE_REFERENCE: Regex =
+        Regex::new(r"^(?:\$\{[^}]*\}|%[A-Za-z_]\w*%|%\(\w+\)s)$").unwrap();
+    /// A value that is computed: a command (`$(cmd ...`, which a quote inside it can cut
+    /// short, so its end is not required), or nothing but variables (`$VAR`, `$1`,
+    /// `$A:$B`). Used only through `NativeForm::computes`.
+    static ref COMPUTED_VALUE: Regex =
+        Regex::new(r"^(?:\$\(.*|(?:[:/@.\-]*(?:\$\{[^}]*\}|\$\w+))+)$").unwrap();
+    /// A value that is a file path: `/run/secrets/x`, `./x`, `../x`, `~/x`, `C:\x`.
+    static ref PATH_VALUE: Regex =
+        Regex::new(r"^(?:/[\w.\-]+(?:/[\w.\-]+)+/?|\.{1,2}/.*|~/.*|[A-Za-z]:[\\/].*)$").unwrap();
+}
+
+/// Which native form a file is, by name and extension; `None` for source code
+/// and every other file.
+fn native_form(path: &Path) -> Option<NativeForm> {
+    let name = path.file_name()?.to_string_lossy().to_ascii_lowercase();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase());
+    let ext = ext.as_deref();
+    match name.as_str() {
+        ".npmrc" => return Some(NativeForm::Npmrc),
+        ".netrc" | "_netrc" => return Some(NativeForm::Netrc),
+        ".pypirc" => return Some(NativeForm::Ini),
+        ".pgpass" => return Some(NativeForm::Pgpass),
+        ".git-credentials" => return Some(NativeForm::GitCredentials),
+        ".env" | ".envrc" => return Some(NativeForm::Dotenv),
+        _ => {}
+    }
+    if name.starts_with(".env.") || ext == Some("env") {
+        return Some(NativeForm::Dotenv);
+    }
+    if name == "dockerfile" || name.starts_with("dockerfile.") || ext == Some("dockerfile") {
+        return Some(NativeForm::Dockerfile);
+    }
+    if matches!(name.as_str(), "credentials" | "config")
+        && path
+            .parent()
+            .and_then(|p| p.file_name())
+            .is_some_and(|d| d == ".aws")
+    {
+        return Some(NativeForm::Ini);
+    }
+    match ext {
+        Some("ini" | "properties" | "conf" | "cfg") => Some(NativeForm::Ini),
+        Some("sh" | "bash" | "zsh") => Some(NativeForm::ShellScript),
+        _ => None,
+    }
+}
+
+/// Which pattern a variable name stands for, by what the name ENDS with:
+/// `DB_PASSWORD`, `API_KEY`, `SECRET_KEY`, `GITHUB_TOKEN` are credentials,
+/// `TOKEN_TTL`, `PASSWORD_MIN_LENGTH`, `TOKEN_URL`, `SECRET_FILE` are not.
+/// `npm` adds the `.npmrc` `_auth` key.
+fn classify_secret_name(name: &str, npm: bool) -> Option<&'static str> {
+    let n = name.trim().to_ascii_lowercase();
+    let ends = |suffixes: &[&str]| suffixes.iter().any(|s| n.ends_with(s));
+    if ends(&["aws_secret_access_key", "aws-secret-access-key"]) {
+        return Some("AWS Secret Key");
+    }
+    if ends(&["password", "passwd", "pwd"]) {
+        return Some("Password");
+    }
+    if ends(&["api_key", "api-key", "api.key", "apikey"]) {
+        return Some("API Key");
+    }
+    if ends(&[
+        "secret",
+        "secret_key",
+        "secret-key",
+        "secretkey",
+        "secret_access_key",
+        "token",
+    ]) || (npm && n.ends_with("_auth"))
+    {
+        return Some("Secret");
+    }
+    None
+}
+
+/// Whether an unquoted value is not a credential: empty or one character, a
+/// reference to another variable, a command, a file path, a switch word
+/// (true/false, yes/no, on/off, null/none), a plain number (for a name that is not
+/// a password) or a placeholder (the quoted patterns rule, `is_placeholder_value`).
+fn value_is_quiet(value: &str, pattern: &str) -> bool {
+    let v = value.trim();
+    if v.chars().count() <= 1 || v.starts_with('`') {
+        return true;
+    }
+    if VALUE_REFERENCE.is_match(v) || PATH_VALUE.is_match(v) {
+        return true;
+    }
+    if matches!(
+        v.to_ascii_lowercase().as_str(),
+        "true" | "false" | "yes" | "no" | "on" | "off" | "null" | "none"
+    ) {
+        return true;
+    }
+    if pattern != "Password" && v.chars().all(|c| c.is_ascii_digit()) {
+        return true;
+    }
+    is_placeholder_value(v)
+}
+
+/// A hit for `name` with value `value` at `start..end` of the line, unless the
+/// name is not a credential name or the value is quiet.
+fn named_hit(name: &str, value: &str, start: usize, end: usize, npm: bool) -> Option<NativeHit> {
+    let pattern = classify_secret_name(name, npm)?;
+    if value_is_quiet(value, pattern) {
+        return None;
+    }
+    Some(NativeHit {
+        pattern,
+        start,
+        end,
+    })
+}
+
+fn is_quote(c: char) -> bool {
+    matches!(c, '"' | '\'')
+}
+
+/// The range of `s` without one pair of matching quotes around it.
+fn unquote_range(s: &str) -> (usize, usize) {
+    for q in ['"', '\''] {
+        if s.len() >= 2 && s.starts_with(q) && s.ends_with(q) {
+            return (1, s.len() - 1);
+        }
+    }
+    (0, s.len())
+}
+
+/// Byte range of the value in `rest` (the text after the `=`): quotes removed,
+/// and for dotenv and shell an inline ` #` comment cut off.
+fn value_range(rest: &str, comment: bool) -> (usize, usize) {
+    let lead = rest.len() - rest.trim_start().len();
+    let s = &rest[lead..];
+    for q in ['"', '\''] {
+        if let Some(inner) = s.strip_prefix(q) {
+            let end = inner.find(q).unwrap_or(inner.trim_end().len());
+            return (lead + 1, lead + 1 + end);
+        }
+    }
+    if comment && lead > 0 && s.starts_with('#') {
+        return (lead, lead); // no value, only a comment
+    }
+    let mut end = s.trim_end().len();
+    if comment {
+        if let Some(i) = s.find(" #").or_else(|| s.find("\t#")) {
+            end = s[..i].trim_end().len();
+        }
+    }
+    (lead, lead + end)
+}
+
+/// One `name = value` line: `rest_off` is the byte offset of the text after the
+/// separator.
+fn kv_hit(line: &str, name: &str, rest_off: usize, comment: bool, npm: bool) -> Option<NativeHit> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().any(char::is_whitespace) {
+        return None;
+    }
+    let rest = &line[rest_off..];
+    let (s, e) = value_range(rest, comment);
+    named_hit(name, &rest[s..e], rest_off + s, rest_off + e, npm)
+}
+
+/// The whitespace-separated words of `s` from byte `from`, a quoted part
+/// keeping its spaces. Ranges are byte ranges of `s`.
+fn word_ranges(s: &str, from: usize) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut quote: Option<char> = None;
+    for (i, c) in s[from..].char_indices().map(|(i, c)| (i + from, c)) {
+        match quote {
+            Some(q) => {
+                if c == q {
+                    quote = None;
+                }
+            }
+            None => {
+                if is_quote(c) {
+                    quote = Some(c);
+                    start.get_or_insert(i);
+                } else if c.is_whitespace() {
+                    if let Some(st) = start.take() {
+                        out.push((st, i));
+                    }
+                } else {
+                    start.get_or_insert(i);
+                }
+            }
+        }
+    }
+    if let Some(st) = start {
+        out.push((st, s.len()));
+    }
+    out
+}
+
+/// A Dockerfile `ENV`/`ARG` line (`t` is the line without its indent, `base` the
+/// indent): `ENV NAME value`, `ENV NAME=value NAME2=value2`, `ARG NAME=value`.
+fn dockerfile_hits(t: &str, base: usize, hits: &mut Vec<NativeHit>) {
+    let Some(kw_end) = t.find(char::is_whitespace) else {
+        return;
+    };
+    let keyword = t[..kw_end].to_ascii_lowercase();
+    if keyword != "env" && keyword != "arg" {
+        return;
+    }
+    let words = word_ranges(t, kw_end);
+    let Some(&(first_start, first_end)) = words.first() else {
+        return;
+    };
+    if t[first_start..first_end].contains('=') {
+        for &(a, b) in &words {
+            let word = &t[a..b];
+            if let Some(eq) = word.find('=') {
+                let (lo, hi) = unquote_range(&word[eq + 1..]);
+                let (s, e) = (a + eq + 1 + lo, a + eq + 1 + hi);
+                hits.extend(named_hit(&word[..eq], &t[s..e], base + s, base + e, false));
+            }
+        }
+    } else if keyword == "env" && words.len() >= 2 {
+        let from = words[1].0;
+        let rest = t[from..].trim_end();
+        let (lo, hi) = unquote_range(rest);
+        hits.extend(named_hit(
+            &t[first_start..first_end],
+            &rest[lo..hi],
+            base + from + lo,
+            base + from + hi,
+            false,
+        ));
+    }
+}
+
+/// A `.pgpass` line: the password is everything after the fourth colon that is
+/// not escaped with a backslash (`\:` and `\\` stand for `:` and `\`).
+fn pgpass_hit(t: &str, base: usize) -> Option<NativeHit> {
+    let body = t.trim_end_matches('\r');
+    let bytes = body.as_bytes();
+    let mut colons = 0;
+    let mut i = 0;
+    let mut start = None;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\\' => i += 1,
+            b':' => {
+                colons += 1;
+                if colons == 4 {
+                    start = Some(i + 1);
+                    break;
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    let start = start?;
+    let value = body[start..].replace("\\:", ":").replace("\\\\", "\\");
+    named_hit("password", &value, base + start, base + body.len(), false)
+}
+
+/// The unquoted credentials of one line of a file of the given native form.
+fn native_hits(form: NativeForm, line: &str) -> Vec<NativeHit> {
+    let t = line.trim_start();
+    if t.is_empty() || t.starts_with(['#', ';']) {
+        return Vec::new();
+    }
+    let base = line.len() - t.len();
+    let mut hits = Vec::new();
+    match form {
+        NativeForm::Dotenv | NativeForm::ShellScript => {
+            let exported = t
+                .strip_prefix("export")
+                .filter(|r| r.starts_with(char::is_whitespace));
+            let body = match (exported, form) {
+                (Some(rest), _) => rest.trim_start(),
+                (None, NativeForm::ShellScript) => return hits,
+                (None, _) => t,
+            };
+            if let Some(eq) = body.find('=') {
+                let rest_off = line.len() - body.len() + eq + 1;
+                hits.extend(kv_hit(line, &body[..eq], rest_off, true, false));
+            }
+        }
+        NativeForm::Ini | NativeForm::Npmrc => {
+            let npm = form == NativeForm::Npmrc;
+            let sep = if npm { t.find('=') } else { t.find([':', '=']) };
+            if let Some(i) = sep {
+                hits.extend(kv_hit(line, &t[..i], base + i + 1, false, npm));
+            }
+        }
+        NativeForm::Netrc => {
+            for caps in NETRC_PASSWORD.captures_iter(line) {
+                if let Some(m) = caps.name("v") {
+                    let (lo, hi) = unquote_range(m.as_str());
+                    hits.extend(named_hit(
+                        "password",
+                        &m.as_str()[lo..hi],
+                        m.start() + lo,
+                        m.start() + hi,
+                        false,
+                    ));
+                }
+            }
+        }
+        NativeForm::GitCredentials => {
+            if let Some(m) = URL_CREDENTIAL.captures(line).and_then(|c| c.name("v")) {
+                hits.extend(named_hit("password", m.as_str(), m.start(), m.end(), false));
+            }
+        }
+        NativeForm::Pgpass => hits.extend(pgpass_hit(t, base)),
+        NativeForm::Dockerfile => dockerfile_hits(t, base, &mut hits),
+    }
+    hits.retain(|h| !form.computes(line, h.start, h.end));
+    hits
 }
 
 #[cfg(test)]
