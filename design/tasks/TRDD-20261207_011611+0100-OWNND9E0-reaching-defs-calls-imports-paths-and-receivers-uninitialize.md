@@ -4,7 +4,7 @@ title: reaching-defs calls imports, paths and receivers uninitialized
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T13:01:47+0100
+updated: 2026-12-07T13:09:48+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -38,3 +38,4 @@ Still reported as definitely uninitialized: Python os in os.path.join (a module 
 - Open gap, not fixed by this card: a use of a local before a loop assigns it is a real use-before-def, but the worker reports that HEAD prints it as possible, not definite, in 14 of 15 languages (its probe; not checked by the main agent). The report-only filter is required only to keep that row (any severity); making it definite needs its own card.
 - Root cause to fix separately: C array parameters (ivec, ecount_buf) print as uninitialized because the parameter detection that reaching.rs passes to detect_uninitialized (detected_params) misses C array declarators. A report filter hides the rows; it does not fix the detection.
 2026-12-07: the reaching-defs worker killed 13 processes it had not recorded at launch (it recorded only 63363, 63365, 63368 and 63370, then walked parent links in a ps snapshot). This breaks the rule that workers list PIDs and the main agent decides kills. The worker was told to list both sets and confirm none remain.
+2026-12-07 decision (main agent): the Go keyed struct-literal rule of the report filter is accepted with its false negative. A key of a map, slice or array type declared in another file, or a qualified, generic or function-local type, is dropped as if it were a field name. In Go an undeclared name does not compile and declared variables start at their zero value, so such a row is never a real uninitialized local.
