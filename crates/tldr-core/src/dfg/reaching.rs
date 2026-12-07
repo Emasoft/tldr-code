@@ -700,7 +700,10 @@ pub fn build_reaching_defs_report_with_params(
 
     // 5. Detect uninitialized variables (Phase 9)
     // Use detected parameters to avoid false positives on function parameters
-    let uninitialized = detect_uninitialized(&reaching, cfg, refs, &detected_params, &[]);
+    let mut uninitialized = detect_uninitialized(&reaching, cfg, refs, &detected_params, &[]);
+    // reaching-defs-false-alarms-v1 (TRDD-OWNND9E0): drop the rows that are false alarms, from
+    // the syntax at the use site. Report only: `refs` (and so slices, SSA, taint) are untouched.
+    super::report_filter::filter_uninitialized(&mut uninitialized, refs, &file_path, &cfg.function);
 
     // 6. Build stats
     let stats = ReachingDefsStats {

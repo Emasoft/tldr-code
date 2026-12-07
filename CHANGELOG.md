@@ -821,6 +821,24 @@
 
 ### Fixed
 
+- **`tldr reaching-defs` no longer reports names that are not local variables as uninitialized**
+  (reaching-defs-false-alarms-v1, TRDD-OWNND9E0, `crates/tldr-core/src/dfg/report_filter.rs`,
+  `crates/tldr-core/src/dfg/free_names.rs`, `crates/tldr-core/src/dfg/reaching.rs`). A filter
+  re-reads the file and drops a row whose name is an import, a module or path segment, a
+  keyword-argument name, a macro name, a name declared at file level, a loop, catch, `except
+  as`, `if let`, lambda or closure binding, a Java try-with-resources variable, a C function
+  parameter (array declarators included) or a Go struct-literal field name, in Python, Rust, Go,
+  JavaScript, TypeScript, Java, C, C++, C#, Ruby, PHP, Kotlin, Swift, Lua and Scala. On a
+  137-function corpus of real files and fixtures the rows fell from 292 to 247 in the last
+  round (from 791 at HEAD). Only the `uninitialized` rows and their count change: on that corpus
+  chop and dead-stores output were byte-identical, taint and available equal after sorting, and
+  2792 of 2906 slice calls byte-identical (the other 114 equal after sorting and dropping
+  `dep_label`; `slice` itself varies between runs on those calls). Those output checks were run
+  by the worker, not re-run by the maintainer. The filter fails open (unknown language,
+  unreadable file, parse failure: rows kept), except the Go rule, which drops a key when the
+  literal type is not declared as a non-struct in the same file. Builtins and globals used as
+  callees or member objects (`len`, `console`, `System`) are still reported.
+
 - **`tldr search` and `tldr references` now say when they cut the list** (search-top-k-notice-v1,
   issue #19, `crates/tldr-core/src/search/enriched.rs`, `crates/tldr-cli/src/commands/search.rs`,
   `crates/tldr-cli/src/commands/references.rs`, `crates/tldr-cli/src/output.rs`). `tldr search`

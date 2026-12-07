@@ -39,8 +39,10 @@
 pub mod chains;
 pub mod extractor;
 pub mod format;
+mod free_names;
 pub mod gvn;
 pub mod reaching;
+mod report_filter;
 
 pub use chains::{
     BlockReachingDefs, Confidence, DefUseChain, Definition, ReachingDefsReport, ReachingDefsStats,
