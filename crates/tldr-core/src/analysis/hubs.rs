@@ -789,8 +789,19 @@ pub fn compute_betweenness(
         return nodes.iter().map(|node| (node.clone(), 0.0)).collect();
     }
 
-    // Convert nodes to Vec for indexing
-    let node_list: Vec<FunctionRef> = nodes.iter().cloned().collect();
+    // TRDD-YOUSV7MR: the sources, and the neighbours of each node, are visited in
+    // (file, name) order. The inputs come out of HashMaps / HashSets, and adding
+    // floats in another order changes the last digits of the scores.
+    let mut node_list: Vec<FunctionRef> = nodes.iter().cloned().collect();
+    node_list.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.name.cmp(&b.name)));
+    let sorted_forward: HashMap<&FunctionRef, Vec<&FunctionRef>> = forward_graph
+        .iter()
+        .map(|(node, callees)| {
+            let mut callees: Vec<&FunctionRef> = callees.iter().collect();
+            callees.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.name.cmp(&b.name)));
+            (node, callees)
+        })
+        .collect();
 
     // Determine which sources to use
     let sources: Vec<&FunctionRef> = match config.sample_size {
@@ -835,8 +846,8 @@ pub fn compute_betweenness(
             order.push(current);
 
             // Get neighbors (callees in forward graph)
-            if let Some(neighbors) = forward_graph.get(current) {
-                for neighbor in neighbors {
+            if let Some(neighbors) = sorted_forward.get(current) {
+                for &neighbor in neighbors {
                     if !nodes.contains(neighbor) {
                         continue;
                     }
@@ -969,10 +980,14 @@ pub fn compute_hub_scores(
         .collect();
 
     // Sort by composite score descending
+    // TRDD-YOUSV7MR: `scores` was built from a HashSet, so equal scores broke
+    // ties in hash order; break them on (file, name).
     scores.sort_by(|a, b| {
         b.composite_score
             .partial_cmp(&a.composite_score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.function_ref.file.cmp(&b.function_ref.file))
+            .then_with(|| a.function_ref.name.cmp(&b.function_ref.name))
     });
 
     scores
@@ -1127,10 +1142,14 @@ pub fn compute_hub_scores_full(
         .collect();
 
     // Sort by composite score descending
+    // TRDD-YOUSV7MR: `scores` was built from a HashSet, so equal scores broke
+    // ties in hash order; break them on (file, name).
     scores.sort_by(|a, b| {
         b.composite_score
             .partial_cmp(&a.composite_score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.function_ref.file.cmp(&b.function_ref.file))
+            .then_with(|| a.function_ref.name.cmp(&b.function_ref.name))
     });
 
     (scores, pagerank_result)

@@ -958,7 +958,9 @@ type FunctionKey = (std::path::PathBuf, String);
 fn build_reverse_graph(call_graph: &ProjectCallGraph) -> HashMap<FunctionKey, Vec<FunctionKey>> {
     let mut reverse: HashMap<FunctionKey, Vec<FunctionKey>> = HashMap::new();
 
-    for edge in call_graph.edges() {
+    // TRDD-YOUSV7MR: the caller lists keep the order of the edges, so read the
+    // edges in their sorted order (the set iterates differently in every run).
+    for edge in call_graph.sorted_edges() {
         let dst_key = (edge.dst_file.clone(), edge.dst_func.clone());
         let src_key = (edge.src_file.clone(), edge.src_func.clone());
 
@@ -1086,7 +1088,9 @@ pub(crate) fn build_caller_tree_visited(
 
 /// Find similar function names for error suggestions
 fn find_similar_functions(call_graph: &ProjectCallGraph, target: &str) -> Vec<String> {
-    let mut all_functions: HashSet<String> = HashSet::new();
+    // TRDD-YOUSV7MR: a sorted set, so `.take(5)` below keeps the same five names
+    // in every run (a HashSet order differs per process).
+    let mut all_functions: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
 
     for edge in call_graph.edges() {
         all_functions.insert(edge.src_func.clone());

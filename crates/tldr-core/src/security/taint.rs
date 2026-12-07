@@ -238,6 +238,32 @@ pub struct TaintFlow {
     pub path: Vec<usize>,
 }
 
+/// Serialize a set of names in sorted order.
+///
+/// TRDD-YOUSV7MR: a `HashSet` iterates in a different order in every process,
+/// so the JSON lists came out in another order on each run.
+fn serialize_string_set_sorted<S>(set: &HashSet<String>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let sorted: std::collections::BTreeSet<&String> = set.iter().collect();
+    sorted.serialize(serializer)
+}
+
+/// Serialize `block id -> tainted names` with the blocks numerically and the
+/// names in sorted order (TRDD-YOUSV7MR, same reason as above).
+fn serialize_tainted_map<S>(
+    map: &HashMap<usize, HashSet<String>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let sorted: std::collections::BTreeMap<usize, std::collections::BTreeSet<&String>> =
+        map.iter().map(|(k, v)| (*k, v.iter().collect())).collect();
+    sorted.serialize(serializer)
+}
+
 /// Complete taint analysis result for a function.
 ///
 /// Contains all detected sources, sinks, and flows, plus the taint state
@@ -255,6 +281,7 @@ pub struct TaintInfo {
     #[serde(rename = "function", alias = "function_name")]
     pub function_name: String,
     /// Tainted variables at each block: block_id -> set of tainted variable names
+    #[serde(serialize_with = "serialize_tainted_map")]
     pub tainted_vars: HashMap<usize, HashSet<String>>,
     /// All detected taint sources
     pub sources: Vec<TaintSource>,
@@ -263,6 +290,7 @@ pub struct TaintInfo {
     /// Flows from source to sink (vulnerabilities)
     pub flows: Vec<TaintFlow>,
     /// Variables that have been sanitized
+    #[serde(serialize_with = "serialize_string_set_sorted")]
     pub sanitized_vars: HashSet<String>,
     /// Convergence status: "converged" if the worklist reached a fixed point,
     /// "iteration_limit_reached" if analysis was capped at MAX_TAINT_ITERATIONS.

@@ -392,6 +392,7 @@ pub struct AvailableExprsInfo {
     pub avail_out: HashMap<BlockId, HashSet<Expression>>,
 
     /// All unique expressions found in the function.
+    #[serde(serialize_with = "serialize_expr_set")]
     pub all_exprs: HashSet<Expression>,
 
     /// Entry block ID.
@@ -436,6 +437,19 @@ pub struct AvailableExprsInfo {
     pub confidence: Confidence,
 }
 
+/// Serialize an expression set sorted on (text, line, operands).
+///
+/// TRDD-YOUSV7MR: a `HashSet` iterates in a different order in every process,
+/// and several expressions can share one text.
+fn serialize_expr_set<S>(set: &HashSet<Expression>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+{
+    let mut exprs: Vec<&Expression> = set.iter().collect();
+    exprs.sort_by(|a, b| (&a.text, a.line, &a.operands).cmp(&(&b.text, b.line, &b.operands)));
+    exprs.serialize(serializer)
+}
+
 /// Custom serializer for avail_in/avail_out maps.
 ///
 /// TIGER-PASS2-4: Ensures deterministic JSON output by sorting keys.
@@ -446,21 +460,22 @@ fn serialize_avail_map<S>(
 where
     S: serde::Serializer,
 {
-    // Sort by block ID for deterministic output
-    let sorted: IndexMap<String, Vec<&Expression>> = map
-        .iter()
+    // TRDD-YOUSV7MR: the keys used to come out in HashMap order (the comment said
+    // sorted but nothing sorted them) and equal-text expressions in HashSet
+    // order. Sort the blocks numerically and the expressions on (text, line,
+    // operands).
+    let mut blocks: Vec<(&BlockId, &HashSet<Expression>)> = map.iter().collect();
+    blocks.sort_by_key(|(k, _)| **k);
+    let ordered: IndexMap<String, Vec<&Expression>> = blocks
+        .into_iter()
         .map(|(k, v)| {
             let mut exprs: Vec<_> = v.iter().collect();
-            // Also sort expressions by text for determinism
-            exprs.sort_by_key(|e| &e.text);
+            exprs.sort_by(|a, b| {
+                (&a.text, a.line, &a.operands).cmp(&(&b.text, b.line, &b.operands))
+            });
             (k.to_string(), exprs)
         })
-        .collect::<Vec<_>>()
-        .into_iter()
         .collect();
-
-    // Use IndexMap's ordered serialization
-    let ordered: IndexMap<_, _> = sorted.into_iter().collect();
     ordered.serialize(serializer)
 }
 

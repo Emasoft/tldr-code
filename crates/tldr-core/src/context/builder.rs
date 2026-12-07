@@ -280,7 +280,8 @@ fn find_call_graph_key(
     let func_matches = |edge_func: &str| -> bool {
         edge_func == func_name || edge_func.ends_with(&format!(".{}", func_name))
     };
-    for edge in call_graph.edges() {
+    // TRDD-YOUSV7MR: the first match wins, so read the edges in sorted order.
+    for edge in call_graph.sorted_edges() {
         if file_matches(&edge.src_file) && func_matches(&edge.src_func) {
             return Some((edge.src_file.clone(), edge.src_func.clone()));
         }
@@ -428,7 +429,8 @@ fn find_function_in_graph(
     // Collect ALL edge matches (not just the first) so we can pick the best.
     let mut candidates: Vec<(PathBuf, String)> = Vec::new();
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();
-    for edge in call_graph.edges() {
+    // TRDD-YOUSV7MR: candidates are picked in edge order: sorted order.
+    for edge in call_graph.sorted_edges() {
         if (edge.src_func == func_name || edge.src_func.ends_with(&format!(".{}", func_name)))
             && file_matches(&edge.src_file)
         {
@@ -654,7 +656,8 @@ fn build_forward_graph(
 ) -> HashMap<(PathBuf, String), Vec<(PathBuf, String)>> {
     let mut forward: HashMap<(PathBuf, String), Vec<(PathBuf, String)>> = HashMap::new();
 
-    for edge in call_graph.edges() {
+    // TRDD-YOUSV7MR: the callee lists keep the order of the edges: sorted order.
+    for edge in call_graph.sorted_edges() {
         let src_key = (edge.src_file.clone(), edge.src_func.clone());
         let dst_key = (edge.dst_file.clone(), edge.dst_func.clone());
 

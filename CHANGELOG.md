@@ -821,6 +821,22 @@
 
 ### Fixed
 
+- **Call-graph and dataflow commands print the same bytes on every run** (stable-callgraph-output-v1,
+  TRDD-YOUSV7MR, `crates/tldr-core/src/types.rs`, `analysis/{impact,change_impact,hubs}.rs`,
+  `context/builder.rs`, `dataflow/available.rs`, `security/taint.rs`,
+  `crates/tldr-cli/src/commands/contracts/{invariants,types}.rs`). `impact`, `whatbreaks`,
+  `context`, `change-impact`, `hubs`, `dead --call-graph`, `extract`, `taint`, `available` and
+  `invariants` printed callers, map keys, lists or scores in a different order on each run. The
+  call-graph readers now read the edges in one fixed order, sums are taken in a fixed order, and
+  `invariants` `summary.by_kind` is a sorted map. Where `whatbreaks` cuts a list at its limit,
+  the kept members are now the first in that fixed order, so they can differ from the ones
+  an older build kept. On two real projects (Go and TypeScript, 30 runs each) the old build printed
+  up to 30 different outputs for `dead --call-graph`, `impact`, `hubs`, `extract`, `taint`,
+  `available` and `whatbreaks`; the new build printed one, apart from the `elapsed_ms` timing
+  fields of `whatbreaks`. `context` was already stable there, and `change-impact` and
+  `invariants` were checked on test fixtures only. `hubs` scores can differ from an older build in
+  the last digit of `betweenness`. `slice` and `reaching-defs` still vary between runs.
+
 - **The daemon and the MCP server name the folders a request could not open**
   (scoped-walk-record-v1, TRDD-3RTDMPCX, `crates/tldr-core/src/walker.rs`,
   `crates/tldr-cli/src/commands/daemon/{daemon,scoped,salsa}.rs`,

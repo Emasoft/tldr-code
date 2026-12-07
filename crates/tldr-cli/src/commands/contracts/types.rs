@@ -778,7 +778,7 @@ pub struct InvariantsSummary {
     pub total_invariants: u32,
 
     /// Count by invariant kind
-    pub by_kind: HashMap<String, u32>,
+    pub by_kind: BTreeMap<String, u32>,
 
     /// Number of test files the recogniser classified as tests for the
     /// language under analysis (verification-pipeline-completeness-v1

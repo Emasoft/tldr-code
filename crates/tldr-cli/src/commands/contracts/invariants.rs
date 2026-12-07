@@ -254,7 +254,8 @@ pub fn run_invariants(
     let mut functions = Vec::new();
     let mut total_observations = 0u32;
     let mut total_invariants = 0u32;
-    let mut by_kind: HashMap<String, u32> = HashMap::new();
+    // TRDD-YOUSV7MR: BTreeMap, so the summary keys keep one order on every run.
+    let mut by_kind: std::collections::BTreeMap<String, u32> = std::collections::BTreeMap::new();
 
     for (func_name, obs_list) in by_function.iter() {
         let obs_count = obs_list.len() as u32;

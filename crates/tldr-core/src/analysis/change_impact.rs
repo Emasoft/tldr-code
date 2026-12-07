@@ -1014,7 +1014,10 @@ fn find_affected_functions_with_depth(
         }
     }
 
-    affected.into_iter().collect()
+    // TRDD-YOUSV7MR: `affected` is a HashSet; list it in one fixed order.
+    let mut ordered: Vec<FunctionRef> = affected.into_iter().collect();
+    ordered.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.name.cmp(&b.name)));
+    ordered
 }
 
 /// Build reverse call graph: callee -> [callers]

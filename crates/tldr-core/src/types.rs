@@ -2045,12 +2045,29 @@ impl Serialize for FieldInfo {
     }
 }
 
+/// Serialize a `HashMap` with its keys in sorted order.
+///
+/// TRDD-YOUSV7MR: a `HashMap` iterates in a different order in every process,
+/// so a report that serializes one printed its JSON keys in another order on
+/// each run. The field keeps its type; only the written order is fixed.
+fn serialize_map_sorted<S, K, V>(map: &HashMap<K, V>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    S: serde::Serializer,
+    K: Serialize + Ord,
+    V: Serialize,
+{
+    let sorted: BTreeMap<&K, &V> = map.iter().collect();
+    sorted.serialize(serializer)
+}
+
 /// Intra-file call graph
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct IntraFileCallGraph {
     /// Map from function name to the list of functions it calls
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub calls: HashMap<String, Vec<String>>,
     /// Reverse map from function name to the list of functions that call it
+    #[serde(serialize_with = "serialize_map_sorted")]
     pub called_by: HashMap<String, Vec<String>>,
 }
 
@@ -2782,6 +2799,28 @@ impl ProjectCallGraph {
         self.edges.iter()
     }
 
+    /// All edges in one fixed order: `src_file`, `src_func`, `dst_file`,
+    /// `dst_func`.
+    ///
+    /// TRDD-YOUSV7MR: the edges live in a `HashSet`, whose iteration order is
+    /// different in every process. A reader whose output depends on the order
+    /// (a list of callers, a first match, a float sum) must read the edges
+    /// through this method, which sorts them once. A reader that only tests
+    /// membership or counts keeps using [`ProjectCallGraph::edges`]. The edges
+    /// are unique, so the unstable sort is still deterministic.
+    pub fn sorted_edges(&self) -> Vec<&CallEdge> {
+        let mut edges: Vec<&CallEdge> = self.edges.iter().collect();
+        edges.sort_unstable_by(|a, b| {
+            (&a.src_file, &a.src_func, &a.dst_file, &a.dst_func).cmp(&(
+                &b.src_file,
+                &b.src_func,
+                &b.dst_file,
+                &b.dst_func,
+            ))
+        });
+        edges
+    }
+
     /// Add an edge to the graph
     pub fn add_edge(&mut self, edge: CallEdge) {
         self.edges.insert(edge);
@@ -2917,7 +2956,11 @@ impl serde::Serialize for DeadCodeReport {
         let mut s = serializer.serialize_struct("DeadCodeReport", 10)?;
         s.serialize_field("dead_functions", &self.dead_functions)?;
         s.serialize_field("possibly_dead", &self.possibly_dead)?;
-        s.serialize_field("by_file", &self.by_file)?;
+        // TRDD-YOUSV7MR: `by_file` is a HashMap, whose iteration order differs in
+        // every process, so the JSON keys came out in another order on each run.
+        // Serialize a sorted view (the field keeps its type).
+        let sorted_by_file: BTreeMap<&PathBuf, &Vec<String>> = self.by_file.iter().collect();
+        s.serialize_field("by_file", &sorted_by_file)?;
         s.serialize_field("total_dead", &self.total_dead)?;
         s.serialize_field("total_possibly_dead", &self.total_possibly_dead)?;
         // Canonical key (N13).
