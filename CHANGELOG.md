@@ -966,8 +966,9 @@
     next to the files that failed. The daemon `dead` route now says it too.
 - **The call graph is built with less work** (TRDD-30GUQQ9K). About 20% fewer CPU instructions, and
   about 2x faster on several cores for Python projects; memory use grows by 2 to 10%. The output is the
-  same: compared byte for byte on projects in 15 languages (few calls cross files in the C++, Kotlin,
-  Swift, Lua and Scala samples, so those prove less).
+  same for `calls`: compared byte for byte on projects in 15 languages (the Lua and Scala samples had no
+  calls, and the C++, Kotlin and Swift samples none across files, so those prove less). `hubs` and
+  `dead` could not be compared this way.
 - **A folder that cannot be opened is named in the answer** (silent-walks-v1, TRDD-JC5WUKRQ). Most
   commands that walk a folder left it out without a word, with exit code 0.
   - JSON names it in `warnings` and counts it in `files_skipped` (most commands). Text ends with a `Files skipped`
