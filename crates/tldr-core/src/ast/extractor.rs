@@ -1458,25 +1458,17 @@ fn extract_cpp_class_name(node: &Node, source: &str) -> Option<String> {
 }
 
 /// Recover the real class name from the tree-sitter-cpp misparse of
-/// `class MACRO Name { ... };` as `function_definition` / `declaration`
-/// with the macro consumed by an inner `class_specifier` and the real
-/// name as the `declarator` identifier. Returns `None` for real
-/// function definitions / variable declarations.
+/// `class MACRO Name [final] [: public Base, ...] { ... };` as
+/// `function_definition` / `declaration`. Returns `None` for real function
+/// definitions / variable declarations.
+///
+/// cpp-export-macro-class-name-v2: delegates to the helper shared with
+/// `tldr inheritance`, `extract` and `interface`, so `structure` names these
+/// classes the same way (the private copy took the `declarator` blindly, which
+/// is the LAST base for `class EXP A final : public B`, and treated
+/// `struct stat st;` as a class `st`).
 fn extract_cpp_macro_misparse_class_name(node: &Node, source: &str) -> Option<String> {
-    let type_node = node.child_by_field_name("type")?;
-    if type_node.kind() != "class_specifier" && type_node.kind() != "struct_specifier" {
-        return None;
-    }
-    let declarator = node.child_by_field_name("declarator")?;
-    if declarator.kind() != "identifier" {
-        return None;
-    }
-    let name = get_node_text(&declarator, source);
-    if name.is_empty() {
-        None
-    } else {
-        Some(name)
-    }
+    crate::inheritance::cpp::macro_prefixed_class_name(node, source)
 }
 
 /// Extract C++ methods: function_definition nodes inside class/struct bodies.
@@ -2488,7 +2480,37 @@ fn collect_definition_entries<'tree>(
         emitted_as_constant = true;
     }
 
-    let (is_func, is_class) = classify_definition_node(kind, language);
+    // cpp-export-macro-class-name-v2 (WHY): tree-sitter-cpp misparses
+    // `class MACRO Name : public Base {..};` as a function_definition (or, with
+    // several bases, a declaration) whose `type` is the bodyless `class MACRO`
+    // specifier. Left alone, `definitions[]` listed the real class as a
+    // `function` and the export macro as a `class`. The misparse node is the
+    // class (named by the shared inheritance helper, the same one `classes[]`,
+    // `extract`, `interface` and `inheritance` use) and its `class MACRO`
+    // specifier is not a definition.
+    let cpp_macro_class: Option<String> =
+        if language == Language::Cpp && matches!(kind, "function_definition" | "declaration") {
+            extract_cpp_macro_misparse_class_name(&node, source)
+        } else {
+            None
+        };
+    let is_cpp_macro_specifier = language == Language::Cpp
+        && matches!(kind, "class_specifier" | "struct_specifier")
+        && node.parent().is_some_and(|p| {
+            matches!(p.kind(), "function_definition" | "declaration")
+                && p.child_by_field_name("type")
+                    .is_some_and(|t| t.id() == node.id())
+                && extract_cpp_macro_misparse_class_name(&p, source).is_some()
+        });
+    let (mut is_func, mut is_class) = classify_definition_node(kind, language);
+    if cpp_macro_class.is_some() {
+        is_func = false;
+        is_class = true;
+    }
+    if is_cpp_macro_specifier {
+        is_func = false;
+        is_class = false;
+    }
 
     // VAL-001: In C, `struct_specifier` / `enum_specifier` without a `body`
     // field is a bare type reference (parameter type like `struct sockaddr *a`,
@@ -2500,7 +2522,10 @@ fn collect_definition_entries<'tree>(
         && node.child_by_field_name("body").is_none();
 
     if (is_func || is_class) && !is_bodyless_c_specifier {
-        if let Some(name) = get_definition_node_name(node, source, language) {
+        if let Some(name) = cpp_macro_class
+            .clone()
+            .or_else(|| get_definition_node_name(node, source, language))
+        {
             // symbol-fidelity-v1: `line_start` is the first line of the
             // symbol's ATTACHED trivia region (decorators/attributes/contiguous
             // doc comments — wrapper climb + strict no-blank-line sibling
@@ -2516,7 +2541,18 @@ fn collect_definition_entries<'tree>(
             // Extract signature: skip doc comments/attributes, use actual def line
             let signature = extract_def_signature(node, source);
 
-            let entry_kind = if is_class {
+            let entry_kind = if cpp_macro_class.is_some() {
+                // cpp-export-macro-class-name-v2: the misparse node itself is not a
+                // `*_specifier`; its `type` field says class or struct.
+                if node
+                    .child_by_field_name("type")
+                    .is_some_and(|t| t.kind() == "struct_specifier")
+                {
+                    "struct"
+                } else {
+                    "class"
+                }
+            } else if is_class {
                 match kind {
                     "struct_item" | "struct_definition" | "struct_specifier" => "struct",
                     "enum_item" => "enum",

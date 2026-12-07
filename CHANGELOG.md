@@ -821,6 +821,19 @@
 
 ### Fixed
 
+- **C++ classes declared with an export macro keep their real name in more commands**
+  (cpp-export-macro-class-name-v2, TRDD-Y5QF9M88, `crates/tldr-core/src/inheritance/cpp.rs`,
+  `crates/tldr-core/src/callgraph/languages/cpp.rs`, `crates/tldr-core/src/ast/extractor.rs`).
+  `structure` `definitions[]` lists `class TINYXML2_LIB XMLNode : public Base` as class `XMLNode`
+  (it was a `function` `XMLNode` plus a `class` `TINYXML2_LIB`). The call graph registers the
+  class under its real name, walks its methods, and recovers the first inline method after an
+  access label (`public:` then `void Run() { Helper(); }`, which tree-sitter reads as a
+  declaration). `class EXP A final : public B` and `template <class T> class EXP A : public B`
+  keep name `A` and base `B`; `class EXP A : public B, public C` keeps every base; qualified
+  (`ns::Bar`) and templated (`Foo<T>`) bases give their simple name; a class body no longer
+  yields a stray base. Known gaps: inline members after the first member with a body still come
+  out as top-level functions; `structure` labels inline methods of macro classes `function`;
+  `interface` lists bases for macro classes but not for plain classes.
 - **Call-graph commands no longer prune a project root named `build`, `dist`, `target`, ...**
   (callgraph-skip-root-v1, TRDD-RPIRCIM8, `crates/tldr-core/src/callgraph/scanner.rs`).
   `tldr calls <root>` returned an empty graph when the root folder itself was named like a
@@ -858,9 +871,9 @@
   a builtin type (`string`, `int`..`int64`, `uint`..`uint64`, `uintptr`, `float32`, `float64`,
   `complex64`, `complex128`, `bool`, `byte`, `rune`) is a wrapper like a helper; `[]byte(out)` is
   not parsed as a call at all and was already traced like any argument. `Contains(string(out), "x")`
-  after `out := Parse(x)` names `Parse`. A condition with
-  several helper calls (`len(tt.want) != len(got)`) searches each in order, those whose
-  arguments are all expected-side last: it names `Parse` after `got := Parse(x)`.
+  after `out := Parse(x)` names `Parse`. A condition with several helper calls
+  (`len(tt.want) != len(got)`) searches each in order, those whose arguments are all
+  expected-side last: it names `Parse` after `got := Parse(x)`.
 - **`tldr definition --project DIR` walks DIR when its own name is `build`, `dist`, `target` or another
   skipped name**
   (definition-skip-root-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/remaining/definition.rs`). The

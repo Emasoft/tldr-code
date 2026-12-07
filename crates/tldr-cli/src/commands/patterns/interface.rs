@@ -1728,18 +1728,6 @@ fn collect_top_level_definitions(
         let node = entry.node;
         match entry.info.kind.as_str() {
             "function" => {
-                // cpp-export-macro-class-name-v1: a misparsed `class MACRO Name
-                // {..};` surfaces as a function_definition named Name; it is a class.
-                if let Some((parent, name)) = cpp_macro_misparse_node(node, source, lang) {
-                    ensure_cpp_macro_class_entry(
-                        parent,
-                        name,
-                        source,
-                        &mut seen_class_nodes,
-                        &mut classes,
-                    );
-                    continue;
-                }
                 if lang == Language::Elixir {
                     // BUG-AGG-9: visibility is keyword-based (`def`/`defmacro`
                     // export, `defp`/`defmacrop` do not) — `is_node_public`
@@ -1793,10 +1781,10 @@ fn collect_top_level_definitions(
                 }
             }
             "class" | "struct" | "enum" | "trait" | "interface" | "module" => {
-                // cpp-export-macro-class-name-v1: the `class MACRO` specifier
-                // of a misparsed `class MACRO Name {..};` is not a class named
-                // MACRO; report the real class from the enclosing node.
-                if let Some((parent, name)) = cpp_macro_misparse_parent(node, source, lang) {
+                // cpp-export-macro-class-name-v2: the unified walk reports a misparsed
+                // `class MACRO Name {..};` as a class on the misparse node itself (named
+                // by the shared helper), so report it with the real name and bases.
+                if let Some((parent, name)) = cpp_macro_misparse_node(node, source, lang) {
                     ensure_cpp_macro_class_entry(
                         parent,
                         name,
@@ -1864,18 +1852,6 @@ fn cpp_macro_misparse_node<'a>(
     }
     let name = tldr_core::inheritance::cpp::macro_prefixed_class_name(&node, source)?;
     Some((node, name))
-}
-
-/// The misparse node whose `type` field is exactly this `class MACRO` specifier.
-fn cpp_macro_misparse_parent<'a>(
-    specifier: Node<'a>,
-    source: &str,
-    lang: Language,
-) -> Option<(Node<'a>, String)> {
-    let parent = specifier.parent()?;
-    let (parent, name) = cpp_macro_misparse_node(parent, source, lang)?;
-    let type_node = parent.child_by_field_name("type")?;
-    (type_node.id() == specifier.id()).then_some((parent, name))
 }
 
 fn ensure_cpp_macro_class_entry(

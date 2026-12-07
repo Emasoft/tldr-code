@@ -149,6 +149,65 @@ impl CppHandler {
         None
     }
 
+    /// Real class name when `node` is the tree-sitter-cpp misparse of
+    /// `class MACRO Name [: public Base] { ... };` (a `function_definition` /
+    /// `declaration` whose `type` is the bodyless `class MACRO` specifier).
+    ///
+    /// cpp-export-macro-class-name-v2 (WHY): the three walkers below took the
+    /// first `type_identifier` of the `class MACRO` specifier (the export macro)
+    /// as the class, and `get_function_name` finds no function name on the
+    /// misparse node, so the walkers returned without ever visiting the body:
+    /// every inline method of an export-macro class was missing from the call
+    /// graph and its definitions. Shared helper with `inheritance`/`extract`.
+    fn macro_class_name(node: &Node, source: &[u8]) -> Option<String> {
+        if !matches!(node.kind(), "function_definition" | "declaration") {
+            return None;
+        }
+        // Cheap structural pre-check first: the UTF-8 view of the whole file is
+        // only built for the rare node whose `type` is a class/struct specifier.
+        let type_node = node.child_by_field_name("type")?;
+        if !matches!(type_node.kind(), "class_specifier" | "struct_specifier") {
+            return None;
+        }
+        let text = std::str::from_utf8(source).ok()?;
+        crate::inheritance::cpp::macro_prefixed_class_name(node, text)
+    }
+
+    /// An inline method of a misparsed macro class: tree-sitter reads the FIRST member
+    /// with a body after an access label, `public:\n  void Run() { Helper(); }`, as a
+    /// `declaration` whose declarator is an `init_declarator` over a `function_declarator`,
+    /// with the body as its `initializer_list` value. Returns the method name and that body.
+    ///
+    /// cpp-export-macro-class-name-v2 (WHY): the data is in the tree, only misshapen; without
+    /// this the first inline method of an export-macro class had no call-graph node. Later
+    /// members escape the misparse body entirely (the first `}` closes it) and stay
+    /// top-level functions: that part is not recoverable.
+    fn misparse_inline_method<'a>(node: &Node<'a>, source: &[u8]) -> Option<(String, Node<'a>)> {
+        if node.kind() != "declaration" {
+            return None;
+        }
+        let init = node.child_by_field_name("declarator")?;
+        if init.kind() != "init_declarator" {
+            return None;
+        }
+        let func_decl = init.child_by_field_name("declarator")?;
+        if func_decl.kind() != "function_declarator" {
+            return None;
+        }
+        let value = init.child_by_field_name("value")?;
+        if value.kind() != "initializer_list" {
+            return None;
+        }
+        let name_node = func_decl.child_by_field_name("declarator")?;
+        if !matches!(
+            name_node.kind(),
+            "identifier" | "field_identifier" | "qualified_identifier"
+        ) {
+            return None;
+        }
+        Some((get_node_text(&name_node, source).to_string(), value))
+    }
+
     /// Collect all function, method, and class definitions.
     fn collect_definitions(
         &self,
@@ -166,6 +225,38 @@ impl CppHandler {
         }
 
         fn walk_node(walker: &mut Walker, node: Node, source: &[u8], handler: &CppHandler) {
+            // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
+            // class (see `misparse_inline_method`).
+            if walker.current_class.is_some() {
+                if let Some((name, _)) = CppHandler::misparse_inline_method(&node, source) {
+                    walker.functions.insert(name.clone());
+                    if let Some(ref class) = walker.current_class {
+                        walker.functions.insert(format!("{}::{}", class, name));
+                    }
+                    return;
+                }
+            }
+            // cpp-export-macro-class-name-v2: a misparsed `class MACRO Name {..};` is
+            // the class `Name`; its methods sit in the misparse body. Walk every
+            // child but the `class MACRO` specifier (the `type` field), which would
+            // register the export macro as a class.
+            if let Some(name) = CppHandler::macro_class_name(&node, source) {
+                walker.classes.insert(name.clone());
+                if let Some(ref ns) = walker.current_namespace {
+                    walker.classes.insert(format!("{}::{}", ns, name));
+                }
+                let old_class = walker.current_class.replace(name);
+                let type_id = node.child_by_field_name("type").map(|t| t.id());
+                for i in 0..node.child_count() {
+                    if let Some(child) = node.child(i) {
+                        if Some(child.id()) != type_id {
+                            walk_node(walker, child, source, handler);
+                        }
+                    }
+                }
+                walker.current_class = old_class;
+                return;
+            }
             match node.kind() {
                 "namespace_definition" => {
                     // Get namespace name
@@ -483,6 +574,50 @@ impl CallGraphLanguageSupport for CppHandler {
         }
 
         fn walk_for_calls(walker: &mut FuncWalker, node: Node) {
+            // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
+            // class (see `misparse_inline_method`): its calls live in the initializer list.
+            if walker.current_class.is_some() {
+                if let Some((func_name, body)) =
+                    CppHandler::misparse_inline_method(&node, walker.source)
+                {
+                    let full_name = match walker.current_class {
+                        Some(ref class) if !func_name.contains("::") => {
+                            format!("{}::{}", class, func_name)
+                        }
+                        _ => func_name.clone(),
+                    };
+                    let calls = walker.handler.extract_calls_from_func(
+                        &body,
+                        walker.source,
+                        walker.defined_funcs,
+                        walker.defined_classes,
+                        &full_name,
+                    );
+                    if !calls.is_empty() {
+                        walker
+                            .calls_by_func
+                            .insert(full_name.clone(), calls.clone());
+                        if full_name != func_name {
+                            walker.calls_by_func.insert(func_name, calls);
+                        }
+                    }
+                    return;
+                }
+            }
+            // cpp-export-macro-class-name-v2: see `CppHandler::macro_class_name`.
+            if let Some(name) = CppHandler::macro_class_name(&node, walker.source) {
+                let old_class = walker.current_class.replace(name);
+                let type_id = node.child_by_field_name("type").map(|t| t.id());
+                for i in 0..node.child_count() {
+                    if let Some(child) = node.child(i) {
+                        if Some(child.id()) != type_id {
+                            walk_for_calls(walker, child);
+                        }
+                    }
+                }
+                walker.current_class = old_class;
+                return;
+            }
             match node.kind() {
                 "class_specifier" | "struct_specifier" => {
                     // Get class name
@@ -716,6 +851,67 @@ impl CallGraphLanguageSupport for CppHandler {
         }
 
         fn walk_for_defs(walker: &mut DefWalker, node: Node, source: &[u8], handler: &CppHandler) {
+            // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
+            // class (see `misparse_inline_method`).
+            if let Some(ref class_name) = walker.current_class {
+                if let Some((name, _)) = CppHandler::misparse_inline_method(&node, source) {
+                    walker.funcs.push(FuncDef::method(
+                        name,
+                        class_name.clone(),
+                        node.start_position().row as u32 + 1,
+                        node.end_position().row as u32 + 1,
+                    ));
+                    return;
+                }
+            }
+            // cpp-export-macro-class-name-v2: a misparsed `class MACRO Name : public B
+            // {..};` is the class `Name` (name and bases from the shared helper); its
+            // methods sit in the misparse `compound_statement`. The `class MACRO`
+            // specifier (the `type` field) is not walked: it is not a class.
+            if let Some(name) = CppHandler::macro_class_name(&node, source) {
+                let mut methods = Vec::new();
+                for i in 0..node.child_count() {
+                    if let Some(body) = node.child(i) {
+                        if body.kind() == "compound_statement" {
+                            for j in 0..body.child_count() {
+                                if let Some(member) = body.child(j) {
+                                    if member.kind() == "function_definition" {
+                                        if let Some(fn_name) =
+                                            handler.get_function_name(&member, source)
+                                        {
+                                            methods.push(fn_name);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let bases = match std::str::from_utf8(source) {
+                    Ok(text) => {
+                        crate::inheritance::cpp::extract_macro_error_base_clause(&node, text)
+                    }
+                    Err(_) => Vec::new(),
+                };
+                walker.classes.push(ClassDef::new(
+                    name.clone(),
+                    node.start_position().row as u32 + 1,
+                    node.end_position().row as u32 + 1,
+                    methods,
+                    bases,
+                ));
+                let old_class = walker.current_class.replace(name);
+                let type_id = node.child_by_field_name("type").map(|t| t.id());
+                for i in 0..node.child_count() {
+                    if let Some(child) = node.child(i) {
+                        if Some(child.id()) != type_id {
+                            walk_for_defs(walker, child, source, handler);
+                        }
+                    }
+                }
+                walker.current_class = old_class;
+                return;
+            }
             match node.kind() {
                 "class_specifier" | "struct_specifier" => {
                     let mut class_name = None;
@@ -1056,6 +1252,32 @@ public:
             assert!(method_calls.is_some());
             let method_calls = method_calls.unwrap();
             assert!(method_calls.iter().any(|c| c.target == "helper"));
+        }
+
+        #[test]
+        fn test_extract_calls_export_macro_class_methods() {
+            // cpp-export-macro-class-name-v2: `class API Widget : public Base { .. };` is a
+            // misparse; its first inline method (`declaration` over an `init_declarator`) and
+            // later inline methods (function_definitions in the misparse body) must be keyed
+            // under the real class name, never the macro.
+            let source = "class Base {};\nclass API Widget : public Base {\npublic:\n    void Stub();\n    void Run() { Helper(); }\n};\nvoid Helper() {}\n";
+            let calls = extract_calls(source);
+            let run = calls
+                .get("Widget::Run")
+                .expect("Widget::Run should have calls");
+            assert!(run.iter().any(|c| c.target == "Helper"));
+            assert!(
+                calls.keys().all(|k| !k.contains("API")),
+                "macro leaked: {:?}",
+                calls.keys()
+            );
+
+            let first = "class API Widget2 : public Base {\npublic:\n    void Go() { Helper(); }\n};\nvoid Helper() {}\n";
+            let calls = extract_calls(first);
+            let go = calls
+                .get("Widget2::Go")
+                .expect("Widget2::Go should have calls");
+            assert!(go.iter().any(|c| c.target == "Helper"));
         }
 
         #[test]

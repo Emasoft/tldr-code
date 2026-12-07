@@ -177,60 +177,161 @@ pub fn macro_prefixed_class_name(node: &Node, source: &str) -> Option<String> {
         }
     }
 
-    // Real class name comes from the declarator field of the misparse —
-    // a bare `identifier` for `function_definition`, or for `declaration`
-    // it's a direct `identifier` child (with init_declarator handling for
-    // multi-base which we treat as same single-class with the first base).
+    // cpp-export-macro-class-name-v2: the real name is the FIRST name token after
+    // the `class MACRO` specifier, wherever tree-sitter put it: the `declarator`
+    // identifier (`class EXP A : public B`), or the first identifier of a leading
+    // `ERROR` when `final` follows the name (`class EXP A final : public B`, where
+    // the `declarator` is the last base, a plain, qualified `ns::B` or templated
+    // `B<T>` name, or an `init_declarator` holding it). A declarator with `=` is a
+    // variable initialiser (`static struct S s ATTR = {0};`), never a class, and a
+    // function declarator (`class Foo bar() {}`) is a function.
     let declarator = node.child_by_field_name("declarator")?;
-    if declarator.kind() != "identifier" {
+    let toks = misparse_tokens(node, source);
+    let declarator_is_name_like = match declarator.kind() {
+        "identifier" => true,
+        "qualified_identifier" | "template_function" => {
+            toks.iter().any(|t| matches!(t, MisparseTok::Colon))
+        }
+        "init_declarator" => {
+            let mut cursor = declarator.walk();
+            let has_assign = declarator.children(&mut cursor).any(|c| c.kind() == "=");
+            !has_assign
+                && declarator
+                    .child_by_field_name("declarator")
+                    .is_some_and(|d| {
+                        matches!(
+                            d.kind(),
+                            "identifier" | "qualified_identifier" | "template_function"
+                        )
+                    })
+        }
+        _ => false,
+    };
+    if !declarator_is_name_like {
         return None;
     }
-    let class_name = declarator
-        .utf8_text(source.as_bytes())
-        .ok()?
-        .trim()
-        .to_string();
-    if class_name.is_empty() {
-        return None;
+    match toks.into_iter().next() {
+        Some(MisparseTok::Atom(class_name)) if !class_name.is_empty() => Some(class_name),
+        _ => None,
     }
-    Some(class_name)
 }
 
-/// Pull base class names out of the `ERROR` siblings of a misparsed
-/// macro-prefixed class declaration.
+/// One significant token of a `class MACRO Name ...` misparse.
 ///
-/// The ERROR node typically contains tokens `:`, optional `public` /
-/// `protected` / `private` / `virtual`, then the base type identifier(s).
-/// Any number of identifiers may be present (single inheritance is the
-/// common case; multiple inheritance with macros is not always recoverable
-/// because tree-sitter scrambles the parse further).
-pub fn extract_macro_error_base_clause(node: &Node, source: &str) -> Vec<String> {
-    let mut bases = Vec::new();
+/// cpp-export-macro-class-name-v2 (WHY): tree-sitter-cpp scatters the name and the
+/// base clause of `class MACRO Name [final] : public B, public C {..};` over
+/// several sibling shapes depending on the form: the name is the `declarator`
+/// identifier, or the first identifier of a leading `ERROR` when `final` or a
+/// template precedes it; a second base lands in a later `declarator`
+/// (`init_declarator`) with its own nested `ERROR`; body tokens trail after
+/// `{`. Reading only the `ERROR` children (v1) therefore lost bases and
+/// invented `x` from the body. Flattening to name / `:` / `,` tokens in source
+/// order, stopping at the first `{`, is independent of that scattering.
+enum MisparseTok {
+    Atom(String),
+    Colon,
+    Comma,
+}
+
+/// Flatten a misparse node (everything except its `type` field) into tokens,
+/// in source order, up to the start of the body.
+fn misparse_tokens(node: &Node, source: &str) -> Vec<MisparseTok> {
+    let type_id = node.child_by_field_name("type").map(|t| t.id());
+    let mut toks = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        if child.kind() != "ERROR" {
+        if Some(child.id()) == type_id {
             continue;
         }
-        let mut sub_cursor = child.walk();
-        for sub in child.children(&mut sub_cursor) {
-            // Skip access modifiers and punctuation; collect identifiers.
-            let kind = sub.kind();
-            if kind == "identifier" || kind == "type_identifier" {
-                if let Ok(text) = sub.utf8_text(source.as_bytes()) {
-                    let text = text.trim();
-                    if !text.is_empty()
-                        && !matches!(text, "public" | "protected" | "private" | "virtual")
-                    {
-                        bases.push(text.to_string());
-                    }
+        if !scan_misparse(&child, source, &mut toks) {
+            break;
+        }
+    }
+    toks
+}
+
+/// Append `node`s tokens; returns `false` once the body start was reached.
+fn scan_misparse(node: &Node, source: &str, toks: &mut Vec<MisparseTok>) -> bool {
+    match node.kind() {
+        "{" | "compound_statement" | "initializer_list" | "field_declaration_list" => {
+            return false;
+        }
+        ":" => toks.push(MisparseTok::Colon),
+        "," => toks.push(MisparseTok::Comma),
+        "identifier" | "type_identifier" => {
+            if let Ok(text) = node.utf8_text(source.as_bytes()) {
+                let text = text.trim();
+                if !text.is_empty() {
+                    toks.push(MisparseTok::Atom(text.to_string()));
                 }
-            } else if kind == "qualified_identifier" || kind == "template_type" {
-                if let Some(name) = extract_base_name(&sub, source) {
-                    bases.push(name);
+            }
+        }
+        "qualified_identifier" | "template_type" | "template_function" => {
+            if let Some(name) = atom_name(node, source) {
+                toks.push(MisparseTok::Atom(name));
+            }
+        }
+        _ => {
+            let mut cursor = node.walk();
+            for child in node.children(&mut cursor) {
+                if !scan_misparse(&child, source, toks) {
+                    return false;
                 }
             }
         }
     }
+    true
+}
+
+/// Simple name of a qualified / templated name node, junk-tolerant.
+///
+/// cpp-export-macro-class-name-v2: in a misparse the base `ns::Bar` or `Foo<T>`
+/// can arrive as a `qualified_identifier` whose `name` is a plain `identifier`
+/// (which `extract_base_name` does not read), or as a `template_function`
+/// (`Foo<T>`); its argument list must not leak `T` as a further name token.
+fn atom_name(node: &Node, source: &str) -> Option<String> {
+    match node.kind() {
+        "identifier" | "type_identifier" | "namespace_identifier" => node
+            .utf8_text(source.as_bytes())
+            .ok()
+            .map(|s| s.trim().to_string()),
+        "qualified_identifier" | "template_function" | "template_type" => node
+            .child_by_field_name("name")
+            .and_then(|n| atom_name(&n, source))
+            .or_else(|| extract_base_name(node, source)),
+        _ => extract_base_name(node, source),
+    }
+}
+
+/// Pull base class names out of a misparsed macro-prefixed class declaration.
+///
+/// Bases are the atoms after the first `:`, split on `,`; per segment the
+/// access keywords (`public` / `protected` / `private` / `virtual`) and
+/// `final` are skipped and the last remaining atom is the base. Collection
+/// ends at the first `{`, so body tokens are never taken for bases.
+pub fn extract_macro_error_base_clause(node: &Node, source: &str) -> Vec<String> {
+    let mut bases = Vec::new();
+    let mut current: Option<String> = None;
+    let toks = misparse_tokens(node, source);
+    let mut after_colon = toks
+        .into_iter()
+        .skip_while(|t| !matches!(t, MisparseTok::Colon))
+        .skip(1);
+    for tok in &mut after_colon {
+        match tok {
+            MisparseTok::Atom(name) => {
+                if !matches!(
+                    name.as_str(),
+                    "public" | "protected" | "private" | "virtual" | "final"
+                ) {
+                    current = Some(name);
+                }
+            }
+            MisparseTok::Comma => bases.extend(current.take()),
+            MisparseTok::Colon => {}
+        }
+    }
+    bases.extend(current.take());
     bases
 }
 
@@ -432,14 +533,41 @@ mod tests {
         // cpp-export-macro-class-name-v1: `struct stat st;`, `class Foo f;` and
         // `struct P { int x; } p;` declare variables; the variable name must not
         // be taken for a class name by the macro-misparse recovery.
-        let source = "struct stat st;\nclass Foo f;\nstruct P { int x; } p;\n";
+        // cpp-export-macro-class-name-v2: initialised variables with an attribute macro
+        // leave an ERROR node too; `=` tells them from a class (`init_declarator`).
+        let source = "struct stat st;\nclass Foo f;\nstruct P { int x; } p;\nstruct Cfg ATTR cfg = { 1 };\nstatic struct Drv drv ATTR = { 0 };\n";
         let nodes = parse_and_extract(source);
         let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
-        for var in ["st", "f", "p"] {
+        for var in ["st", "f", "p", "cfg", "drv"] {
             assert!(
                 !names.contains(&var),
                 "variable {var} became a class: {names:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_macro_class_name_and_bases_in_every_misparse_shape() {
+        // cpp-export-macro-class-name-v2: name and bases are recovered whichever sibling
+        // node tree-sitter put them in (declarator, leading ERROR, init_declarator),
+        // and body tokens never become bases.
+        let source = "class B {};\nclass C {};\nclass EXP A final : public B { int x; };\n\
+                      template <class T> class EXP TA : public B, public C { int y; };\n\
+                      class EXP M : public B, public C { int z; };\n\
+                      class EXP Q : public ns::B { int w; };\n\
+                      class EXP R : public B<int> { int v; };\n";
+        let nodes = parse_and_extract(source);
+        let get = |name: &str| {
+            nodes
+                .iter()
+                .find(|n| n.name == name)
+                .map(|n| n.bases.clone())
+        };
+        assert_eq!(get("A"), Some(vec!["B".to_string()]));
+        assert_eq!(get("TA"), Some(vec!["B".to_string(), "C".to_string()]));
+        assert_eq!(get("M"), Some(vec!["B".to_string(), "C".to_string()]));
+        assert_eq!(get("Q"), Some(vec!["B".to_string()]));
+        assert_eq!(get("R"), Some(vec!["B".to_string()]));
+        assert!(get("EXP").is_none(), "macro leaked as a class: {:?}", nodes);
     }
 }
