@@ -3,7 +3,7 @@ trdd-id: 2U7D9PNS
 title: tldr-cli unfiltered run is red — the 2026-09-08 baseline set
 column: dev
 created: 2026-09-10T14:24:17+0200
-updated: 2026-12-07T11:26:13+0100
+updated: 2026-12-07T17:36:47+0100
 current-owner: session-claude
 task-type: infra
 scope: project
@@ -102,7 +102,7 @@ a green run bought by a machine-local side effect is not a green run.
 - [ ] quality_metrics_and_schema_v1 agg13_11 fails without the OCaml fix (EU2KD3SR); real_repo_fixes_v1 test_r2 compares class names (M5XFEKJT)
 - [ ] Exact counts: halstead per language, the two one-definition checks of quality_metrics_and_schema_v1, the search mode of ux_and_explain_completeness_v1; the header of non_judgment_call_bugs_v1 about aggregate matches its test
 - [ ] hygiene_and_crash_fixes_v1: the cold cache test uses an empty cache folder (now the real one); the semantic tests check that the fixture produced chunks; agg12_6 does not claim that its fixture matters
-- [ ] bugbot unit tests (check.rs, changes.rs, baseline.rs init_git_repo) ignore the exit status of git commit and run the user's global git hooks; under load the commit failed, HEAD did not exist, and a different test failed on each run. Commit with -c core.hooksPath=/dev/null and assert success.
+- [x] bugbot unit tests (check.rs, changes.rs, baseline.rs init_git_repo) ignore the exit status of git commit and run the user's global git hooks; under load the commit failed, HEAD did not exist, and a different test failed on each run. Commit with -c core.hooksPath=/dev/null and assert success.
 
 ## Relationships
 
@@ -124,6 +124,7 @@ State 2026-12-07 after a45817fc, which wins over the two lists above: 16 of the 
 Correction to the message of 85dc40eb: hygiene_and_crash_fixes_v1 did not build any fixture before a45817fc; it used the clones on purpose. The statement is right for cross_command_consistency_v3 and quality_metrics_and_schema_v1.
 Weak tests in a45817fc, by the worker's own report: four semantic tests of hygiene_and_crash_fixes_v1 and agg12_6 (SARIF) still pass when their fixture is hidden, so they prove little.
 2026-12-07: the ten files of a45817fc were read in full by a worker who did not write them (by its report). Most tests were found sound; the boxes list the weak ones. It built no old binary, so its verdict that a test passes with the bug present comes from reading.
+2026-12-07: e0a5084b closes the bugbot git-hooks box: test-only git() helpers with -c core.hooksPath=/dev/null and asserted exit status in check.rs, baseline.rs, changes.rs. Evidence (clean copies, global pre-commit hook that exits 1): HEAD 573 passed / 13 failed (12 with "invalid object name 'HEAD'" or "Failed to list uncommitted changes", 1 with "error should be BugbotExitError"; the commit message wrongly says all 13), fixed 586 passed. test_critical_exit_code_3 lost a no-op second commit; its AWS-docs keys are now built at run time. Load not reproduced. Follow-up worth doing: the helper message shows stderr only.
 
 ## Unexplained failure 2026-12-06
 
