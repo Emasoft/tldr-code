@@ -34,5 +34,5 @@ Second correction: what caused the content differences is not known. The two obs
 
 ## Acceptance
 
-- [x] The twelve commands named in stable_output_v1 print the same bytes on every run
+- [x] The eleven commands in stable_output_v1 print the same bytes on every run (diagnostics: unit test in runner.rs)
 - [ ] impact, context, change-impact, hubs, dead and whatbreaks FUNCTION print the same bytes on every run
