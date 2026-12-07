@@ -1687,51 +1687,43 @@ fn find_javascript_surface_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding JavaScript files.
 fn find_js_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    files.extend(super::walk::collect_files_flat(
+        dir,
+        &|path| {
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !dir_name.starts_with('.') && !is_noise_dir(Language::JavaScript, dir_name) {
-                find_js_files_recursive(&path, files);
-            }
-        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            // Include .js and .mjs files, exclude .min.js and test files
-            if (name.ends_with(".js") || name.ends_with(".mjs"))
-                && !name.ends_with(".min.js")
-                && !is_noise_file(Language::JavaScript, name)
-            {
-                files.push(path);
-            }
-        }
-    }
+            !dir_name.starts_with('.') && !is_noise_dir(Language::JavaScript, dir_name)
+        },
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    // Include .js and .mjs files, exclude .min.js and test files
+                    (name.ends_with(".js") || name.ends_with(".mjs"))
+                        && !name.ends_with(".min.js")
+                        && !is_noise_file(Language::JavaScript, name)
+                })
+        },
+    ));
 }
 
 fn find_ts_backed_js_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    files.extend(super::walk::collect_files_flat(
+        dir,
+        &|path| {
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !dir_name.starts_with('.') && !is_noise_dir(Language::JavaScript, dir_name) {
-                find_ts_backed_js_files_recursive(&path, files);
-            }
-        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if matches!(
-                path.extension().and_then(|ext| ext.to_str()),
-                Some("ts" | "tsx")
-            ) && !is_noise_file(Language::JavaScript, name)
-            {
-                files.push(path);
-            }
-        }
-    }
+            !dir_name.starts_with('.') && !is_noise_dir(Language::JavaScript, dir_name)
+        },
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    matches!(
+                        path.extension().and_then(|ext| ext.to_str()),
+                        Some("ts" | "tsx")
+                    ) && !is_noise_file(Language::JavaScript, name)
+                })
+        },
+    ));
 }
 
 // ============================================================================

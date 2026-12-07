@@ -48,6 +48,7 @@ pub mod swift;
 pub mod triggers;
 pub mod types;
 pub mod typescript;
+mod walk;
 
 #[cfg(test)]
 mod hardening;

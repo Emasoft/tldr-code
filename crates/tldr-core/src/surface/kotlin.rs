@@ -56,26 +56,20 @@ fn find_kotlin_files(dir: &Path) -> Vec<PathBuf> {
             .unwrap_or_default();
     }
 
-    let mut files = Vec::new();
-    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if !name.starts_with('.') {
-                        files.extend(find_kotlin_files(&path));
-                    }
-                }
-            } else if matches!(
+    super::walk::collect_files_flat(
+        dir,
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| !name.starts_with('.'))
+        },
+        &|path| {
+            matches!(
                 path.extension().and_then(|ext| ext.to_str()),
                 Some("kt" | "kts")
-            ) {
-                files.push(path);
-            }
-        }
-    }
-    files.sort();
-    files
+            )
+        },
+    )
 }
 
 fn extract_from_kotlin_file(

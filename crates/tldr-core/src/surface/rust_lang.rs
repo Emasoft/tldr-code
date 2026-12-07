@@ -630,21 +630,14 @@ pub fn find_rust_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding Rust files.
 fn find_rust_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    files.extend(super::walk::collect_files_flat(
+        dir,
+        &|path| {
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !dir_name.starts_with('.') && !is_noise_dir(Language::Rust, dir_name) {
-                find_rust_files_recursive(&path, files);
-            }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
-            files.push(path);
-        }
-    }
+            !dir_name.starts_with('.') && !is_noise_dir(Language::Rust, dir_name)
+        },
+        &|path| path.extension().and_then(|e| e.to_str()) == Some("rs"),
+    ));
 }
 
 /// Generate an example usage string for a Rust function.

@@ -821,6 +821,20 @@
 
 ### Fixed
 
+- **`tldr surface` no longer lists an API many times on a folder that links to itself or to a
+  parent folder** (surface-link-loops-v1, TRDD-B0SBXCDE, new `crates/tldr-core/src/surface/walk.rs`,
+  the walks in `crates/tldr-core/src/surface/*.rs`). Before this fix a self or parent link made 17 of the
+  18 language walks list every entry 32 or 64 times (64 rows for 2 on one Java file). The walks now
+  share one walk that reads every folder once and follows a link to a folder only when the target
+  lies outside the walked roots, not above them, and was not read yet, as `tldr diff` does.
+  Output changes only for folders with links: a link to a folder inside the walked one is not
+  entered again; the C and C++ walks, which skipped every linked folder, now follow a link to an
+  outside folder; files reached through a followed link are named through the link path; the
+  entries of a folder are read in name order. On folders without links the output was
+  byte-identical between the old and new build (synthetic fixtures in all 18 languages, a
+  300-folder tree, a repo copy and four real projects). Timing on a loaded machine was
+  inconclusive.
+
 - **`tldr reaching-defs` no longer reports names that are not local variables as uninitialized**
   (reaching-defs-false-alarms-v1, TRDD-OWNND9E0, `crates/tldr-core/src/dfg/report_filter.rs`,
   `crates/tldr-core/src/dfg/free_names.rs`, `crates/tldr-core/src/dfg/reaching.rs`). A filter

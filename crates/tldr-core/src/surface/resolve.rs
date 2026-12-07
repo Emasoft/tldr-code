@@ -1221,22 +1221,19 @@ pub fn find_python_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding Python files.
 fn find_python_files_recursive(dir: &Path, files: &mut Vec<PathBuf>, in_package_tree: bool) {
-    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    files.extend(super::walk::collect_files(
+        dir,
+        in_package_tree,
+        &|path, in_package_tree| {
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !should_skip_python_dir(dir_name, in_package_tree) {
-                let child_in_package_tree = in_package_tree || path.join("__init__.py").is_file();
-                find_python_files_recursive(&path, files, child_in_package_tree);
+            if should_skip_python_dir(dir_name, in_package_tree) {
+                None
+            } else {
+                Some(in_package_tree || path.join("__init__.py").is_file())
             }
-        } else if path.extension().and_then(|e| e.to_str()) == Some("py") {
-            files.push(path);
-        }
-    }
+        },
+        &|path, _| path.extension().and_then(|e| e.to_str()) == Some("py"),
+    ));
 }
 
 fn should_skip_python_dir(dir_name: &str, in_package_tree: bool) -> bool {

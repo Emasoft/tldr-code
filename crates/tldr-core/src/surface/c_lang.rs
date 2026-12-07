@@ -63,33 +63,28 @@ fn find_c_files(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         return (headers, sources);
     }
 
-    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            // why: `path.is_dir()` follows symlinks, so a symlinked directory
-            // (including one that cycles back to an ancestor) recurses forever.
-            // Skip symlinks outright — real subdirectories are unaffected.
-            let is_symlink = entry.file_type().map(|ft| ft.is_symlink()).unwrap_or(false);
-            if path.is_dir() && !is_symlink {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if !name.starts_with('.') {
-                        let (sub_headers, sub_sources) = find_c_files(&path);
-                        headers.extend(sub_headers);
-                        sources.extend(sub_sources);
-                    }
-                }
-            } else {
-                match path.extension().and_then(|ext| ext.to_str()) {
-                    Some("h") => headers.push(path),
-                    Some("c") => sources.push(path),
-                    _ => {}
-                }
-            }
+    // One walk for both kinds; the files come back sorted, so each list is too.
+    let files = super::walk::collect_files_flat(
+        dir,
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| !name.starts_with('.'))
+        },
+        &|path| {
+            matches!(
+                path.extension().and_then(|ext| ext.to_str()),
+                Some("h" | "c")
+            )
+        },
+    );
+    for path in files {
+        match path.extension().and_then(|ext| ext.to_str()) {
+            Some("h") => headers.push(path),
+            _ => sources.push(path),
         }
     }
 
-    headers.sort();
-    sources.sort();
     (headers, sources)
 }
 

@@ -80,29 +80,25 @@ fn find_go_files(dir: &Path) -> Vec<PathBuf> {
         return vec![];
     }
 
-    let mut files = Vec::new();
-    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_file() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name.ends_with(".go") && !name.ends_with("_test.go") {
-                        files.push(path);
-                    }
-                }
-            } else if path.is_dir() {
-                // Recurse into subdirectories (for multi-package modules)
-                // but skip vendor/ and testdata/
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if name != "vendor" && name != "testdata" && !name.starts_with('.') {
-                        files.extend(find_go_files(&path));
-                    }
-                }
-            }
-        }
-    }
-    files.sort();
-    files
+    super::walk::collect_files_flat(
+        dir,
+        // Recurse into subdirectories (for multi-package modules) but skip
+        // vendor/ and testdata/
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    name != "vendor" && name != "testdata" && !name.starts_with('.')
+                })
+        },
+        &|path| {
+            path.is_file()
+                && path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|name| name.ends_with(".go") && !name.ends_with("_test.go"))
+        },
+    )
 }
 
 /// Check if a Go identifier is exported (starts with uppercase).

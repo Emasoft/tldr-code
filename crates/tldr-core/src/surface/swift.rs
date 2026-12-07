@@ -61,9 +61,8 @@ fn find_swift_files(dir: &Path) -> Vec<PathBuf> {
     let package_target_roots = swift_library_target_roots(dir);
     if !package_target_roots.is_empty() {
         let mut files = Vec::new();
-        for target_root in package_target_roots {
-            find_swift_files_recursive(&target_root, &mut files);
-        }
+        // One walk over every target root: a folder two roots link to is read once.
+        find_swift_files_in_roots(&package_target_roots, &mut files);
         files.sort();
         return files;
     }
@@ -83,20 +82,19 @@ fn find_swift_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn find_swift_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-                    if !name.starts_with('.') && !is_noise_dir(Language::Swift, name) {
-                        find_swift_files_recursive(&path, files);
-                    }
-                }
-            } else if path.extension().and_then(|ext| ext.to_str()) == Some("swift") {
-                files.push(path);
-            }
-        }
-    }
+    find_swift_files_in_roots(&[dir.to_path_buf()], files);
+}
+
+fn find_swift_files_in_roots(roots: &[PathBuf], files: &mut Vec<PathBuf>) {
+    files.extend(super::walk::collect_files_flat_in_roots(
+        roots,
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| !name.starts_with('.') && !is_noise_dir(Language::Swift, name))
+        },
+        &|path| path.extension().and_then(|ext| ext.to_str()) == Some("swift"),
+    ));
 }
 
 fn swift_library_target_roots(root_dir: &Path) -> Vec<PathBuf> {

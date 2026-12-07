@@ -916,25 +916,21 @@ pub fn find_typescript_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding TypeScript files.
 fn find_ts_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
-        return;
-    };
-
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.is_dir() {
+    files.extend(super::walk::collect_files_flat(
+        dir,
+        &|path| {
             let dir_name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            if !dir_name.starts_with('.') && !is_noise_dir(Language::TypeScript, dir_name) {
-                find_ts_files_recursive(&path, files);
-            }
-        } else if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
-            if (name.ends_with(".ts") || name.ends_with(".tsx"))
-                && !is_noise_file(Language::TypeScript, name)
-            {
-                files.push(path);
-            }
-        }
-    }
+            !dir_name.starts_with('.') && !is_noise_dir(Language::TypeScript, dir_name)
+        },
+        &|path| {
+            path.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(|name| {
+                    (name.ends_with(".ts") || name.ends_with(".tsx"))
+                        && !is_noise_file(Language::TypeScript, name)
+                })
+        },
+    ));
 }
 
 /// Extract all exported `const` variable names from a TypeScript tree.

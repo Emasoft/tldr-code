@@ -53,6 +53,17 @@ pub fn extract_cpp_api_surface(
 }
 
 fn find_cpp_files(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    find_cpp_files_in(dir, &mut super::walk::LinkGuard::new(dir), false)
+}
+
+/// One level of the walk of `find_cpp_files`. It cannot use the flat walk of
+/// `walk::collect_files`: the headers of each folder are pruned to its `include/`
+/// ones before they reach the folder above (`prefer_package_facing_headers`).
+fn find_cpp_files_in(
+    dir: &Path,
+    guard: &mut super::walk::LinkGuard,
+    linked: bool,
+) -> (Vec<PathBuf>, Vec<PathBuf>) {
     let mut headers = Vec::new();
     let mut sources = Vec::new();
 
@@ -65,13 +76,18 @@ fn find_cpp_files(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         return (headers, sources);
     }
 
-    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
-        for entry in entries.flatten() {
+    if let Some(entries) = super::walk::sorted_entries(dir) {
+        for entry in entries {
+            if !guard.allows(&entry, linked) {
+                continue;
+            }
             let path = entry.path();
             if path.is_dir() {
                 if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
                     if !name.starts_with('.') && !is_cpp_noise_dir(name) {
-                        let (sub_headers, sub_sources) = find_cpp_files(&path);
+                        let child_linked = guard.descend(&entry, linked);
+                        let (sub_headers, sub_sources) =
+                            find_cpp_files_in(&path, guard, child_linked);
                         headers.extend(sub_headers);
                         sources.extend(sub_sources);
                     }
