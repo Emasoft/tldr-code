@@ -164,3 +164,33 @@ fn go_setup_call_error_checked_through_a_helper_names_the_setup_call() {
     let src = "package parse\n\nfunc TestSetupErr(t *testing.T) {\n\t_, err := Open(\"a\")\n\tif !errors.Is(err, ErrBad) {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
     assert_eq!(futs_of(&report_of(src), "TestSetupErr"), vec!["Open"]);
 }
+
+#[test]
+fn go_arithmetic_argument_with_a_call_names_that_call() {
+    let src = "package parse\n\nfunc TestArithCall(t *testing.T) {\n\tx := Setup()\n\tif math.Abs(Compute(x)-1) > 0.1 {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
+    assert_eq!(futs_of(&report_of(src), "TestArithCall"), vec!["Compute"]);
+}
+
+#[test]
+fn go_type_conversion_is_a_wrapper_not_the_function_under_test() {
+    let src = "package parse\n\nfunc TestConv(t *testing.T) {\n\tout := Parse(\"a\")\n\tif !strings.Contains(string(out), \"x\") {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
+    assert_eq!(futs_of(&report_of(src), "TestConv"), vec!["Parse"]);
+}
+
+#[test]
+fn go_len_of_expected_field_against_len_of_result_names_the_result_producer() {
+    let src = "package parse\n\nfunc TestLenBoth(t *testing.T) {\n\ttt := struct{ want []byte }{}\n\tgot := Parse(\"a\")\n\tif len(tt.want) != len(got) {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
+    assert_eq!(futs_of(&report_of(src), "TestLenBoth"), vec!["Parse"]);
+}
+
+#[test]
+fn go_expected_named_field_of_the_result_still_traces_the_result() {
+    let src = "package parse\n\nfunc TestExpectedField(t *testing.T) {\n\tgot := Parse(\"a\")\n\tif len(got.expectedLen) != 1 {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
+    assert_eq!(futs_of(&report_of(src), "TestExpectedField"), vec!["Parse"]);
+}
+
+#[test]
+fn go_byte_slice_conversion_is_a_wrapper_not_the_function_under_test() {
+    let src = "package parse\n\nfunc TestByteConv(t *testing.T) {\n\tout := Parse(\"a\")\n\tif !bytes.Equal([]byte(out), want) {\n\t\tt.Errorf(\"bad\")\n\t}\n}\n";
+    assert_eq!(futs_of(&report_of(src), "TestByteConv"), vec!["Parse"]);
+}

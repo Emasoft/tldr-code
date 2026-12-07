@@ -1474,7 +1474,9 @@ fn try_extract_go_if_t_assertion(
     // then the helper's own arguments (go_helper_argument_call: a non-helper call argument, a
     // helper argument searched recursively, or any other argument traced to the call that
     // produced its variable; first argument first), and only then the helper itself (previous
-    // behaviour).
+    // behaviour). A condition with several helper calls (`len(tt.want) != len(got)`) searches
+    // each of them in order, the ones whose arguments are all want*/expect* last
+    // (go_condition_helper_argument_call).
     let cond_call = first_callable_inside(cond_node);
     let initializer_call = || {
         if_node
@@ -1483,7 +1485,7 @@ fn try_extract_go_if_t_assertion(
     };
     let call_node = match cond_call {
         Some(c) if is_go_neutral_helper_call(&c, source) => initializer_call()
-            .or_else(|| go_helper_argument_call(if_node, c, source))
+            .or_else(|| go_condition_helper_argument_call(if_node, cond_node, source))
             .or(Some(c)),
         other => other
             .or_else(initializer_call)
@@ -1592,7 +1594,9 @@ fn go_call_binding<'a>(if_node: &Node<'a>, name: &str, source: &[u8]) -> Option<
 /// go-specs-stored-result-v1 (TRDD-7ZUNHAHA): is `call` a Go builtin or a standard-library
 /// assertion helper that only inspects a value (`len(got)`, `reflect.DeepEqual(got, want)`,
 /// `errors.Is(err, E)`, `bytes.Equal(a, b)`, `strings.Contains(s, sub)`)? Such a call is
-/// never the function under test. Bare names match only the Go builtins; dotted names only
+/// never the function under test. Bare names match only the Go builtins and the conversions to a
+/// builtin type (`string(out)`, `[]byte(s)`, `float64(n)`: a type conversion is a wrapper, not
+/// a function under test, so the caller descends through it); dotted names only
 /// when the receiver is the standard-library package itself, so a project method named
 /// `Contains` (`s.Contains(x)`) is still a real function under test.
 fn is_go_neutral_helper_call(call: &Node, source: &[u8]) -> bool {
@@ -1604,7 +1608,7 @@ fn is_go_neutral_helper_call(call: &Node, source: &[u8]) -> bool {
         None => return false,
     };
     match callee.split_once('.') {
-        None => matches!(callee, "len" | "cap" | "min" | "max"),
+        None => matches!(callee, "len" | "cap" | "min" | "max") || is_go_builtin_type_name(callee),
         Some((pkg, member)) => {
             matches!(
                 pkg,
@@ -1624,15 +1628,48 @@ fn is_go_neutral_helper_call(call: &Node, source: &[u8]) -> bool {
     }
 }
 
+/// go-specs-stored-result-v1: the Go builtin type names, the callees of a type conversion
+/// (`string(out)`, `float64(n)`). `[]byte` and `[]rune` come through as the callee text of the
+/// conversion call.
+fn is_go_builtin_type_name(name: &str) -> bool {
+    matches!(
+        name,
+        "string"
+            | "[]byte"
+            | "[]rune"
+            | "int"
+            | "int8"
+            | "int16"
+            | "int32"
+            | "int64"
+            | "uint"
+            | "uint8"
+            | "uint16"
+            | "uint32"
+            | "uint64"
+            | "uintptr"
+            | "float32"
+            | "float64"
+            | "complex64"
+            | "complex128"
+            | "bool"
+            | "byte"
+            | "rune"
+    )
+}
+
 /// go-specs-stored-result-v1: the function under test behind a Go helper call, found from the
-/// helper's OWN arguments, first argument first (an argument whose first identifier is named
-/// `want*`/`expect*` goes last: the expected side is not under test). For each argument:
+/// helper's OWN arguments, first argument first (an expected-side argument, see
+/// `go_is_expected_side`, goes last: the expected side is not under test). For each
+/// argument:
 /// - a call that is not itself a helper is taken (`len(Parse(x))` -> `Parse`);
 /// - a call that is a helper is searched the same way, recursively
 ///   (`len(strings.Fields(Parse(x)))` -> `Parse`);
 /// - any other argument (identifier, field access `got.Items`, index `got[0]`, arithmetic
-///   `got-want`) is traced to the call that produced the variable in it
-///   (`go_call_bound_before_if`, `want*`/`expect*` names last, `err` traced);
+///   `got-want`) first yields the first non-helper call inside it
+///   (`math.Abs(Compute(x)-1)` -> `Compute`, `go_first_non_helper_call`), and only when it has
+///   none is traced to the call that produced the variable in it (`go_call_bound_before_if`,
+///   `want*`/`expect*` names last, `err` traced);
 /// - an argument that yields nothing moves on to the next one.
 ///
 /// Identifiers inside a non-helper nested call are never traced (`len(Parse(x))` with
@@ -1643,22 +1680,11 @@ fn go_helper_argument_call<'a>(
     helper: Node<'a>,
     source: &[u8],
 ) -> Option<Node<'a>> {
-    let is_expected_side = |n: &Node| {
-        if looks_like_call(*n) {
-            return false;
-        }
-        let mut ids: Vec<String> = Vec::new();
-        collect_go_identifiers(*n, source, &mut ids);
-        ids.first().is_some_and(|w| {
-            let w = w.to_ascii_lowercase();
-            w.starts_with("want") || w.starts_with("expect")
-        })
-    };
     let args = collect_call_args(helper);
     let ordered = args
         .iter()
-        .filter(|a| !is_expected_side(a))
-        .chain(args.iter().filter(|a| is_expected_side(a)));
+        .filter(|a| !go_is_expected_side(a, source))
+        .chain(args.iter().filter(|a| go_is_expected_side(a, source)));
     for arg in ordered {
         let traced = if looks_like_call(*arg) {
             if is_go_neutral_helper_call(arg, source) {
@@ -1675,13 +1701,96 @@ fn go_helper_argument_call<'a>(
                 }
             }
         } else {
-            go_call_bound_before_if(if_node, *arg, source, true)
+            // go-specs-stored-result-v1: `math.Abs(Compute(x)-1)` after `x := Setup()` is
+            // about `Compute`; tracing the identifiers first named the setup call `Setup`.
+            go_first_non_helper_call(*arg, source)
+                .or_else(|| go_call_bound_before_if(if_node, *arg, source, true))
         };
         if traced.is_some() {
             return traced;
         }
     }
     None
+}
+
+/// go-specs-stored-result-v1: the first call under `node`, in source order, that is neither a
+/// helper (those are descended into) nor a `t.Error`-style failure call (skipped, with its
+/// arguments). Used for an argument that is not itself a call (`Compute(x)-1`).
+fn go_first_non_helper_call<'a>(node: Node<'a>, source: &[u8]) -> Option<Node<'a>> {
+    if looks_like_call(node) && !is_go_neutral_helper_call(&node, source) {
+        let callee = generic_callee_name(&node, source).unwrap_or_default();
+        if is_go_t_failure_method(callee.rsplit('.').next().unwrap_or(&callee)) {
+            return None;
+        }
+        return Some(node);
+    }
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if let Some(call) = go_first_non_helper_call(child, source) {
+            return Some(call);
+        }
+    }
+    None
+}
+
+/// go-specs-stored-result-v1: is `node` an expected-side argument of a Go helper call? Only when
+/// its FIRST identifier or its FINAL selector segment starts with `want`/`expect` (`want`,
+/// `want.Items`, `tt.want`, `tc.expected`); a name elsewhere in it does not count
+/// (`got-want`, `got.Items`). Calls are not looked into: a call argument is never the expected
+/// side (`len(Parse(want))` stays about `Parse`).
+fn go_is_expected_side(node: &Node, source: &[u8]) -> bool {
+    if looks_like_call(*node) {
+        return false;
+    }
+    let is_expected = |w: &str| {
+        let w = w.to_ascii_lowercase();
+        w.starts_with("want") || w.starts_with("expect")
+    };
+    let mut ids: Vec<String> = Vec::new();
+    collect_go_identifiers(*node, source, &mut ids);
+    if ids.first().is_some_and(|w| is_expected(w)) {
+        return true;
+    }
+    node.kind() == "selector_expression"
+        && node
+            .child_by_field_name("field")
+            .is_some_and(|f| is_expected(get_node_text(f, source)))
+}
+
+/// go-specs-stored-result-v1: a condition whose sides are each a helper call
+/// (`len(tt.want) != len(got)`) has several helper calls, and the first one may be the
+/// expected side. Search every outermost helper call of the condition in source order, those
+/// whose arguments are all expected-side (`len(tt.want)`) last, for the function under test
+/// behind it (`go_helper_argument_call`). A non-helper call in the condition is not looked into.
+fn go_condition_helper_argument_call<'a>(
+    if_node: &Node<'a>,
+    cond: Node<'a>,
+    source: &[u8],
+) -> Option<Node<'a>> {
+    fn collect<'a>(n: Node<'a>, source: &[u8], out: &mut Vec<Node<'a>>) {
+        if is_go_neutral_helper_call(&n, source) {
+            out.push(n);
+            return;
+        }
+        if looks_like_call(n) {
+            return;
+        }
+        let mut cursor = n.walk();
+        for child in n.children(&mut cursor) {
+            collect(child, source, out);
+        }
+    }
+    let mut helpers: Vec<Node<'a>> = Vec::new();
+    collect(cond, source, &mut helpers);
+    let expected = |h: &Node| {
+        let args = collect_call_args(*h);
+        !args.is_empty() && args.iter().all(|a| go_is_expected_side(a, source))
+    };
+    helpers
+        .iter()
+        .filter(|h| !expected(h))
+        .chain(helpers.iter().filter(|h| expected(h)))
+        .find_map(|h| go_helper_argument_call(if_node, *h, source))
 }
 
 /// Every `identifier` (not `_`) under `node`, in source order.

@@ -828,25 +828,30 @@
   `cap`, `min`, `max`) or a call into a standard-library package (`reflect.`, `errors.`, `bytes.`,
   `strings.`, `slices.`, `maps.`, `cmp.`, `sort.`, `math.`, `utf8.`, `unicode.`) is now skipped.
   The function under test is then, in order: the `if` initializer; then the helper's own arguments,
-  first argument first (an argument whose first identifier is `want*`/`expect*` goes last):
+  first argument first (an argument whose first identifier or final selector segment is
+  `want*`/`expect*`, as in `tt.want` or `tc.expected`, goes last):
   - a call that is not itself a helper is taken (`len(Parse(x))` names `Parse`,
     `Contains(Name(), prefix)` names `Name`);
   - a helper call is searched the same way, recursively (`len(strings.Fields(Parse(x)))` names
     `Parse`; `len(strings.Split(got, ","))` after `got := Parse(x)` names `Parse`);
-  - any other argument is traced to the call that produced the variable in it: an identifier
+  - any other argument yields the first non-helper call inside it (`math.Abs(Compute(x)-1)` names
+    `Compute`); with none, it is traced to the call that produced the variable in it: an identifier
     (`DeepEqual(got, Build())`), a field access (`DeepEqual(got.Items, want)`), an index
     (`len(got[0])`) or arithmetic (`math.Abs(got-want)`) all name `Parse` after `got := Parse(x)`.
     The search covers enclosing blocks too (a `t.Run` closure works) and the nearest binding wins;
   - an argument that yields nothing moves on to the next one. Identifiers inside a non-helper
-    nested call are never traced.
+    call passed directly as an argument are never traced.
   The helper itself is named only when nothing resolves. For these helpers `err` is traced too
   (`_, err := Parse(x)` / `!errors.Is(err, E)` names `Parse`; `err.Error()` as an argument traces
   `err`). Matching is by package prefix, so a local package named `errors` is skipped too;
   `s.Contains(x)` on a project value is not. A call on the stored result itself
-  (`len(got.Items())`) is not resolved to the producer: the method is named. Still wrong, tracked
-  on the card: a call inside a non-call argument is not taken first (`math.Abs(Compute(x)-1)` after
-  `x := Setup()` names `Setup`); a type conversion counts as a call (`Contains(string(out), "x")`
-  names `string`); and only the first `len` of `len(tt.want) != len(got)` is searched (names `len`).
+  (`len(got.Items())`) is not resolved to the producer: the method is named. A type conversion to
+  a builtin type (`string`, `int`..`int64`, `uint`..`uint64`, `uintptr`, `float32`, `float64`,
+  `complex64`, `complex128`, `bool`, `byte`, `rune`) is a wrapper like a helper; `[]byte(out)` is
+  not parsed as a call at all and was already traced like any argument. `Contains(string(out), "x")`
+  after `out := Parse(x)` names `Parse`. A condition with
+  several helper calls (`len(tt.want) != len(got)`) searches each in order, those whose
+  arguments are all expected-side last: it names `Parse` after `got := Parse(x)`.
 - **`tldr definition --project DIR` walks DIR when its own name is `build`, `dist`, `target` or another
   skipped name**
   (definition-skip-root-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/remaining/definition.rs`). The
