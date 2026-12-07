@@ -972,6 +972,8 @@
     **Changed:** these are new rows of kind `class`, and `search` also lists `let` values.
   - `tldr specs --from-tests` reads a Go test that stores the result first, in the `if` or on an
     earlier line (`got := f()`).
+    Known limit: when the `if` calls `len` or `reflect.DeepEqual` on the stored result, that call is
+    named as the function under test.
 - **The secrets scan opens the files that usually hold keys** (secrets-candidates-v1, TRDD-S9RDV4P2,
   the MCP tools that look for secrets, the `tldr-daemon` program).
   - A folder scan never opened `.env`, `.env.local`, `Dockerfile`, `.npmrc`, `.netrc`, `.pem` and `.key` files,
