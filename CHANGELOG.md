@@ -843,10 +843,13 @@
     stay quiet. Known false alarms: any camel key ending in `Pass` is reported, `onPass`
     and `testPass: 'Pass'` included (pinned by a test). Not reported: `DBPass` (a capital
     before `Pass`), and an unquoted `dbPass=` in `.env`, ini, shell and Dockerfile files.
-    The camel-case and `$pass` forms match nothing in the 21 real projects of the study.
-  - Evidence: 8 of the 9 new tests fail on the code before this change, and all 9 pass with
-    it (checked on clean copies). On 21 real projects the new scanner gains one finding over
-    the old one, a commented `default_pass: "guest"` (by the worker's study).
+    A `tldr search` for the camel-case and `$pass` forms in 9 code languages of the 21
+    study projects found no match; the scanner itself was not rerun on them, and YAML,
+    properties and other non-code files were not searched.
+  - Evidence: on clean copies, 8 of the first 9 new tests fail on the code before this
+    change, and 2 of the final 10 fail before the `$pass`/`dbPass` part; all 10 pass with
+    it. On 21 real projects the first version of the scanner change gains one finding over
+    the old scanner, a commented `default_pass: "guest"` (by the worker's study).
   - Still open: a run of the non-UTF-8 file-name test on Linux.
 
 - **Call-graph and dataflow commands no longer print a different order on each run**

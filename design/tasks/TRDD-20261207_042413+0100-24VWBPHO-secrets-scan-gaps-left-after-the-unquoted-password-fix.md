@@ -4,7 +4,7 @@ title: Secrets scan gaps left after the unquoted password fix
 column: dev
 status: tasked
 created: 2026-12-07T04:24:13+0100
-updated: 2026-12-07T17:21:01+0100
+updated: 2026-12-07T17:23:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -39,3 +39,4 @@ Left open when ZDHRK919 and HXF79LMO were closed in 44a803e3.
 
 2026-12-07: aa28514c fixed boxes 2, 3 and 4 (red/green checked on clean copies: 8 of 9 new tests fail without the fix). Box 1 open: the 21-tree study had no .env files and the PHP tree scanned nothing; the dev-default verdict comes from a synthetic file. Box 5 open: needs a Linux run (OrbStack/Docker said to be installed, not checked). Follow-up in this card: restore PHP $pass and camel-case dbPass in quoted source with a case-sensitive branch, keeping bypass/compass/onPass quiet. Worker report reports/24VWBPHO/20261207_163013+0100-secrets-gaps.md (gitignored).
 2026-12-07: 2a22ff5f restores PHP $pass and case-sensitive camel dbPass in quoted source; checked red/green on clean copies, and the new forms match nothing in the 21 study trees (control search finds the known pass: 'Pass' lines). Known false alarms: camel keys ending in Pass (onPass, testPass: 'Pass', the latter pinned by a test to invert if verdict values are silenced), NUM_PASS=10 in native files. Gaps: DBPass; unquoted dbPass= in native files. Correction to the 2a22ff5f message: a bare pass stays quiet because the pattern has no bare-pass branch; only $passed, isPassing and myPassage stay quiet because whitespace then : or = must follow. Open: box 1 (study on real .env files), box 5 (Linux run).
+2026-12-07 correction: the real-tree check of 2a22ff5f was a tldr search in 9 code languages, not a scanner run, and its control output was filtered, not read; the claim is narrowed in the CHANGELOG. Why each name stays quiet: bypass and compass have no separator before pass and no capital P; $passed, $passenger, isPassing, myPassage fail because whitespace then : or = must follow; bare pass has no branch. The aa28514c red log survives only in /tmp/tldr-commit/red-full.txt; /tmp/tldr-commit/v24-restore holds the 2a22ff5f run. Box 1 follow-up: rerun the scanner comparison (reports_dev/24VWBPHO/compare.py, dump_secrets.rs) on HEAD^^ vs HEAD on trees with .env, YAML and properties files.
