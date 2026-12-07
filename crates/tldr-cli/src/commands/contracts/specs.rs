@@ -1452,10 +1452,9 @@ fn try_extract_go_if_t_assertion(
 
     // Locate the FUT-shaped call inside the condition expression. Common
     // shapes:
-    //   if !reflect.DeepEqual(got, want) { ... }   -> FUT is reflect.DeepEqual? no, FUT was the call
-    //                                                  that produced `got`. We can't recover that
-    //                                                  cheaply, so attribute the spec to the call
-    //                                                  that appears in the condition itself.
+    //   if !reflect.DeepEqual(got, want) { ... }   -> FUT is the call that produced `got`
+    //                                                  (go-specs-stored-result-v1: the helper
+    //                                                  is skipped, see below).
     //   if got != want { ... }                     -> FUT is the call bound to `got` above.
     //   if foo() != 5 { ... }                       -> FUT is `foo`.
     //   if err := f(x); err != nil { ... }         -> FUT is `f`.
@@ -1464,17 +1463,33 @@ fn try_extract_go_if_t_assertion(
     // `if _, err := Parse(x); err != nil { t.Fatal(err) }`), leaving no call in the
     // condition itself. Only the condition was searched, so a plain `testing` file
     // written this way gave zero functions. The initializer is the fallback; a call
-    // inside the condition still wins.
+    // inside the condition still wins, unless it is only a helper (see below).
     // A call bound on the previous line (`got := f(..)` then `if got != want`) is the
     // last fallback (go_call_bound_before_if).
-    let call_node = match first_callable_inside(cond_node)
-        .or_else(|| {
-            if_node
-                .child_by_field_name("initializer")
-                .and_then(first_callable_inside)
-        })
-        .or_else(|| go_call_bound_before_if(if_node, cond_node, source))
-    {
+    // go-specs-stored-result-v1 (TRDD-7ZUNHAHA): a condition call that is only a builtin or
+    // assertion helper (`len(got)`, `reflect.DeepEqual(got, want)`, `errors.Is(err, E)`)
+    // is not the function under test: the call that produced its argument is. It used to
+    // win because any call inside the condition came first, so `got := Parse(x)` /
+    // `if len(got) != 2` named `len`. For such a helper the order becomes: the initializer,
+    // then the helper's own arguments (go_helper_argument_call: a non-helper call argument, a
+    // helper argument searched recursively, or any other argument traced to the call that
+    // produced its variable; first argument first), and only then the helper itself (previous
+    // behaviour).
+    let cond_call = first_callable_inside(cond_node);
+    let initializer_call = || {
+        if_node
+            .child_by_field_name("initializer")
+            .and_then(first_callable_inside)
+    };
+    let call_node = match cond_call {
+        Some(c) if is_go_neutral_helper_call(&c, source) => initializer_call()
+            .or_else(|| go_helper_argument_call(if_node, c, source))
+            .or(Some(c)),
+        other => other
+            .or_else(initializer_call)
+            .or_else(|| go_call_bound_before_if(if_node, cond_node, source, false)),
+    };
+    let call_node = match call_node {
         Some(c) => c,
         None => return false,
     };
@@ -1517,12 +1532,17 @@ fn go_call_bound_before_if<'a>(
     if_node: &Node<'a>,
     cond: Node<'a>,
     source: &[u8],
+    trace_err: bool,
 ) -> Option<Node<'a>> {
     let mut wanted: Vec<String> = Vec::new();
     collect_go_identifiers(cond, source, &mut wanted);
     // A bare `if err != nil { t.Fatal(err) }` after `f, err := os.Open(p)` checks a SETUP
-    // call, not the function under test: do not trace error variables.
-    wanted.retain(|w| w != "err" && w != "error");
+    // call, not the function under test: do not trace error variables. go-specs-stored-result-v1:
+    // except when the condition tests the error through a helper (`errors.Is(err, E)`),
+    // which is what the test is asserting about the call.
+    if !trace_err {
+        wanted.retain(|w| w != "err" && w != "error");
+    }
     // The expected side (`want := build()`) is not under test either: it is traced only
     // when nothing else in the condition leads to a call.
     wanted.sort_by_key(|w| {
@@ -1534,29 +1554,132 @@ fn go_call_bound_before_if<'a>(
         .find_map(|name| go_call_binding(if_node, name, source))
 }
 
-/// The call on the right-hand side of the nearest statement before `if_node`, in the same
-/// block, that binds `name` to a call.
+/// The call on the right-hand side of the nearest statement before `if_node` that binds
+/// `name` to a call: first in the same block, then (go-specs-stored-result-v1) in each
+/// enclosing block up to the test function, so `got := Parse(x)` is found from an `if` inside
+/// `t.Run("x", func(t *testing.T) { .. })` or a `for` body.
 fn go_call_binding<'a>(if_node: &Node<'a>, name: &str, source: &[u8]) -> Option<Node<'a>> {
-    let mut prev = if_node.prev_named_sibling();
-    while let Some(stmt) = prev {
-        if matches!(
-            stmt.kind(),
-            "short_var_declaration" | "assignment_statement"
-        ) {
-            if let (Some(left), Some(right)) = (
-                stmt.child_by_field_name("left"),
-                stmt.child_by_field_name("right"),
+    let mut at = *if_node;
+    loop {
+        let mut prev = at.prev_named_sibling();
+        while let Some(stmt) = prev {
+            if matches!(
+                stmt.kind(),
+                "short_var_declaration" | "assignment_statement"
             ) {
-                let mut bound: Vec<String> = Vec::new();
-                collect_go_identifiers(left, source, &mut bound);
-                if bound.iter().any(|b| b == name) {
-                    if let Some(call) = first_callable_inside(right) {
-                        return Some(call);
+                if let (Some(left), Some(right)) = (
+                    stmt.child_by_field_name("left"),
+                    stmt.child_by_field_name("right"),
+                ) {
+                    let mut bound: Vec<String> = Vec::new();
+                    collect_go_identifiers(left, source, &mut bound);
+                    if bound.iter().any(|b| b == name) {
+                        if let Some(call) = first_callable_inside(right) {
+                            return Some(call);
+                        }
                     }
                 }
             }
+            prev = stmt.prev_named_sibling();
         }
-        prev = stmt.prev_named_sibling();
+        at = at.parent()?;
+        if matches!(at.kind(), "function_declaration" | "method_declaration") {
+            return None;
+        }
+    }
+}
+
+/// go-specs-stored-result-v1 (TRDD-7ZUNHAHA): is `call` a Go builtin or a standard-library
+/// assertion helper that only inspects a value (`len(got)`, `reflect.DeepEqual(got, want)`,
+/// `errors.Is(err, E)`, `bytes.Equal(a, b)`, `strings.Contains(s, sub)`)? Such a call is
+/// never the function under test. Bare names match only the Go builtins; dotted names only
+/// when the receiver is the standard-library package itself, so a project method named
+/// `Contains` (`s.Contains(x)`) is still a real function under test.
+fn is_go_neutral_helper_call(call: &Node, source: &[u8]) -> bool {
+    if call.kind() != "call_expression" {
+        return false;
+    }
+    let callee = match call.child_by_field_name("function") {
+        Some(f) => get_node_text(f, source),
+        None => return false,
+    };
+    match callee.split_once('.') {
+        None => matches!(callee, "len" | "cap" | "min" | "max"),
+        Some((pkg, member)) => {
+            matches!(
+                pkg,
+                "reflect"
+                    | "errors"
+                    | "bytes"
+                    | "strings"
+                    | "slices"
+                    | "maps"
+                    | "cmp"
+                    | "sort"
+                    | "math"
+                    | "utf8"
+                    | "unicode"
+            ) && !member.contains('.')
+        }
+    }
+}
+
+/// go-specs-stored-result-v1: the function under test behind a Go helper call, found from the
+/// helper's OWN arguments, first argument first (an argument whose first identifier is named
+/// `want*`/`expect*` goes last: the expected side is not under test). For each argument:
+/// - a call that is not itself a helper is taken (`len(Parse(x))` -> `Parse`);
+/// - a call that is a helper is searched the same way, recursively
+///   (`len(strings.Fields(Parse(x)))` -> `Parse`);
+/// - any other argument (identifier, field access `got.Items`, index `got[0]`, arithmetic
+///   `got-want`) is traced to the call that produced the variable in it
+///   (`go_call_bound_before_if`, `want*`/`expect*` names last, `err` traced);
+/// - an argument that yields nothing moves on to the next one.
+///
+/// Identifiers inside a non-helper nested call are never traced (`len(Parse(x))` with
+/// `x := Setup()` stays `Parse`). A `t.Error`-style method call (`err.Error()`) would be dropped
+/// by the caller as a failure call, so its receiver identifier is traced instead.
+fn go_helper_argument_call<'a>(
+    if_node: &Node<'a>,
+    helper: Node<'a>,
+    source: &[u8],
+) -> Option<Node<'a>> {
+    let is_expected_side = |n: &Node| {
+        if looks_like_call(*n) {
+            return false;
+        }
+        let mut ids: Vec<String> = Vec::new();
+        collect_go_identifiers(*n, source, &mut ids);
+        ids.first().is_some_and(|w| {
+            let w = w.to_ascii_lowercase();
+            w.starts_with("want") || w.starts_with("expect")
+        })
+    };
+    let args = collect_call_args(helper);
+    let ordered = args
+        .iter()
+        .filter(|a| !is_expected_side(a))
+        .chain(args.iter().filter(|a| is_expected_side(a)));
+    for arg in ordered {
+        let traced = if looks_like_call(*arg) {
+            if is_go_neutral_helper_call(arg, source) {
+                go_helper_argument_call(if_node, *arg, source)
+            } else {
+                let callee = generic_callee_name(arg, source).unwrap_or_default();
+                if is_go_t_failure_method(callee.rsplit('.').next().unwrap_or(&callee)) {
+                    arg.child_by_field_name("function")
+                        .and_then(|f| f.child_by_field_name("operand"))
+                        .filter(|o| o.kind() == "identifier")
+                        .and_then(|o| go_call_bound_before_if(if_node, o, source, true))
+                } else {
+                    Some(*arg)
+                }
+            }
+        } else {
+            go_call_bound_before_if(if_node, *arg, source, true)
+        };
+        if traced.is_some() {
+            return traced;
+        }
     }
     None
 }

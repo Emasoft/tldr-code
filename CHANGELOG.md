@@ -821,6 +821,32 @@
 
 ### Fixed
 
+- **`tldr specs --from-tests` on Go names the function under test, not `len` or `reflect.DeepEqual`**
+  (go-specs-stored-result-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/contracts/specs.rs`).
+  For `got := Parse(x)` / `if len(got) != 2 { t.Errorf(..) }` the `if` condition call came first,
+  so the spec was filed under `len` or `DeepEqual`. A condition call that is a Go builtin (`len`,
+  `cap`, `min`, `max`) or a call into a standard-library package (`reflect.`, `errors.`, `bytes.`,
+  `strings.`, `slices.`, `maps.`, `cmp.`, `sort.`, `math.`, `utf8.`, `unicode.`) is now skipped.
+  The function under test is then, in order: the `if` initializer; then the helper's own arguments,
+  first argument first (an argument whose first identifier is `want*`/`expect*` goes last):
+  - a call that is not itself a helper is taken (`len(Parse(x))` names `Parse`,
+    `Contains(Name(), prefix)` names `Name`);
+  - a helper call is searched the same way, recursively (`len(strings.Fields(Parse(x)))` names
+    `Parse`; `len(strings.Split(got, ","))` after `got := Parse(x)` names `Parse`);
+  - any other argument is traced to the call that produced the variable in it: an identifier
+    (`DeepEqual(got, Build())`), a field access (`DeepEqual(got.Items, want)`), an index
+    (`len(got[0])`) or arithmetic (`math.Abs(got-want)`) all name `Parse` after `got := Parse(x)`.
+    The search covers enclosing blocks too (a `t.Run` closure works) and the nearest binding wins;
+  - an argument that yields nothing moves on to the next one. Identifiers inside a non-helper
+    nested call are never traced.
+  The helper itself is named only when nothing resolves. For these helpers `err` is traced too
+  (`_, err := Parse(x)` / `!errors.Is(err, E)` names `Parse`; `err.Error()` as an argument traces
+  `err`). Matching is by package prefix, so a local package named `errors` is skipped too;
+  `s.Contains(x)` on a project value is not. A call on the stored result itself
+  (`len(got.Items())`) is not resolved to the producer: the method is named. Still wrong, tracked
+  on the card: a call inside a non-call argument is not taken first (`math.Abs(Compute(x)-1)` after
+  `x := Setup()` names `Setup`); a type conversion counts as a call (`Contains(string(out), "x")`
+  names `string`); and only the first `len` of `len(tt.want) != len(got)` is searched (names `len`).
 - **`tldr definition --project DIR` walks DIR when its own name is `build`, `dist`, `target` or another
   skipped name**
   (definition-skip-root-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/remaining/definition.rs`). The

@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: dev
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T19:36:15+0100
+updated: 2026-12-07T20:02:16+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -42,11 +42,12 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] A Go call through an interface reaches every implementor, or the limit is documented
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
 - [x] tldr diff prints with println, which panics when the reader closes the pipe (moved to TRDD-BZCC3PSD, which covers every command)
-- [ ] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
+- [x] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
 - [x] definition --project on a folder named build, dist or target walks it (the skip list also drops the root itself; from reading the code)
 - [ ] chop in a Kotlin function accepts the line of a compound assignment inside an if (now: no PDG node is anchored there; by a reviewer's report)
 - [ ] dead (folder or file, with --call-graph) counts a call made at the top level of a sibling module; now used() called only from main.py top level is listed as possibly dead (seen on the fixed binary in folder and file mode; pre-existing status inferred from the unchanged folder path, not run on the old binary)
 - [x] The CHANGELOG entry of embed-concurrent-cache-v1 names its 23-of-60 count as the worker's repro, not rerun by the main agent
+- [ ] Go specs: a call inside a non-call helper argument is taken before its identifiers are traced (math.Abs(Compute(x)-1) after x := Setup() names Setup, should name Compute); a builtin type conversion is descended through (Contains(string(out), x) names string, should name Parse); both len calls of len(tt.want) != len(got) are searched (names len, should name Parse); tt.want counts as the expected side. Seen on the fixed binary, /tmp/7zg2.
 
 ## Notes
 
@@ -56,3 +57,4 @@ Small items that reviews found and nobody has done. Each box is one item.
 - tldr diff -g expression on two .mli files (one val removed) gives one delete row named val (the keyword, not the removed name close) with zero width (column 0 to 0), seen after 41747af9.
 - tldr extract on a C# record (public record Point(int X, int Y) { public int Sum() ... }) lists no class: classes is empty and Sum is in functions with is_method true.
 - BZCC3PSD (49378da1), checked in the code after it was archived: cache clear stops the daemon and clears files before print_output; daemon stop cleans up before each print, and --all prints its summary after the loop; fix apply writes its files before it prints. The commit message of d49967f4 says this went on the archived card; archived cards are immutable, so it is here.
+- 2026-12-07: Go specs rule decided by the main agent (go-specs-stored-result-v1): a helper condition call (Go builtin len/cap/min/max or a stdlib package call) is skipped; then the if initializer, then the helper's own arguments first to last with want*/expect* last; a non-helper call argument is taken, a helper argument is searched recursively, any other argument is traced to the call that produced its variable (enclosing blocks too, nearest binding wins); the helper is named only when nothing resolves.
