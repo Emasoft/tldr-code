@@ -4,7 +4,7 @@ title: Secrets scan gaps left after the unquoted password fix
 column: dev
 status: tasked
 created: 2026-12-07T04:24:13+0100
-updated: 2026-12-07T17:07:06+0100
+updated: 2026-12-07T17:14:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T04:24:13+0100
+implementation-commits: [aa28514c]
 ---
 
 # Secrets scan gaps left after the unquoted password fix
