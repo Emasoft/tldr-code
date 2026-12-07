@@ -1,10 +1,10 @@
 ---
 trdd-id: G5J0E86R
 title: Java methods are counted twice by dead, smells and coupling
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T03:21:20+0100
-updated: 2026-12-07T04:43:14+0100
+updated: 2026-12-07T11:26:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,6 +25,7 @@ dead counts getName and Owner.getName as two functions, smells lists one long_pa
 
 - 2026-12-07T03:21:20+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07T04:43:14+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-07T11:26:13+0100 — COMPLETE by main-agent@tldr-code. fixed in 7caaa280, verified in a clean copy.
 
 ## Findings
 
@@ -35,7 +36,11 @@ Checked in the code: run_pair_mode computes the score after the call-graph rows 
 
 ## Acceptance
 
-- [ ] dead, smells and coupling count each Java method and call once
-- [ ] The other languages with classes are checked the same way, and fixed or listed here
-- [ ] coupling keeps the line number of a call that both sources find
-- [ ] The tests that expect the doubled numbers expect the right ones (non_judgment_call_bugs_v1 agg17_3 java coupling 10; residual_bugs_v1 java rows of dead and smells)
+- [x] dead, smells and coupling count each Java method and call once
+- [x] The other languages with classes are checked the same way, and fixed or listed here
+- [x] coupling keeps the line number of a call that both sources find
+- [x] The tests that expect the doubled numbers expect the right ones (non_judgment_call_bugs_v1 agg17_3 java coupling 10; residual_bugs_v1 java rows of dead and smells)
+
+## Notes
+
+Fixed in 7caaa280. Languages checked: Java, C# and Elixir were double counted in dead, smells and health; Java, C#, Scala, PHP and Go in coupling. Python, TypeScript, JavaScript, Kotlin, Scala, PHP, Ruby, Swift, C++, Rust and Go were right for dead and smells. Lua, Luau, OCaml and C have no classes and were not checked for coupling.
