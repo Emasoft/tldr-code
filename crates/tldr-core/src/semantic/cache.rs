@@ -153,7 +153,14 @@ impl EmbeddingCache {
         fs::create_dir_all(&config.cache_dir)?;
 
         // Clean up orphaned temp files from previous crashes
-        Self::cleanup_temp_files(&config.cache_dir);
+        // embed-concurrent-cache-v1 — why: do not delete a temp file another
+        // process is writing right now; cleanup runs under the same lock as flush.
+        // Best-effort: on a read-only dir or a filesystem without flock the lock
+        // fails; `open` must still serve reads, so skip the cleanup then (an
+        // unlocked cleanup is exactly the race) and keep `?` only in `flush`.
+        if let Ok(_dir_lock) = Self::lock_dir(&config.cache_dir) {
+            Self::cleanup_temp_files(&config.cache_dir);
+        }
 
         let cache_file = config.cache_dir.join("cache.json");
         let entries = if cache_file.exists() {
@@ -180,6 +187,19 @@ impl EmbeddingCache {
             entries,
             dirty: false,
         })
+    }
+
+    /// Take an exclusive advisory lock on `<cache_dir>/cache.lock`; it is
+    /// released when the returned `File` is dropped (embed-concurrent-cache-v1).
+    fn lock_dir(cache_dir: &Path) -> TldrResult<File> {
+        let lock = fs::OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .read(true)
+            .write(true)
+            .open(cache_dir.join("cache.lock"))?;
+        lock.lock_exclusive()?;
+        Ok(lock)
     }
 
     /// Clean up orphaned temp files from previous crashes
@@ -355,6 +375,16 @@ impl EmbeddingCache {
 
         let cache_file = self.config.cache_dir.join("cache.json");
         let temp_file = self.config.cache_dir.join("cache.json.tmp");
+
+        // embed-concurrent-cache-v1 — why: `cache.json.tmp` is one shared path
+        // and `open()` deletes every `*.tmp` as crash debris. With several
+        // `tldr embed` processes at once, one process renamed or deleted the
+        // temp file that another had just written, so its `fs::rename` failed
+        // with ENOENT ("No such file or directory (os error 2)", exit 1). Hold
+        // an exclusive lock on `cache.lock` for the whole write+rename so
+        // flushes (and the cleanup in `open`) are serialized. The OS drops the
+        // flock on process death, so a crash cannot leave it held.
+        let _dir_lock = Self::lock_dir(&self.config.cache_dir)?;
 
         // Write to temp file with exclusive lock.
         // why: File::create() truncates immediately, before the lock is held, so
@@ -806,5 +836,35 @@ mod cache_tests {
 
         // THEN: The temp file should be cleaned up
         assert!(!temp_file.exists());
+    }
+
+    /// embed-concurrent-cache-v1: concurrent open+flush on one cache dir must
+    /// never fail with ENOENT (shared `cache.json.tmp` raced with the temp
+    /// cleanup in `open` and with another flush's rename).
+    #[test]
+    fn cache_concurrent_open_and_flush_do_not_fail() {
+        let temp = tempdir().unwrap();
+        let dir = temp.path().to_path_buf();
+        let handles: Vec<_> = (0..8)
+            .map(|t| {
+                let dir = dir.clone();
+                std::thread::spawn(move || {
+                    for i in 0..30 {
+                        let config = CacheConfig {
+                            cache_dir: dir.clone(),
+                            max_size_mb: 100,
+                            ttl_days: 7,
+                        };
+                        let mut cache = EmbeddingCache::open(config).unwrap();
+                        let chunk = create_test_chunk(&format!("f{}_{}", t, i), "x = 1");
+                        cache.put(&chunk, vec![0.5; 4], EmbeddingModel::ArcticM);
+                        cache.flush().unwrap();
+                    }
+                })
+            })
+            .collect();
+        for h in handles {
+            h.join().unwrap();
+        }
     }
 }

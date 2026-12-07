@@ -821,6 +821,17 @@
 
 ### Fixed
 
+- **`tldr embed` processes started at the same time no longer fail with `No such file or directory (os error 2)`**
+  (embed-concurrent-cache-v1, TRDD-1R3C2AT6, `crates/tldr-core/src/semantic/cache.rs`).
+  `EmbeddingCache::flush` wrote every cache to one shared `cache.json.tmp` and renamed it, while
+  `EmbeddingCache::open` deleted every `*.tmp` file as crash debris, so one process could remove or rename
+  the temp file another had just written. The error names no path; that this rename is the failing call is
+  inferred from the code and from a new unit test, which fails with `NotFound` at `flush()` without the lock
+  (a 3-process `embed` repro failed 23 of 60 runs before the fix). `open` (temp cleanup, skipped when the
+  lock cannot be taken) and `flush` (write + rename) now hold an exclusive lock on `<cache_dir>/cache.lock`.
+  An older tldr binary running at the same time takes no lock and can still race. The lost update of
+  concurrent flushes (last writer wins) is unchanged.
+
 - **C++ `class MACRO Name {..};` is named `Name` in `extract` and `interface`, and no longer a function**
   (cpp-export-macro-class-name-v1, TRDD-M5XFEKJT, `crates/tldr-core/src/ast/extract.rs`,
   `crates/tldr-core/src/inheritance/cpp.rs`, `crates/tldr-cli/src/commands/patterns/interface.rs`).
