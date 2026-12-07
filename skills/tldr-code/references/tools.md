@@ -279,6 +279,8 @@ tldr surface requests --limit 50
 tldr surface . --manifest-path crates/mylib/Cargo.toml
 ```
 
+Folder links: `surface` reads every folder once. It follows a link to a folder only when the target lies outside the walked folder, not above it, and was not read yet, so a link to the folder itself or to a parent no longer repeats the API. A link to a folder inside the walked one is not entered again, and files reached through a followed link are named through the link path.
+
 ---
 
 ## deps

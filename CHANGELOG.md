@@ -830,10 +830,11 @@
   Output changes only for folders with links: a link to a folder inside the walked one is not
   entered again; the C and C++ walks, which skipped every linked folder, now follow a link to an
   outside folder; files reached through a followed link are named through the link path; the
-  entries of a folder are read in name order. On folders without links the output was
-  byte-identical between the old and new build (synthetic fixtures in all 18 languages, a
-  300-folder tree, a repo copy and four real projects). Timing on a loaded machine was
-  inconclusive.
+  entries of a folder are read in name order. On folders without links the maintainer found the
+  output byte-identical between the old and new build on three real projects (python, typescript
+  and go; a fourth, javascript, listed no API). The worker that wrote the fix also found it
+  identical on synthetic fixtures in all 18 languages, a 300-folder tree and a repo copy. Timing
+  on a loaded machine was inconclusive.
 
 - **`tldr reaching-defs` no longer reports names that are not local variables as uninitialized**
   (reaching-defs-false-alarms-v1, TRDD-OWNND9E0, `crates/tldr-core/src/dfg/report_filter.rs`,
