@@ -39,7 +39,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The receiver type search respects scopes, or the limit is documented
 - [ ] A Go call through an interface reaches every implementor, or the limit is documented
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
-- [ ] tldr diff prints with println, which panics when the reader closes the pipe; use a write that returns the error
+- [x] tldr diff prints with println, which panics when the reader closes the pipe (moved to TRDD-BZCC3PSD, which covers every command)
 - [ ] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
 
 ## Notes
