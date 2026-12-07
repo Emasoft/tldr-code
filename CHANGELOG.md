@@ -821,6 +821,13 @@
 
 ### Fixed
 
+- **`tldr dead --call-graph FILE` works on a single file instead of exiting 2 with `Path not found`**
+  (dead-callgraph-file-v1, TRDD-7ZUNHAHA, `crates/tldr-cli/src/commands/dead.rs`). The call-graph builder
+  only takes a directory root, so a file that exists was reported as missing. The graph is now built over
+  the file's parent folder, so callers in sibling files still count, and the report stays scoped to the
+  file. This also makes the single-file `"use server"` directive read (ebdae8b2) reachable on that path.
+  A bare file name (`cd dir && tldr dead lib.py --call-graph`) works too: its empty parent folder is now
+  read as `.` instead of failing every extraction with `Path not found: ` and exiting 0 with the file skipped.
 - **`tldr embed` processes started at the same time no longer fail with `No such file or directory (os error 2)`**
   (embed-concurrent-cache-v1, TRDD-1R3C2AT6, `crates/tldr-core/src/semantic/cache.rs`).
   `EmbeddingCache::flush` wrote every cache to one shared `cache.json.tmp` and renamed it, while

@@ -32,7 +32,9 @@ use crate::output::{OutputFormat, OutputWriter};
 /// Find dead (unreachable) code
 #[derive(Debug, Args)]
 pub struct DeadArgs {
-    /// Project root directory (default: current directory)
+    /// Project root directory or a single file (default: current directory).
+    /// With --call-graph a file is analyzed against the call graph of its parent folder
+    /// (subfolders included, so a file in a large folder scans all of it).
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
@@ -137,7 +139,19 @@ impl DeadArgs {
                 language
             ));
 
-            let graph = build_project_call_graph(&self.path, language, None, true)?;
+            // dead-callgraph-file-v1: the call-graph builder only accepts a
+            // directory root, so `dead --call-graph FILE` died with "Path not
+            // found" on a file that exists. Build the graph over the file's
+            // parent folder (callers in sibling files still count as callers);
+            // `collect_module_infos` below already reads only the file, so the
+            // report stays scoped to it. Its relative path is the bare file
+            // name, which is what a parent-rooted graph uses for that file.
+            let graph_root: PathBuf = if self.path.is_file() {
+                file_folder(&self.path)
+            } else {
+                self.path.clone()
+            };
+            let graph = build_project_call_graph(&graph_root, language, None, true)?;
 
             writer.progress("Extracting all functions...");
             let (module_infos, skipped) =
@@ -270,6 +284,17 @@ fn tag_directive_functions(info: &mut ModuleInfo, source: &str, path: &Path) {
     }
 }
 
+/// The folder a single file lives in. `Path::parent` of a bare name such as
+/// `lib.py` is `Some("")`, an empty path that cannot be canonicalized, so every
+/// extraction failed with "Path not found: " and the run exited 0 with the file
+/// counted as skipped (dead-callgraph-file-v1, TRDD-7ZUNHAHA). Normalize it to ".".
+fn file_folder(path: &Path) -> PathBuf {
+    match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p.to_path_buf(),
+        _ => PathBuf::from("."),
+    }
+}
+
 /// inheritance-and-dead-cleanup-v1 (M6): TypeScript declaration files
 /// (`.d.ts`) contain only `interface` / `type` / ambient declarations — no
 /// executable code. Including them in dead-code analysis produces false
@@ -301,7 +326,7 @@ fn collect_module_infos(
         if is_typescript_declaration_file(path) {
             return (module_infos, skipped);
         }
-        match extract_file(path, path.parent()) {
+        match extract_file(path, Some(&file_folder(path))) {
             Ok(mut info) => {
                 // Lossy read, as `parse_file` does: a stray invalid byte must not
                 // silently drop the directive tag (TRDD-KYHQ5IIX).

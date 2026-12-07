@@ -156,6 +156,10 @@ tldr dead src/
 # Call graph mode
 tldr dead src/ --call-graph
 
+# Single file: the call graph is built over its parent folder, the report is
+# scoped to that file
+tldr dead src/lib.py --call-graph
+
 # With custom entry points
 tldr dead src/ -e main,api_v1,WebHandler
 
