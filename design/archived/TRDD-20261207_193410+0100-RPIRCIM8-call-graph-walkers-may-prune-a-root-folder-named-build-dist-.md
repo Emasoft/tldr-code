@@ -1,10 +1,10 @@
 ---
 trdd-id: RPIRCIM8
 title: Call graph walkers may prune a root folder named build, dist or target
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T19:34:10+0100
-updated: 2026-12-07T19:34:10+0100
+updated: 2026-12-07T21:59:16+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T19:34:10+0100
+implementation-commits: [ec9269a4]
 ---
 
 # Call graph walkers may prune a root folder named build, dist or target
@@ -24,3 +25,9 @@ Found while fixing the same bug in definition (TRDD-7ZUNHAHA, definition-skip-ro
 ## Approval log
 
 - 2026-12-07T19:34:10+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07T21:59:16+0100 — COMPLETE by main-agent@tldr-code. fix ec9269a4 verified.
+
+## Acceptance
+
+- [x] tldr calls on a root named build, dist, target, out, bin or obj returns its edges; verified red/green on clean copies (ec9269a4).
+- [x] folders with those names below the root stay skipped (test_control_unskipped_nested_dir_is_walked and the ModuleIndex unit test).
