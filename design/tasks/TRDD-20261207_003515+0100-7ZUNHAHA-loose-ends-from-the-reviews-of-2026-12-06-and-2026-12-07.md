@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: dev
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T19:08:01+0100
+updated: 2026-12-07T19:10:11+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T00:35:15+0100
+implementation-commits: [13a06a5b]
 ---
 
 # Loose ends from the reviews of 2026-12-06 and 2026-12-07
@@ -35,7 +36,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The tldr_secrets sentence in docs/MCP.md and its copy matches the skip fields, and SKILL.md shows --lang for vuln and secure
 - [ ] The tie-breaks of 4673d923 have a test
 - [ ] The six suites of a47cb0e7, make lint and cargo fmt --all --check pass on a tree without other uncommitted edits
-- [ ] tldr dead --call-graph FILE works or says that it needs a folder (now: Path not found, exit 2, for a file that exists)
+- [x] tldr dead --call-graph FILE works or says that it needs a folder (now: Path not found, exit 2, for a file that exists)
 - [ ] The receiver type search of the generic resolver is probed on a line such as return x
 - [ ] The receiver type search respects scopes, or the limit is documented
 - [ ] A Go call through an interface reaches every implementor, or the limit is documented
@@ -45,7 +46,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] definition --project on a folder named build, dist or target walks it (the skip list also drops the root itself; from reading the code)
 - [ ] chop in a Kotlin function accepts the line of a compound assignment inside an if (now: no PDG node is anchored there; by a reviewer's report)
 - [ ] dead (folder or file, with --call-graph) counts a call made at the top level of a sibling module; now used() called only from main.py top level is listed as possibly dead (seen on the fixed binary in folder and file mode; pre-existing status inferred from the unchanged folder path, not run on the old binary)
-- [ ] The CHANGELOG entry of embed-concurrent-cache-v1 names its 23-of-60 count as the worker's repro, not rerun by the main agent
+- [x] The CHANGELOG entry of embed-concurrent-cache-v1 names its 23-of-60 count as the worker's repro, not rerun by the main agent
 
 ## Notes
 
