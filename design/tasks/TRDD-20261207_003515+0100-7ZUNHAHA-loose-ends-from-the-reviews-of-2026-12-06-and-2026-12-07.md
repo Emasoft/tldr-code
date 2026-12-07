@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T01:16:12+0100
+updated: 2026-12-07T03:21:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -45,3 +45,4 @@ Small items that reviews found and nobody has done. Each box is one item.
 ## Notes
 
 - The single-file read of the use server tag in commands/dead.rs (ebdae8b2) has no test, because dead --call-graph FILE always exits 2.
+- Seen by the worker of 2U7D9PNS, not checked: patterns analyses no file of a TypeScript tree under src/build/; clones finds nothing for two near-identical functions in one file; loc and patterns call a .h file C where extract says C++; Kotlin specs miss an assertion over a chained call; vuln found nothing in a Kotlin Runtime.exec and a C# fixture.

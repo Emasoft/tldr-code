@@ -4,7 +4,7 @@ title: The secrets scan misses unquoted passwords in dotenv files
 column: dev
 status: tasked
 created: 2026-12-07T01:09:10+0100
-updated: 2026-12-07T01:16:24+0100
+updated: 2026-12-07T03:21:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -29,3 +29,4 @@ The Password, Secret and API Key patterns need a quoted value, so PASSWORD=value
 ## Acceptance
 
 - [ ] The native formats of .npmrc, .netrc, .pypirc, .pgpass, .aws/credentials and Dockerfile ENV lines are recognised too (today these files are opened, but their values have no quotes), and an exported .asc PGP key is opened
+- [ ] The secret does not appear unmasked in line_content, which MCP and tldr-daemon return (today the source line is returned as it is, cut at 100 characters)

@@ -4,7 +4,7 @@ title: Some commands print rows in a different order on each run
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T01:17:01+0100
+updated: 2026-12-07T03:21:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -29,3 +29,4 @@ By the worker of JC5WUKRQ, two runs of one binary differ for clones, health, inh
 ## Notes
 
 - Reproduced 2026-12-07: cohesion, temporal and health differ in order and in content. clones, inheritance and patterns differ only in elapsed time, so they are not affected.
+- Correction: on committed code, health changed only row order between runs. Content differences were seen only with unfinished work in the tree. temporal was not retested on committed code.
