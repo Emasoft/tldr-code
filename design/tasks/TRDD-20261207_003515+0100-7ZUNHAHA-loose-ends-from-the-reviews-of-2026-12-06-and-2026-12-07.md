@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: dev
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T20:02:16+0100
+updated: 2026-12-07T20:02:23+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T00:35:15+0100
-implementation-commits: [13a06a5b, 884ddb30]
+implementation-commits: [13a06a5b, 884ddb30, d99b9709]
 ---
 
 # Loose ends from the reviews of 2026-12-06 and 2026-12-07
