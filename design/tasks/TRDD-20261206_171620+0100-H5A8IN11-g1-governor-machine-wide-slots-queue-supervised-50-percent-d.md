@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T00:14:39+0100
+updated: 2026-12-08T00:58:38+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -45,3 +45,7 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 ## Phase 2 decisions
 
 - 2026-12-08 phase 2 committed as 1675ca0b. Decisions (4)-(6) of 2026-12-07 sit under Step 0 status. Limits found in review: governor_cli_v1 assumes at least 4 cores (hold_every_slot expects 2 slots, test (b) 2 heavy slots); program_that_left_the_group_survives_and_does_not_hold_the_slot needs perl, ps and tr and is the only guard of close-on-exec in adopt_grant (red with set_cloexec removed); the clean-copy red build shared the project target dir, so rebuild before using target/debug/tldr. Next: phase 3 (daemon, MCP, tldr-daemon), light-lane 20 ms re-measure with the release profile.
+
+## Phase 3 decisions
+
+- 2026-12-08 main-agent decisions (after advisor): adopt shape (i) of design/specs/H5A8IN11-phase3-proposal.md (research worker, anchors marked V/I; E18 lists unverified anchors). Order: (R) router rule first: a process inside a grant must never make the daemon compute; it routes only to a daemon that declares cache-only support (capability probe), sends cache_only, and treats a miss as fall back to its own grant; a daemon that does not declare support (old binary, E14) is not routed to at all. (3a) shared infra: unique waiter files, run_cancellable without the SIGINT handler, per-child CPU, job.rs prologue; plus the slot-fd/barrier leak between concurrent runs in one process (inheritable dup made before spawn can leak into another thread's child; keep it close-on-exec in the parent, clear it only in the intended child), with a test of two overlapping runs. (3b) daemon: decide between JobSpec-per-arm and a never-computing daemon (miss + Put, warm as a governed front job) only after the E17 spawn-cost measurement. (3c) tldr-mcp per-miss job. (3d) tldr-daemon binary: retire or govern is an OWNER decision (E1, shipped artifact); blocked on the owner. Reinstall of the PATH binary is gated on: kill-the-front tests (SIGTERM/SIGKILL mid-job: job gone, slot free; nested in-grant tldr and linters in the group), the light-lane T-count starvation check plus a mixed soak on the real governor dir during a cargo build (exit-75 rate and latencies reported to the owner), and S1 or no extra slots per heavy job. Defaults taken for E2-E8: semantic via daemon refused until E1-model server; C-3 cache-only now, put-back after measurement; separate compute response timeout; all server jobs Heavy until measured; MCP serial loop kept, documented; serving cost documented; TLDR_SERVER_MAX_INFLIGHT default 2 x ceiling.
