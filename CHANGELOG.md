@@ -988,8 +988,9 @@
     Dockerfile. Exported PGP keys (`.asc`) are opened. Source code still needs a quoted value.
   - References and placeholders (`${VAR}`, `$VAR`, `changeme`) stay quiet. So a real unquoted password
     made only of `$` words is missed in most of these files. Names such as `DB_PASS` are not known.
-  - **Changed:** `line_content` no longer shows the secret, it shows stars. `masked_value` masks the
-    value alone.
+  - **Changed:** `line_content` shows each secret the scan recognises as stars. A secret it does not
+    recognise on the same line still shows. `masked_value` masks the value alone.
+  - A development default such as `DB_PASSWORD=postgres` is reported too.
   - A file name that is not UTF-8 no longer loses the whole report. A value with accented letters no
     longer crashes the scan.
 - **`tldr diff` and `tldr fix apply --diff` write their output file** (output-file-honored-v1,
