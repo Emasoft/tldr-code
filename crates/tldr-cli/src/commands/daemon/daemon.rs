@@ -29,6 +29,7 @@ use super::logging::{
     SLOW_REQUEST_MS,
 };
 use super::salsa::{QueryCache, QueryKey};
+use super::scoped::{attach_walk_issues, ScopedFuture};
 use super::types::{
     AllSessionsSummary, DaemonCommand, DaemonConfig, DaemonResponse, DaemonStatus, HookStats,
     SalsaCacheStats, SessionStats, HOOK_FLUSH_THRESHOLD,
@@ -475,6 +476,12 @@ pub struct TLDRDaemon {
     /// Persistent semantic index (built lazily on first query, invalidated on Notify)
     #[cfg(feature = "semantic")]
     semantic_index: Arc<RwLock<Option<SemanticIndex>>>,
+    /// TRDD-3RTDMPCX: the folders the walk that built `semantic_index` could
+    /// not open. The index is kept across requests, so later requests do not
+    /// walk; each one replays these into its own record, or an answer served
+    /// from the kept index would look complete.
+    #[cfg(feature = "semantic")]
+    semantic_walk_issues: std::sync::Mutex<Vec<tldr_core::walker::WalkIssue>>,
     /// Persistent JSONL request log (issue #67): `<project>/.tldr/cache/daemon.log`,
     /// best-effort, never affects request handling.
     logger: DaemonLogger,
@@ -524,6 +531,8 @@ impl TLDRDaemon {
             indexed_files: Arc::new(RwLock::new(0)),
             #[cfg(feature = "semantic")]
             semantic_index: Arc::new(RwLock::new(None)),
+            #[cfg(feature = "semantic")]
+            semantic_walk_issues: std::sync::Mutex::new(Vec::new()),
             logger,
             slow_request_ms: SLOW_REQUEST_MS,
         }
@@ -848,7 +857,33 @@ impl TLDRDaemon {
             None,
         );
 
-        let response = self.dispatch_command(cmd).await;
+        // TRDD-3RTDMPCX: this request's own record of the folders its walks
+        // could not open. It is entered on each poll (a request can change
+        // thread at every `.await`), and what it holds goes into THIS answer
+        // only, so two concurrent requests never share a list.
+        let scope = tldr_core::walker::WalkScope::new();
+        let response = ScopedFuture::new(scope.clone(), self.dispatch_command(cmd)).await;
+        let walk_issues = scope.take();
+        let (response, attached) = attach_walk_issues(response, &walk_issues);
+        if !attached {
+            // The response variant has no room for the issues (status, error):
+            // the log still says that the answer was incomplete.
+            self.logger.emit(
+                EVENT_ERROR,
+                &command,
+                path.as_deref().map(Path::new),
+                None,
+                "warn",
+                Some(&format!(
+                    "{} folder(s) could not be opened, first: {}",
+                    walk_issues.len(),
+                    walk_issues
+                        .first()
+                        .and_then(|i| i.path.as_ref())
+                        .map_or_else(String::new, |p| p.display().to_string())
+                )),
+            );
+        }
 
         let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
         let is_error = matches!(response, DaemonResponse::Error { .. });
@@ -971,9 +1006,13 @@ impl TLDRDaemon {
                             // followed by an edit serves the pre-edit graph
                             // forever.
                             let deps = project_input_hashes(&self.project, &self.project);
-                            self.cache.insert(calls_key, &val, deps);
-                            entries += 1;
-                            warmed.push("call_graph");
+                            let stored = self.cache.insert(calls_key, &val, deps);
+                            entries += usize::from(stored);
+                            warmed.push(if stored {
+                                "call_graph"
+                            } else {
+                                "call_graph (not cached: a folder could not be opened)"
+                            });
                         }
                         Err(e) => errors.push(format!("call_graph: {}", e)),
                     }
@@ -1001,9 +1040,13 @@ impl TLDRDaemon {
                             // Issue #51: same project-wide invalidation
                             // contract as the call-graph slot above.
                             let deps = project_input_hashes(&self.project, &self.project);
-                            self.cache.insert(struct_key, &val, deps);
-                            entries += 1;
-                            warmed.push("structure");
+                            let stored = self.cache.insert(struct_key, &val, deps);
+                            entries += usize::from(stored);
+                            warmed.push(if stored {
+                                "structure"
+                            } else {
+                                "structure (not cached: a folder could not be opened)"
+                            });
                             project_structure = Some(result);
                         }
                         Err(e) => errors.push(format!("structure: {}", e)),
@@ -1027,10 +1070,14 @@ impl TLDRDaemon {
                             // changes when its files change — register the
                             // ROOT input hashes.
                             let deps = project_input_hashes(&self.project, &self.project);
-                            self.cache.insert(tree_key, &val, deps);
-                            entries += 1;
+                            let stored = self.cache.insert(tree_key, &val, deps);
+                            entries += usize::from(stored);
                             *self.indexed_files.write().await = file_count;
-                            warmed.push("file_tree");
+                            warmed.push(if stored {
+                                "file_tree"
+                            } else {
+                                "file_tree (not cached: a folder could not be opened)"
+                            });
                         }
                         Err(e) => errors.push(format!("file_tree: {}", e)),
                     }
@@ -1045,7 +1092,21 @@ impl TLDRDaemon {
                 // structure walk found, so the next CLI query is a cache hit
                 // instead of a guaranteed miss. Function+line-scoped keys
                 // (slice) are intentionally NOT warmed.
-                let per_file = self.warm_per_file_caches(lang, project_structure);
+                // TRDD-3RTDMPCX: a per-file slot is about one file and depends on
+                // no folder the project walk could not open, so it is cached
+                // even then: it runs in its own record (the cache skips an
+                // answer only when the record of ITS request is not empty), and
+                // whatever it records goes on into this request's record.
+                let per_file = {
+                    let file_scope = tldr_core::walker::WalkScope::new();
+                    let guard = file_scope.enter();
+                    let stats = self.warm_per_file_caches(lang, project_structure);
+                    drop(guard);
+                    for issue in file_scope.take() {
+                        tldr_core::walker::record_walk_issue(issue);
+                    }
+                    stats
+                };
                 entries += per_file.entries;
                 if per_file.files_processed > 0 {
                     warmed.push("per-file query caches");
@@ -1059,17 +1120,20 @@ impl TLDRDaemon {
                     let mut index_guard = self.semantic_index.write().await;
                     if index_guard.is_some() {
                         warmed.push("semantic_index (cached)");
+                        self.replay_semantic_walk_issues();
                     } else {
                         let build_opts = BuildOptions {
                             show_progress: false,
                             use_cache: true,
                             ..Default::default()
                         };
-                        match SemanticIndex::build(
-                            &self.project,
-                            build_opts,
-                            Some(CacheConfig::default()),
-                        ) {
+                        match self.build_recording_walk_issues(|| {
+                            SemanticIndex::build(
+                                &self.project,
+                                build_opts,
+                                Some(CacheConfig::default()),
+                            )
+                        }) {
                             Ok(idx) => {
                                 *index_guard = Some(idx);
                                 warmed.push("semantic_index");
@@ -1113,7 +1177,9 @@ impl TLDRDaemon {
                     };
                     let cache_config = Some(CacheConfig::default());
 
-                    match SemanticIndex::build(&self.project, build_opts, cache_config) {
+                    match self.build_recording_walk_issues(|| {
+                        SemanticIndex::build(&self.project, build_opts, cache_config)
+                    }) {
                         Ok(idx) => {
                             *index_guard = Some(idx);
                         }
@@ -1126,6 +1192,9 @@ impl TLDRDaemon {
                     }
                 }
 
+                // TRDD-3RTDMPCX: a kept index does not walk; say again what its
+                // build could not open (a fresh build already recorded it).
+                self.replay_semantic_walk_issues();
                 // Search the index
                 let index = index_guard.as_mut().unwrap();
                 let search_opts = IndexSearchOptions {
@@ -2060,6 +2129,43 @@ impl TLDRDaemon {
         invalidated
     }
 
+    /// Build the semantic index under its own walk record (TRDD-3RTDMPCX).
+    /// What the build could not open is kept with the index and also goes into
+    /// the current request's record; later requests replay it
+    /// ([`Self::replay_semantic_walk_issues`]) because they do not walk.
+    #[cfg(feature = "semantic")]
+    fn build_recording_walk_issues<T>(&self, build: impl FnOnce() -> T) -> T {
+        let build_scope = tldr_core::walker::WalkScope::new();
+        let guard = build_scope.enter();
+        let built = build();
+        // Nothing awaits between `enter` and this drop, so the guard never
+        // crosses an `.await`.
+        drop(guard);
+        let issues = build_scope.take();
+        for issue in &issues {
+            tldr_core::walker::record_walk_issue(issue.clone());
+        }
+        *self
+            .semantic_walk_issues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = issues;
+        built
+    }
+
+    /// Put the folders the kept semantic index could not open into the
+    /// current request's record.
+    #[cfg(feature = "semantic")]
+    fn replay_semantic_walk_issues(&self) {
+        let issues = self
+            .semantic_walk_issues
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        for issue in issues {
+            tldr_core::walker::record_walk_issue(issue);
+        }
+    }
+
     /// Handle the Notify command (file change notification).
     async fn handle_notify(&self, file: PathBuf) -> DaemonResponse {
         // Add file to dirty set
@@ -2105,6 +2211,10 @@ impl TLDRDaemon {
         {
             let mut idx = self.semantic_index.write().await;
             *idx = None;
+            self.semantic_walk_issues
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .clear();
         }
 
         let threshold = self.config.auto_reindex_threshold;
@@ -4335,6 +4445,67 @@ mod tests {
                 "Semantic index should be invalidated after Notify"
             );
         }
+    }
+
+    /// TRDD-3RTDMPCX: the folders a semantic-index build could not open are
+    /// kept with the index and replayed into every later request's record,
+    /// because a kept index does not walk again; Notify drops them with the index.
+    #[cfg(feature = "semantic")]
+    #[tokio::test]
+    async fn test_semantic_walk_issues_are_replayed_and_cleared_on_notify() {
+        use tldr_core::walker::{record_walk_issue, WalkIssue, WalkScope};
+        let temp = create_test_project();
+        let daemon = TLDRDaemon::new(temp.path().to_path_buf(), DaemonConfig::default());
+        let folder = PathBuf::from("/nonexistent-semantic-walk/locked");
+
+        // The build request records into its own scope and keeps a copy.
+        let build_scope = WalkScope::new();
+        {
+            let _guard = build_scope.enter();
+            daemon.build_recording_walk_issues(|| {
+                record_walk_issue(WalkIssue::new(Some(folder.clone()), "denied"));
+            });
+        }
+        assert_eq!(
+            build_scope.take().len(),
+            1,
+            "the build request names the folder"
+        );
+
+        // A later request does not walk; replay puts the folder back.
+        let later_scope = WalkScope::new();
+        {
+            let _guard = later_scope.enter();
+            daemon.replay_semantic_walk_issues();
+        }
+        let replayed = later_scope.take();
+        assert_eq!(replayed.len(), 1, "the kept index still names the folder");
+        assert_eq!(replayed[0].path.as_deref(), Some(folder.as_path()));
+
+        // Notify drops the index and the folders that went with it.
+        let _ = daemon
+            .handle_command(DaemonCommand::Notify {
+                file: temp.path().join("main.py"),
+            })
+            .await;
+        let after_notify = WalkScope::new();
+        {
+            let _guard = after_notify.enter();
+            daemon.replay_semantic_walk_issues();
+        }
+        assert!(after_notify.is_empty());
+
+        // A fresh build followed by a replay in the SAME request records the
+        // folder once (the record keeps one entry per folder).
+        let same_request = WalkScope::new();
+        {
+            let _guard = same_request.enter();
+            daemon.build_recording_walk_issues(|| {
+                record_walk_issue(WalkIssue::new(Some(folder.clone()), "denied"));
+            });
+            daemon.replay_semantic_walk_issues();
+        }
+        assert_eq!(same_request.take().len(), 1);
     }
 
     #[tokio::test]

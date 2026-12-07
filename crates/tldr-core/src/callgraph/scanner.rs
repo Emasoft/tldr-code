@@ -365,15 +365,18 @@ pub fn scan_project_files(
             });
 
         while let Some(entry_result) = walker.next() {
-            let entry = match entry_result {
-                Ok(e) => e,
-                Err(err) => {
-                    // Log and skip errors (permission denied, broken symlinks, etc.)
-                    if config.verbose {
-                        eprintln!("Warning: skipping entry: {}", err);
-                    }
-                    continue;
+            // TRDD-3RTDMPCX: an entry the walk could not read (permission
+            // denied, ...) goes into the request's record; it used to be printed
+            // under --verbose only, so the graph silently lacked those files.
+            // A symlink loop or a link to nothing is not a read failure
+            // (`ok_or_record` skips those).
+            if config.verbose {
+                if let Err(err) = &entry_result {
+                    eprintln!("Warning: skipping entry: {}", err);
                 }
+            }
+            let Some(entry) = crate::walker::ok_or_record(entry_result) else {
+                continue;
             };
 
             // Handle symlink cycle detection for directories
@@ -434,6 +437,12 @@ pub fn scan_project_files(
             match ScannedFile::from_path(path.to_path_buf()) {
                 Ok(scanned) => files.push(scanned),
                 Err(err) => {
+                    // TRDD-3RTDMPCX: a file whose metadata cannot be read is
+                    // dropped from the graph; say so in the request's record.
+                    crate::walker::record_walk_issue(crate::walker::WalkIssue::new(
+                        Some(path.to_path_buf()),
+                        err.to_string(),
+                    ));
                     if config.verbose {
                         eprintln!("Warning: cannot read metadata for {:?}: {}", path, err);
                     }

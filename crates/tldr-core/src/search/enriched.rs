@@ -622,7 +622,9 @@ fn do_regex_search(
         // the count covers only files actually searched (skip dirs and hidden
         // entries no longer overcount).
         .filter_entry(|e| text::should_include_entry(e, None))
-        .filter_map(|e| e.ok())
+        // TRDD-3RTDMPCX: an entry the walk could not read goes into the request's
+        // record instead of vanishing from the count.
+        .filter_map(crate::walker::ok_or_record)
         .filter(|e| !e.file_type().is_dir())
         .filter(|e| {
             // why (issues 25, 27, 33): a file named as the search root bypasses

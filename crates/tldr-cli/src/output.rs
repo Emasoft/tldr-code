@@ -16,7 +16,10 @@ use colored::Colorize;
 use comfy_table::{presets::UTF8_FULL, Cell, Color, ContentArrangement, Table};
 use serde::Serialize;
 use tldr_core::util::{truncate_at_char_boundary, truncate_at_char_boundary_from_end};
-use tldr_core::walker::{take_recorded_walk_issues, walk_issue_warnings, WalkIssue};
+use tldr_core::walker::{
+    already_named, merge_walk_issues, take_recorded_walk_issues, walk_issue_text,
+    walk_issue_warnings, WalkIssue,
+};
 
 /// Compute the common directory prefix of a list of paths.
 /// Returns the longest shared directory ancestor (never a partial component).
@@ -114,97 +117,6 @@ pub fn json_string<T: Serialize + ?Sized>(
         eprint_walk_issues(&issues);
     }
     json_string_plain(format, value)
-}
-
-/// Whether `haystack` (a report's own warnings or text) already names the
-/// folder of `issue`, under either spelling of its path (`/var/..` and
-/// `/private/var/..`). A command that reports an unreadable folder itself
-/// (`vuln`, `secure`) must not have it counted a second time. Whole paths are
-/// compared: `/x/ab` or `/x/a/b` do not name `/x/a`, so a sibling or a child
-/// never hides a folder that was not reported.
-pub(crate) fn already_named(issue: &WalkIssue, haystack: &str) -> bool {
-    let Some(path) = issue.path.as_ref() else {
-        return false;
-    };
-    let plain = path.display().to_string();
-    if names_whole_path(haystack, &plain) {
-        return true;
-    }
-    std::fs::canonicalize(path)
-        .map(|p| names_whole_path(haystack, &p.display().to_string()))
-        .unwrap_or(false)
-}
-
-/// `haystack` says why `path` was skipped: the whole path followed by `: ` (as in
-/// `Skipped /x/a: could not be read`). A header or a row that only mentions the
-/// path, or a sibling such as `/x/a b`, does not count.
-fn names_whole_path(haystack: &str, path: &str) -> bool {
-    haystack.match_indices(path).any(|(start, _)| {
-        let glued = haystack[..start]
-            .chars()
-            .next_back()
-            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '\\' | '_' | '-' | '.'));
-        !glued && haystack[start + path.len()..].starts_with(": ")
-    })
-}
-
-/// Add the walk issues the report does not name yet to a JSON report:
-/// `files_skipped` grows by their number (it is created when the report has
-/// none) and `warnings` gets their lines appended. Returns `false`, touching
-/// nothing, when the report is not an object or its `warnings` is not a list.
-fn merge_walk_issues(value: &mut serde_json::Value, issues: &[WalkIssue]) -> bool {
-    let Some(object) = value.as_object_mut() else {
-        return false;
-    };
-    if object.get("warnings").is_some_and(|w| !w.is_array()) {
-        return false;
-    }
-    let named = object
-        .get("warnings")
-        .and_then(serde_json::Value::as_array)
-        .map(|list| {
-            list.iter()
-                .filter_map(serde_json::Value::as_str)
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
-        .unwrap_or_default();
-    let new_issues: Vec<WalkIssue> = issues
-        .iter()
-        .filter(|issue| !already_named(issue, &named))
-        .cloned()
-        .collect();
-    if new_issues.is_empty() {
-        return true;
-    }
-    let skipped = object
-        .get("files_skipped")
-        .and_then(serde_json::Value::as_u64)
-        .unwrap_or(0)
-        + new_issues.len() as u64;
-    object.insert("files_skipped".to_string(), serde_json::json!(skipped));
-    if let Some(list) = object
-        .entry("warnings")
-        .or_insert_with(|| serde_json::json!([]))
-        .as_array_mut()
-    {
-        list.extend(
-            walk_issue_warnings(&new_issues)
-                .into_iter()
-                .map(|w| serde_json::json!(w)),
-        );
-    }
-    true
-}
-
-/// The text-mode block for the walk issues, same shape as the skipped-files
-/// block of the search report.
-fn walk_issue_text(issues: &[WalkIssue]) -> String {
-    let mut block = format!("\nFiles skipped: {} (results exclude them)\n", issues.len());
-    for warning in walk_issue_warnings(issues) {
-        block.push_str(&format!("  {warning}\n"));
-    }
-    block
 }
 
 /// What `main` calls once the command has finished: the walk issues no report

@@ -353,7 +353,9 @@ impl Bm25Index {
                 }
                 true
             })
-            .filter_map(|e| e.ok())
+            // TRDD-3RTDMPCX: an entry the walk could not read goes into the
+            // request's record instead of vanishing from the index.
+            .filter_map(crate::walker::ok_or_record)
         {
             let path = entry.path();
 

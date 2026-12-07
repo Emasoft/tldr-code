@@ -233,11 +233,23 @@ impl QueryCache {
     ///
     /// The `input_hashes` are used for invalidation - when any of these
     /// inputs change, this entry will be invalidated.
-    pub fn insert<T: Serialize>(&self, key: QueryKey, value: &T, input_hashes: Vec<u64>) {
+    ///
+    /// Returns whether the value was stored: `false` when it could not be
+    /// serialized or when the request that computed it recorded a folder it could
+    /// not open (TRDD-3RTDMPCX), so a caller that counts cached entries (the
+    /// `warm` command) counts only what is really cached.
+    pub fn insert<T: Serialize>(&self, key: QueryKey, value: &T, input_hashes: Vec<u64>) -> bool {
+        // TRDD-3RTDMPCX: an answer computed while a folder could not be opened
+        // is incomplete, and the cached bytes carry no record of that: a later
+        // hit would look complete. Do not cache it; the next request walks again
+        // and names the folder again.
+        if tldr_core::walker::WalkScope::current().is_some_and(|scope| !scope.is_empty()) {
+            return false;
+        }
         // Serialize the value
         let serialized = match serde_json::to_vec(value) {
             Ok(v) => v,
-            Err(_) => return, // Can't serialize - skip caching
+            Err(_) => return false, // Can't serialize - skip caching
         };
 
         let revision = self.revision.load(Ordering::Acquire);
@@ -269,6 +281,7 @@ impl QueryCache {
 
         // Evict if over entry count OR byte limit
         self.maybe_evict();
+        true
     }
 
     /// Invalidate all cache entries that depend on the given input

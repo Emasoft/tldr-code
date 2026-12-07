@@ -270,6 +270,34 @@ impl ToolsCallResult {
     }
 }
 
+impl ToolsCallResult {
+    /// Name the folders a call's walks could not open in its answer
+    /// (TRDD-3RTDMPCX). A JSON object answer gets `warnings` and
+    /// `files_skipped` (the same fields the command line adds, without listing
+    /// a folder the handler already named); any other answer (a list, plain
+    /// text, an error) gets one more text block, `Files skipped: N` and a line
+    /// per folder. Nothing happens when `issues` is empty.
+    pub fn push_walk_issues(&mut self, issues: &[tldr_core::walker::WalkIssue]) {
+        if issues.is_empty() {
+            return;
+        }
+        if let Some(first) = self.content.first_mut() {
+            if let Ok(mut value) = serde_json::from_str::<Value>(&first.text) {
+                if tldr_core::walker::merge_walk_issues(&mut value, issues) {
+                    if let Ok(text) = serde_json::to_string_pretty(&value) {
+                        first.text = text;
+                        return;
+                    }
+                }
+            }
+        }
+        self.content.push(ContentItem::text(
+            tldr_core::walker::walk_issue_text(issues)
+                .trim_start()
+                .to_string(),
+        ));
+    }
+}
 /// Content item in tool result
 #[derive(Debug, Clone, Serialize)]
 pub struct ContentItem {

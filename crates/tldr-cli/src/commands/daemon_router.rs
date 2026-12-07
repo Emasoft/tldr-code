@@ -132,7 +132,7 @@ pub async fn try_daemon_route_async<T: DeserializeOwned>(
     };
 
     // Parse response - check for error response first
-    let response_value: serde_json::Value = match serde_json::from_str(&response) {
+    let mut response_value: serde_json::Value = match serde_json::from_str(&response) {
         Ok(v) => v,
         Err(e) => {
             log_client_fallback(
@@ -144,6 +144,13 @@ pub async fn try_daemon_route_async<T: DeserializeOwned>(
         }
     };
 
+    // TRDD-3RTDMPCX: folders the daemon could not open while it computed this
+    // answer come back beside it. Take them out BEFORE the typed
+    // deserialisation below and hand them to this process's own record, so the
+    // command names them in its report like a folder it walked itself.
+    for issue in crate::commands::daemon::scoped::take_walk_issues(&mut response_value) {
+        tldr_core::walker::record_walk_issue(issue);
+    }
     // Check if response is an error
     if let Some(status) = response_value.get("status") {
         if status == "error" {

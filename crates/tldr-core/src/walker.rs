@@ -217,6 +217,113 @@ fn lock_staged() -> std::sync::MutexGuard<'static, Vec<Option<PathBuf>>> {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+thread_local! {
+    /// The scope of the request running on this thread, if any (see [`WalkScope`]).
+    static CURRENT_SCOPE: std::cell::RefCell<Option<WalkScope>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// The canonical-path dedup key of an issue (see [`RecordedIssue`]).
+fn issue_key(issue: &WalkIssue) -> Option<PathBuf> {
+    issue
+        .path
+        .as_ref()
+        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()))
+}
+
+/// One request's own record of the folders its walks could not open
+/// (TRDD-3RTDMPCX). Unlike the process-wide sink, which the one-shot command
+/// line uses, a scope belongs to ONE request, so a long-lived process (the
+/// daemon, the MCP server) can serve many requests without their lists mixing.
+///
+/// A scope records on the thread that [`WalkScope::enter`]ed it: the walk
+/// helpers ([`record_walk_issue`], [`ok_or_record`], [`read_dir_or_record`],
+/// [`ProjectWalker::iter`]) look for it in a thread-local. Why a thread-local
+/// and not a parameter: ~100 walks sit under ~30 entry points, and none of
+/// them takes a context. Rayon workers do not inherit it, so code that records
+/// from a worker thread must capture [`WalkScope::current`] outside the closure
+/// and `enter` it first inside; today no per-file closure walks (audit in
+/// TRDD-3RTDMPCX), so a record on a worker goes nowhere instead of into
+/// another request's scope.
+#[derive(Clone, Default)]
+pub struct WalkScope(std::sync::Arc<std::sync::Mutex<Vec<RecordedIssue>>>);
+
+/// Keeps a [`WalkScope`] current on this thread until dropped; the previous
+/// scope, if any, comes back then, so scopes nest. It is `!Send` on purpose:
+/// holding it across an `.await` in a `Send` future does not compile (use a
+/// future that enters the scope on each poll instead).
+pub struct WalkScopeGuard {
+    previous: Option<WalkScope>,
+    _not_send: std::marker::PhantomData<*const ()>,
+}
+
+impl Drop for WalkScopeGuard {
+    fn drop(&mut self) {
+        let previous = self.previous.take();
+        // `try_with`: at thread exit the slot may already be gone.
+        let _ = CURRENT_SCOPE.try_with(|current| *current.borrow_mut() = previous);
+    }
+}
+
+impl WalkScope {
+    /// A new, empty scope.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Vec<RecordedIssue>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Make this scope the one that walk errors on this thread are recorded in.
+    pub fn enter(&self) -> WalkScopeGuard {
+        let previous = CURRENT_SCOPE
+            .try_with(|current| current.borrow_mut().replace(self.clone()))
+            .ok()
+            .flatten();
+        WalkScopeGuard {
+            previous,
+            _not_send: std::marker::PhantomData,
+        }
+    }
+
+    /// The scope current on this thread, if any.
+    pub fn current() -> Option<WalkScope> {
+        CURRENT_SCOPE
+            .try_with(|current| current.borrow().clone())
+            .ok()
+            .flatten()
+    }
+
+    /// Whether nothing was recorded in this scope.
+    pub fn is_empty(&self) -> bool {
+        self.lock().is_empty()
+    }
+
+    /// Take everything recorded, sorted by path, leaving the scope empty.
+    pub fn take(&self) -> Vec<WalkIssue> {
+        let recorded = std::mem::take(&mut *self.lock());
+        let mut issues: Vec<WalkIssue> = recorded.into_iter().map(|(_, issue)| issue).collect();
+        issues.sort_by(|a, b| a.path.cmp(&b.path));
+        issues
+    }
+
+    /// Keep one issue: same cap and same dedup (canonical path) as the
+    /// process-wide sink.
+    fn record(&self, issue: WalkIssue) {
+        let key = issue_key(&issue);
+        let mut issues = self.lock();
+        if issues.len() >= MAX_RECORDED_WALK_ISSUES {
+            return;
+        }
+        if !issues.iter().any(|(k, _)| *k == key) {
+            issues.push((key, issue));
+        }
+    }
+}
+
 /// Turn the sink on: from now on [`ProjectWalker::iter`] and
 /// [`record_walk_issue`] keep the errors they would have dropped.
 pub fn start_recording_walk_issues() {
@@ -233,15 +340,18 @@ pub fn start_recording_walk_issues() {
 /// an entry already recorded (same path) is kept once, since an aggregate
 /// command walks the same tree several times.
 pub fn record_walk_issue(issue: WalkIssue) {
+    // TRDD-3RTDMPCX: a request scope current on this thread wins over the
+    // process-wide sink, so a daemon or MCP request records into its own list.
+    if let Some(scope) = WalkScope::current() {
+        scope.record(issue);
+        return;
+    }
     let mut sink = lock_sink();
     if let Some(issues) = sink.as_mut() {
         if issues.len() >= MAX_RECORDED_WALK_ISSUES {
             return;
         }
-        let key = issue
-            .path
-            .as_ref()
-            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+        let key = issue_key(&issue);
         if lock_reported().contains(&key) {
             return;
         }
@@ -347,6 +457,98 @@ pub fn walk_issue_warnings(issues: &[WalkIssue]) -> Vec<String> {
         ));
     }
     warnings
+}
+
+/// Whether `haystack` (a report's own warnings or text) already names the
+/// folder of `issue`, under either spelling of its path (`/var/..` and
+/// `/private/var/..`). A command that reports an unreadable folder itself
+/// (`vuln`, `secure`) must not have it counted a second time. Whole paths are
+/// compared: `/x/ab` or `/x/a/b` do not name `/x/a`, so a sibling or a child
+/// never hides a folder that was not reported.
+pub fn already_named(issue: &WalkIssue, haystack: &str) -> bool {
+    let Some(path) = issue.path.as_ref() else {
+        return false;
+    };
+    let plain = path.display().to_string();
+    if names_whole_path(haystack, &plain) {
+        return true;
+    }
+    std::fs::canonicalize(path)
+        .map(|p| names_whole_path(haystack, &p.display().to_string()))
+        .unwrap_or(false)
+}
+
+/// `haystack` says why `path` was skipped: the whole path followed by `: ` (as in
+/// `Skipped /x/a: could not be read`). A header or a row that only mentions the
+/// path, or a sibling such as `/x/a b`, does not count.
+fn names_whole_path(haystack: &str, path: &str) -> bool {
+    haystack.match_indices(path).any(|(start, _)| {
+        let glued = haystack[..start]
+            .chars()
+            .next_back()
+            .is_some_and(|c| c.is_alphanumeric() || matches!(c, '/' | '\\' | '_' | '-' | '.'));
+        !glued && haystack[start + path.len()..].starts_with(": ")
+    })
+}
+
+/// Add the walk issues the report does not name yet to a JSON report:
+/// `files_skipped` grows by their number (it is created when the report has
+/// none) and `warnings` gets their lines appended. Returns `false`, touching
+/// nothing, when the report is not an object or its `warnings` is not a list.
+/// Shared by the command line, the daemon and the MCP server (TRDD-3RTDMPCX).
+pub fn merge_walk_issues(value: &mut serde_json::Value, issues: &[WalkIssue]) -> bool {
+    let Some(object) = value.as_object_mut() else {
+        return false;
+    };
+    if object.get("warnings").is_some_and(|w| !w.is_array()) {
+        return false;
+    }
+    let named = object
+        .get("warnings")
+        .and_then(serde_json::Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(serde_json::Value::as_str)
+                .collect::<Vec<_>>()
+                .join("\n")
+        })
+        .unwrap_or_default();
+    let new_issues: Vec<WalkIssue> = issues
+        .iter()
+        .filter(|issue| !already_named(issue, &named))
+        .cloned()
+        .collect();
+    if new_issues.is_empty() {
+        return true;
+    }
+    let skipped = object
+        .get("files_skipped")
+        .and_then(serde_json::Value::as_u64)
+        .unwrap_or(0)
+        + new_issues.len() as u64;
+    object.insert("files_skipped".to_string(), serde_json::json!(skipped));
+    if let Some(list) = object
+        .entry("warnings")
+        .or_insert_with(|| serde_json::json!([]))
+        .as_array_mut()
+    {
+        list.extend(
+            walk_issue_warnings(&new_issues)
+                .into_iter()
+                .map(|w| serde_json::json!(w)),
+        );
+    }
+    true
+}
+
+/// The text-mode block for the walk issues, same shape as the skipped-files
+/// block of the search report.
+pub fn walk_issue_text(issues: &[WalkIssue]) -> String {
+    let mut block = format!("\nFiles skipped: {} (results exclude them)\n", issues.len());
+    for warning in walk_issue_warnings(issues) {
+        block.push_str(&format!("  {warning}\n"));
+    }
+    block
 }
 
 /// Builder for project walks.

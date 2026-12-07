@@ -62,6 +62,7 @@ pub mod notify;
 pub mod pid;
 pub mod query;
 pub mod salsa;
+pub mod scoped;
 pub mod start;
 pub mod stats;
 pub mod status;

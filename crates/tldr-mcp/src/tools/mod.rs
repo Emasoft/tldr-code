@@ -117,8 +117,13 @@ impl ToolRegistry {
             key
         };
 
+        // TRDD-3RTDMPCX: this call's own record of the folders its walks could
+        // not open; it ends up in THIS answer only (and in its cache entry, so a
+        // replay carries the same warnings as the answer it replays).
+        let walk_scope = tldr_core::walker::WalkScope::new();
+        let walk_guard = walk_scope.enter();
         // Dispatch to tool handler
-        let result = match self.tools.get(name) {
+        let mut result = match self.tools.get(name) {
             Some((_, handler)) => {
                 // M15: Catch panics at MCP boundary to prevent server crashes
                 std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler(arguments)))
@@ -129,6 +134,8 @@ impl ToolRegistry {
             None => ToolsCallResult::error(format!("Unknown tool: {}", name)),
         };
 
+        drop(walk_guard);
+        result.push_walk_issues(&walk_scope.take());
         // Cache successful results only (errors should be retryable)
         if !skip_cache && result.is_error != Some(true) {
             self.cache.borrow_mut().insert(cache_key, result.clone());

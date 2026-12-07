@@ -2043,7 +2043,7 @@ fn test_module_info_text_compression() {
 /// (`/y/x/a`) does not name `/x/a`.
 #[test]
 fn test_already_named_compares_whole_paths() {
-    use crate::output::already_named;
+    use tldr_core::walker::already_named;
     use tldr_core::walker::WalkIssue;
 
     let issue = WalkIssue::new(Some(PathBuf::from("/x/a")), "Permission denied");
@@ -2072,7 +2072,7 @@ fn test_already_named_compares_whole_paths() {
 /// TRDD-JC5WUKRQ: a report that names `/x/ab` still gets `/x/a` added.
 #[test]
 fn test_merge_keeps_a_folder_whose_name_prefixes_a_reported_one() {
-    use super::merge_walk_issues;
+    use tldr_core::walker::merge_walk_issues;
     use tldr_core::walker::WalkIssue;
 
     let issues = [

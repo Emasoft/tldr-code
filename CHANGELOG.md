@@ -821,6 +821,27 @@
 
 ### Fixed
 
+- **The daemon and the MCP server name the folders a request could not open**
+  (scoped-walk-record-v1, TRDD-3RTDMPCX, `crates/tldr-core/src/walker.rs`,
+  `crates/tldr-cli/src/commands/daemon/{daemon,scoped,salsa}.rs`,
+  `crates/tldr-cli/src/commands/daemon_router.rs`, `crates/tldr-mcp/src/tools/mod.rs`). The record of
+  unreadable folders was one list per process, kept only by the command line, so an answer
+  computed by the daemon or the MCP server left them out. Each daemon request and each MCP tool
+  call now has its own record. An MCP answer gets `warnings` and `files_skipped` (or a
+  `Files skipped: N` text block when the answer is not a JSON object). A daemon answer whose walk
+  could not open a folder is wrapped as `{"result": <answer>, "walk_issues": [{"path", "detail"}]}`;
+  the command line unwraps it and names the folders as a direct run does. This changes the daemon
+  wire only for such answers: a client that reads it raw (`tldr daemon query`) sees the wrapper.
+  Such an answer is not stored in the daemon cache, so a project with a folder that stays
+  unreadable is recomputed on every project-wide request; `daemon warm` says which slots it did
+  not cache.
+- **Three walks that dropped unreadable folders now name them** (scoped-walk-record-v1,
+  TRDD-3RTDMPCX): the call-graph scan (`tldr calls` and every command that builds the call graph;
+  it printed them only under `--verbose`), the file count of `tldr search --regex` and the index
+  walk of the default `tldr search`. This also changes the output of the command line on trees with
+  an unreadable folder. The `--regex` count fix has no test that fails without it, because that
+  path already named the folder in its own warnings.
+
 - **`tldr surface` no longer lists an API many times on a folder that links to itself or to a
   parent folder** (surface-link-loops-v1, TRDD-B0SBXCDE, new `crates/tldr-core/src/surface/walk.rs`,
   the walks in `crates/tldr-core/src/surface/*.rs`). Before this fix a self or parent link made 17 of the
