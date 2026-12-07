@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-07T23:11:35+0100
+updated: 2026-12-07T23:13:59+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,4 @@ Left open by TRDD-Y5QF9M88 (e74b55ff). (1) In class API Widget : public Base { p
 ## Approval log
 
 - 2026-12-07T23:11:35+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-07 note: e74b55ff was verified on clean copies archived from HEAD ed128617 (reports_dev/verify-y5q, local only), not '592-plus-later' as its commit message says. The two new tldr-core unit tests (test_macro_class_name_and_bases_in_every_misparse_shape, test_extract_calls_export_macro_class_methods) had no red run.
