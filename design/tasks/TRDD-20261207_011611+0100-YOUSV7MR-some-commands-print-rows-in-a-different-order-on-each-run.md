@@ -4,7 +4,7 @@ title: Some commands print rows in a different order on each run
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T08:23:37+0100
+updated: 2026-12-07T12:02:55+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -31,6 +31,7 @@ By the worker of JC5WUKRQ, two runs of one binary differ for clones, health, inh
 - Reproduced 2026-12-07: cohesion, temporal and health differ in order and in content. clones, inheritance and patterns differ only in elapsed time, so they are not affected.
 - Correction: on committed code, health changed only row order between runs. Content differences were seen only with unfinished work in the tree. temporal was not retested on committed code.
 Second correction: what caused the content differences is not known. The two observations used different comparison methods, so they do not show that the call-graph work caused them. To settle: run the same binary many times on one fixture, once for HEAD and once for HEAD plus the call-graph files, and compare the same way.
+- The step-2 worker reported killing PIDs 54391 and 65212, matched by name on its own wait loops, with no command line recorded. They may have belonged to another session on this machine; nobody can now tell.
 
 ## Acceptance
 
