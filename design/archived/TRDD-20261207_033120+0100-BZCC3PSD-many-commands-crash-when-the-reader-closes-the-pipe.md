@@ -1,10 +1,10 @@
 ---
 trdd-id: BZCC3PSD
 title: Many commands crash when the reader closes the pipe
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T03:31:20+0100
-updated: 2026-12-07T11:26:51+0100
+updated: 2026-12-07T11:57:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,9 +25,14 @@ Probed on committed code with a closed stdout: diff, coupling, interface, vuln, 
 
 - 2026-12-07T03:31:20+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07T11:26:51+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-07T11:57:01+0100 — COMPLETE by main-agent@tldr-code. fixed in 49378da1, red then green in a clean copy.
 
 ## Acceptance
 
-- [ ] No command panics when stdout is closed, and the exit code is 0
-- [ ] A test runs every command that prints a report with a closed stdout
-- [ ] daemon start in the foreground does not stop because its stdout is closed
+- [x] No command panics when stdout is closed, and the exit code is 0
+- [x] A test runs every command that prints a report with a closed stdout
+- [x] daemon start in the foreground does not stop because its stdout is closed
+
+## Notes
+
+Fixed in 49378da1. Not covered: a closed stderr (a panic on eprintln), and Windows (its error codes in the hook are untested).

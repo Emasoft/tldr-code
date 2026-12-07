@@ -4,7 +4,7 @@ title: DFG extraction treats path, macro and method names as variable uses and m
 column: backburner
 status: tasked
 created: 2026-12-07T11:52:44+0100
-updated: 2026-12-07T11:52:44+0100
+updated: 2026-12-07T11:57:04+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ The reaching-defs worker of TRDD-OWNND9E0 found that DFG extraction records name
 ## Approval log
 
 - 2026-12-07T11:52:44+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Notes
+
+The branch wip/reaching-defs-extractor was made with git commit-tree, so its five files never passed the pre-commit secret scan or UBS. Scan them before any of that code is merged.

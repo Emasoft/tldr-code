@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T11:47:30+0100
+updated: 2026-12-07T11:57:03+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -49,3 +49,5 @@ Small items that reviews found and nobody has done. Each box is one item.
 - The single-file read of the use server tag in commands/dead.rs (ebdae8b2) has no test, because dead --call-graph FILE always exits 2.
 - Seen by the worker of 2U7D9PNS, not checked: patterns analyses no file of a TypeScript tree under src/build/; clones finds nothing for two near-identical functions in one file; loc and patterns call a .h file C where extract says C++; Kotlin specs miss an assertion over a chained call; vuln found nothing in a Kotlin Runtime.exec and a C# fixture.
 - Correction to the commit message of 41747af9 (TRDD-EU2KD3SR), which cannot be amended: reporting every val/let pair as one update does not reveal an interface that drifted from its implementation, since a matching pair is also an update. The rule is a deliberate choice: a signature and a body always differ as text, so the pair is reported as an update. Its cost is that an .ml that exactly implements its .mli is never identical; it reveals nothing about drift either way.
+- tldr diff -g expression on two .mli files (one val removed) gives one delete row named val (the keyword, not the removed name close) with zero width (column 0 to 0), seen after 41747af9.
+- tldr extract on a C# record (public record Point(int X, int Y) { public int Sum() ... }) lists no class: classes is empty and Sum is in functions with is_method true.
