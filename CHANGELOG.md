@@ -989,12 +989,13 @@
   `smells` and `health` counted every Java method twice (three times for a method of a nested
   class), and every C# and Elixir method twice. `coupling A B` counted each call twice for Java, C#,
   Scala, PHP and Go, and computed its score from the doubled count. A call that both the file walk
-  and the call graph find is now one row, with the line from the file and the qualified names from
-  the call graph.
+  and the call graph find is now one row, with the line from the file. It takes the qualified names
+  from the call graph when the match is unambiguous, and keeps its plain names otherwise.
   **Changed:** `extract` lists each method once, under its own class. Java `functions` is now empty,
-  and a nested class no longer repeats its methods under the outer class. A C# nested type and an
-  Elixir nested module are now classes of their own (a C# record keeps its methods in `functions`).
-  `health` counts change to match. `structure` output is unchanged.
+  and a nested class no longer repeats its methods under the outer class. Elixir `functions` is
+  empty for the defs inside a `defmodule`. A C# nested type and an Elixir nested module are
+  now classes of their own (a C# record keeps its methods in `functions`). `health` counts change to
+  match. `structure` output is unchanged.
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
   - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
     Python).

@@ -146,6 +146,7 @@ pub fn extract_file(path: &Path, base_path: Option<&Path>) -> TldrResult<ModuleI
 2. Extracts full `ModuleInfo` including docstrings
 3. Resolves intra-file call graph
 4. Returns detailed metadata per function/class
+5. Java, C# and Elixir list each method once, under its class in `classes[].methods`: Java `functions` is empty, an Elixir def inside a `defmodule` is not in `functions`, and a C# record keeps its methods in `functions`. A nested class, a C# nested type and an Elixir nested module are classes of their own. Other languages were not checked for this
 
 **Example:**
 ```bash
