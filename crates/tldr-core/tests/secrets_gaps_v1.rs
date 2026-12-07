@@ -158,23 +158,49 @@ fn pass_and_passphrase_names_are_passwords_in_a_dotenv_file() {
     );
 }
 
-/// In quoted source `pass` counts only after a separator: a bare `pass: 'Pass'` is a
-/// test verdict, not a password (it was the false positive on real trees).
+/// In quoted source `pass` counts only after a separator, as camel case (`dbPass`) or
+/// as the PHP variable `$pass`: a bare `pass: 'Pass'` is a test verdict, not a password
+/// (it was the false positive on real trees); `bypass` and `compass` are words.
 #[test]
 fn pass_and_passphrase_names_are_passwords_in_quoted_source() {
-    let (a, b, c) = (val("a"), val("b"), val("c"));
+    let (a, b, c, d, e, f) = (val("a"), val("b"), val("c"), val("d"), val("e"), val("f"));
+    let (g, h) = (val("g"), val("h"));
+    let (i, j, k, l) = (val("i"), val("j"), val("k"), val("l"));
     check(
         "settings.py",
         &[
             hit(format!("DB_PASS = \"{a}\""), "Password", &a),
             hit(format!("default_pass: \"{b}\""), "Password", &b),
             hit(format!("key_passphrase = \"{c}\""), "Password", &c),
+            hit(format!("$pass = \"{d}\""), "Password", &d),
+            hit(format!("dbPass = \"{e}\""), "Password", &e),
+            hit(format!("dbPass: '{f}'"), "Password", &f),
+            hit(format!("db2Pass = \"{g}\""), "Password", &g),
+            // `onPass` cannot be told from `dbPass` by syntax: reported by design.
+            hit(format!("onPass: '{h}'"), "Password", &h),
             quiet("want = { pass: 'Pass', fail: 'Fail' }"),
+            quiet(&format!("$passed = \"{i}\"")),
+            quiet(&format!("$passenger = \"{j}\"")),
+            quiet(&format!("isPassing: '{k}'")),
+            quiet(&format!("myPassage = \"{l}\"")),
+            quiet("pass: 'Pass'"),
             quiet(&format!("pass = \"{a}\"")),
-            quiet(&format!("dbPass = \"{a}\"")),
             quiet(&format!("bypass = \"{a}\"")),
+            quiet(&format!("bypass: '{a}'")),
             quiet(&format!("compass = \"{a}\"")),
         ],
+    );
+}
+
+/// KNOWN FALSE ALARM, pinned on purpose: a camel-case key with a verdict value is
+/// reported, because `Pass` is not a placeholder word and the key `testPass` cannot be
+/// told from `dbPass` by syntax. The value is a bare word, so no leak check applies.
+#[test]
+fn a_camel_case_key_with_a_verdict_value_is_a_known_false_alarm() {
+    let (tmp, report) = scan_one("settings.py", "testPass: 'Pass'\n");
+    assert_eq!(
+        lines_of(&report, tmp.path(), "settings.py"),
+        vec![(1, "Password".to_string())]
     );
 }
 

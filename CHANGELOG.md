@@ -830,16 +830,20 @@
   - Names such as `DB_PASS`, `PASS` and `PASSPHRASE` count as passwords, and their value is
     masked in the line of any other finding. `BYPASS`, `COMPASS` and `PASS_THROUGH` stay quiet.
     In a native file such as `.env`, a name ending in `_PASS` with a number value
-    (`NUM_PASS=10`) is now reported too.
+    (`NUM_PASS=10`) is now reported too: a known false alarm, not tested.
   - Behaviour change: the placeholder check now looks at each match on its own. A real
     password after a placeholder on the same line is reported
     (`connect(password='changeme', admin_password='...')`), and a placeholder after an
     unrelated assignment is quiet (`url = "https://h/"; password = 'changeme'`). Both cases
     are tested. A placeholder word before the match on the same line is not tested.
-  - Not reported in quoted source code: a bare `pass` key, PHP `$pass` and camel-case
-    `dbPass`. A first draft reported them and gave 4 false alarms (`pass: 'Pass'`) in one
-    JavaScript project; the PHP project in that study scanned no files. A follow-up restores
-    `$pass` and `dbPass`.
+  - In quoted source code, `pass` counts after a separator (`DB_PASS`, `default_pass`), as
+    camel case (`dbPass`, `db2Pass`, case-sensitive) and as PHP `$pass`. A bare `pass` key
+    is not reported: a first draft reported it and gave 4 false alarms (`pass: 'Pass'`) in
+    one JavaScript project. `bypass`, `compass`, `$passed`, `isPassing` and `myPassage`
+    stay quiet. Known false alarms: any camel key ending in `Pass` is reported, `onPass`
+    and `testPass: 'Pass'` included (pinned by a test). Not reported: `DBPass` (a capital
+    before `Pass`), and an unquoted `dbPass=` in `.env`, ini, shell and Dockerfile files.
+    The camel-case and `$pass` forms match nothing in the 21 real projects of the study.
   - Evidence: 8 of the 9 new tests fail on the code before this change, and all 9 pass with
     it (checked on clean copies). On 21 real projects the new scanner gains one finding over
     the old one, a commented `default_pass: "guest"` (by the worker's study).

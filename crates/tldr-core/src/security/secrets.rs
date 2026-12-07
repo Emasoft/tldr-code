@@ -180,11 +180,14 @@ lazy_static::lazy_static! {
         // Password in config
         SecretPattern {
             name: "Password",
-            // `pass` counts only after a separator (`DB_PASS`, `default_pass`), never
-            // alone or inside `bypass`, `compass` or `dbPass`: a bare `pass: 'Pass'` is a
-            // test verdict (4 of the 5 findings this widening first added on 21 real
-            // trees). Native files (`.env` ...) still take a bare `PASS` (TRDD-24VWBPHO).
-            pattern: Regex::new(r#"(?i)(password|passwd|pass[_-]?phrase|pwd|[a-z0-9][_-]pass)\s*[:=]\s*['"](?P<v>[^'"]{4,})['"]"#).unwrap(),
+            // `pass` counts only after a separator (`DB_PASS`, `default_pass`), as camel
+            // case (`dbPass`, case-sensitive: lowercase or digit, then capital `P`) or as
+            // the PHP variable `$pass`; never alone or inside `bypass` or `compass`: a bare
+            // `pass: 'Pass'` is a test verdict (4 of the 5 findings this widening first
+            // added on 21 real trees). `onPass: '..'` cannot be told from `dbPass` by
+            // syntax, so both are reported. Native files (`.env` ...) still take a bare
+            // `PASS` (TRDD-24VWBPHO).
+            pattern: Regex::new(r#"(?:(?i:password|passwd|pass[_-]?phrase|pwd|[a-z0-9][_-]pass|\$pass)|[a-z0-9]Pass)\s*[:=]\s*['"](?P<v>[^'"]{4,})['"]"#).unwrap(),
             severity: Severity::High,
             description: "Hardcoded password detected",
         },
