@@ -492,6 +492,13 @@ pub enum BugbotCommand {
 fn main() -> ExitCode {
     let cli = Cli::parse();
 
+    // TRDD-BZCC3PSD: a reader that closes the pipe is not a failure (see
+    // `exit_quietly_on_closed_stdout`). The foreground daemon is the one
+    // process that must outlive its stdout, so it keeps the default hook.
+    if !matches!(&cli.command, Command::Daemon(DaemonCommand::Start(args)) if args.foreground) {
+        exit_quietly_on_closed_stdout();
+    }
+
     // Set up verbose logging if requested
     if cli.verbose {
         std::env::set_var("TLDR_LOG", "debug");
@@ -570,6 +577,53 @@ fn main() -> ExitCode {
             }
         }
     }
+}
+
+/// TRDD-BZCC3PSD: turn the std panic "failed printing to stdout: Broken pipe"
+/// into a quiet exit 0, for every command at once.
+///
+/// WHY a panic hook and not a fix at each print site: the commands write
+/// their reports with many `println!`/`print!` calls, and
+/// `println!` PANICS (exit 101, a backtrace note on stderr) when stdout is a
+/// pipe whose reader has gone, e.g. `tldr diff a b | head -0`. The
+/// `is_broken_pipe` check below only sees the `io::Error` that
+/// `OutputWriter` returns, so each command that printed with `println!`
+/// still crashed (diff, coupling, interface, vuln, secure, resources,
+/// cohesion, temporal, warm, stats, daemon status/list/stop/log, cache ...)
+/// and every new `println!` would be the same bug again. A closed pipe is the
+/// reader decision, not a tldr failure (issue #12), so the one place that
+/// sees every panic, on every thread, ends the process with exit 0 and says
+/// nothing. Any other panic goes to the previous (default) hook unchanged.
+fn exit_quietly_on_closed_stdout() {
+    let default_hook = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |info| {
+        let payload = info.payload();
+        let message = payload
+            .downcast_ref::<String>()
+            .map(String::as_str)
+            .or_else(|| payload.downcast_ref::<&str>().copied())
+            .unwrap_or("");
+        if is_closed_stdout_panic(message) {
+            std::process::exit(0);
+        }
+        default_hook(info);
+    }));
+}
+
+/// Is this the panic message of `print!`/`println!` on a stdout whose reader
+/// is gone? std words it `failed printing to stdout: {io error}`; the io
+/// error text is localised on Windows, so match the numeric OS code (EPIPE
+/// on Unix; ERROR_BROKEN_PIPE and ERROR_NO_DATA on Windows) as well as the
+/// English text. A failure to print for another reason (disk full on a
+/// redirect to a file, say) is a real failure and keeps its panic.
+fn is_closed_stdout_panic(message: &str) -> bool {
+    #[cfg(not(windows))]
+    const CLOSED_PIPE_CODES: &[&str] = &["os error 32"];
+    #[cfg(windows)]
+    const CLOSED_PIPE_CODES: &[&str] = &["os error 109", "os error 232"];
+    message.starts_with("failed printing to stdout:")
+        && (message.contains("Broken pipe")
+            || CLOSED_PIPE_CODES.iter().any(|code| message.contains(code)))
 }
 
 /// Issue #12: does this error chain end in a `BrokenPipe` IO failure?

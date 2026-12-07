@@ -1004,9 +1004,18 @@
   pairs with the `let` of its name and is one `update`, never a delete; a `let` without a `val` is a
   delete and a `val` without a `let` an insert. A removed declaration is one `delete`, an added one
   one `insert`, and a removal no longer moves the declarations below it. This applies to the
-  function, statement and class granularities; the token, expression and directory granularities
-  now parse `.mli` with the right grammar. C headers against C sources and `.d.ts` files still give
-  plain inserts or token rows, and `.pyi` is not supported.
+  function, statement and class granularities; the token and expression granularities now parse
+  `.mli` with the right grammar. C headers against C sources and `.d.ts` files still give plain
+  inserts or token rows, and `.pyi` is not supported.
+- **A reader that closes the pipe no longer crashes a command** (closed-stdout-v1, TRDD-BZCC3PSD).
+  `diff`, `coupling`, `interface`, `vuln`, `secure`, `resources`, `cohesion`, `temporal`, `warm`,
+  `stats`, `daemon status|list|stop|log`, `daemon query|notify` (JSON) and `cache stats|clear` ended
+  with a Rust panic and exit code 101 when stdout was a closed pipe (`tldr diff a b | head -0`). Now a
+  command whose reader has gone exits 0 quietly, also one that would have exited non-zero for its
+  findings, since nobody reads the report. A real error still exits non-zero (`daemon query` with
+  no daemon running exits 1). `daemon start --foreground` keeps running when its
+  stdout is closed, and `daemon stop` cleans up a stale pid file before it prints. The test
+  `closed_stdout_v1` needs Rust 1.87 or newer (`std::io::pipe`).
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
   - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
     Python).

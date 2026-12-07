@@ -161,15 +161,23 @@ impl DaemonStartArgs {
         };
 
         if !quiet {
-            match format {
+            // TRDD-BZCC3PSD: the daemon outlives this line. `println!` panics
+            // when stdout is a pipe whose reader is gone, and that panic here
+            // (before `daemon.run`) would stop a daemon that is otherwise
+            // healthy and has already bound its socket and taken its PID
+            // lock. Write with `writeln!` and drop the error: nobody left to
+            // read the startup line is no reason to stop serving.
+            use std::io::Write;
+            let mut out = std::io::stdout().lock();
+            let _ = match format {
                 OutputFormat::Json | OutputFormat::Compact => {
-                    println!("{}", crate::output::json_string(format, &output)?);
+                    writeln!(out, "{}", crate::output::json_string(format, &output)?)
                 }
                 OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
-                    println!("Daemon started with PID {}", our_pid);
-                    println!("Socket: {}", socket_path.display());
+                    writeln!(out, "Daemon started with PID {}", our_pid)
+                        .and_then(|()| writeln!(out, "Socket: {}", socket_path.display()))
                 }
-            }
+            };
         }
 
         // Create and run daemon

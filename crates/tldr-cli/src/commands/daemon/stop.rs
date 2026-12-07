@@ -97,6 +97,19 @@ impl DaemonStopArgs {
                 message: Some("Daemon not running".to_string()),
             };
 
+            // Clean up any stale files (legacy daemon-active.json + v0.3.0
+            // registry entry). The legacy discovery record is removed ONLY
+            // when it belongs to THIS project (issue-38-stop-discovery-v1:
+            // it may record a different, still-running daemon).
+            // TRDD-BZCC3PSD: clean up BEFORE printing. A closed stdout ends
+            // the process (exit 0) at the first failed print, so a cleanup
+            // placed after the print would be silently skipped.
+            let pid_path = compute_pid_path(&project);
+            let _ = cleanup_stale_pid(&pid_path);
+            let _ = cleanup_socket(&project);
+            let _ = remove_active_for_project(&project);
+            let _ = remove_entry(&project);
+
             if !quiet {
                 match format {
                     OutputFormat::Json | OutputFormat::Compact => {
@@ -107,16 +120,6 @@ impl DaemonStopArgs {
                     }
                 }
             }
-
-            // Clean up any stale files (legacy daemon-active.json + v0.3.0
-            // registry entry). The legacy discovery record is removed ONLY
-            // when it belongs to THIS project (issue-38-stop-discovery-v1:
-            // it may record a different, still-running daemon).
-            let pid_path = compute_pid_path(&project);
-            let _ = cleanup_stale_pid(&pid_path);
-            let _ = cleanup_socket(&project);
-            let _ = remove_active_for_project(&project);
-            let _ = remove_entry(&project);
 
             return Ok(());
         }
@@ -173,6 +176,16 @@ impl DaemonStopArgs {
                     message: Some("Daemon not running".to_string()),
                 };
 
+                // Clean up any stale files (legacy daemon-active.json +
+                // v0.3.0 registry entry). Same project-guarded removal as
+                // above (issue-38-stop-discovery-v1). TRDD-BZCC3PSD: before
+                // the print, so a closed stdout cannot skip it.
+                let _ = cleanup_socket(&project);
+                let pid_path = compute_pid_path(&project);
+                let _ = cleanup_stale_pid(&pid_path);
+                let _ = remove_active_for_project(&project);
+                let _ = remove_entry(&project);
+
                 if !quiet {
                     match format {
                         OutputFormat::Json | OutputFormat::Compact => {
@@ -183,15 +196,6 @@ impl DaemonStopArgs {
                         }
                     }
                 }
-
-                // Clean up any stale files (legacy daemon-active.json +
-                // v0.3.0 registry entry). Same project-guarded removal as
-                // above (issue-38-stop-discovery-v1).
-                let _ = cleanup_socket(&project);
-                let pid_path = compute_pid_path(&project);
-                let _ = cleanup_stale_pid(&pid_path);
-                let _ = remove_active_for_project(&project);
-                let _ = remove_entry(&project);
 
                 Ok(())
             }
