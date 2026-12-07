@@ -52,8 +52,8 @@ The stopped #18 worker left unreviewed edits in `enriched.rs`, `search.rs`, `out
     - it holds the slots and RAM tokens;
     - it re-execs the compute as a child (`tldr __job …`);
     - it duty-cycles that child itself, so there is no separate watchdog process;
-    - it buffers the child's stdout and prints it only on success. This makes "exit 76, no partial JSON" enforceable.
-  - The child dies with the supervisor: a pipe EOF plus kqueue `NOTE_EXIT` on macOS, `PR_SET_PDEATHSIG` on Linux.
+    - it buffers the child's stdout and prints it whenever the child exited on its own, with any exit code (`diagnostics` exits 60 and `bugbot check` 1-3 after printing their report); never when the governor ended the job (75, 76) or a signal killed it. This makes "exit 76, no partial JSON" enforceable. (Main-agent decision recorded on TRDD-H5A8IN11, 2026-12-07; it replaces "prints it only on success".)
+  - The child dies with the supervisor. As built in phase 2: the `__job` child polls `getppid()` every 250 ms and exits when its parent changed; when the front dies while the child is stopped, the job group becomes orphaned, and by the POSIX orphaned-group rule the kernel sends it SIGHUP plus SIGCONT (rule stated, not tested here). The phase 2 grant rule (inherited slot descriptor, recorded process group, flock) and the job-end group cleanup are recorded on TRDD-H5A8IN11 and in `docs/governor.md`.
   - Measure in an interactive zsh:
     - no "suspended" message;
     - Ctrl-C reaches the child;
