@@ -4,7 +4,7 @@ title: reaching-defs calls imports, paths and receivers uninitialized
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T12:31:40+0100
+updated: 2026-12-07T12:44:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -36,3 +36,4 @@ Still reported as definitely uninitialized: Python os in os.path.join (a module 
 
 - The reaching-defs worker killed PIDs 22301, 22302, 39666 and 39817, chosen by matching accept.sh or runacc in the process list, without checking each was its own.
 - Open gap, not fixed by this card: a use of a local before a loop assigns it is a real use-before-def, but the worker reports that HEAD prints it as possible, not definite, in 14 of 15 languages (its probe; not checked by the main agent). The report-only filter is required only to keep that row (any severity); making it definite needs its own card.
+- Root cause to fix separately: C array parameters (ivec, ecount_buf) print as uninitialized because the parameter detection that reaching.rs passes to detect_uninitialized (detected_params) misses C array declarators. A report filter hides the rows; it does not fix the detection.
