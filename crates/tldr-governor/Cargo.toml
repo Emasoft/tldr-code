@@ -1,0 +1,16 @@
+[package]
+name = "tldr-governor"
+version = "0.4.1-fork.1"
+edition = "2021"
+description = "Machine-wide CPU governor for tldr: adaptive admission, flock slots, duty-cycle supervisor"
+repository = "https://github.com/parcadei/tldr-code"
+license = "AGPL-3.0"
+
+[lib]
+name = "tldr_governor"
+path = "src/lib.rs"
+
+# The crate body is cfg(unix) only: Windows (LockFileEx) is not implemented in phase 1.
+[target."cfg(unix)".dependencies]
+libc = "0.2"
+dirs = "5"

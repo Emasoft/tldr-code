@@ -6,6 +6,7 @@ members = [
     "crates/tldr-core",
     "crates/tldr-cli",
     "crates/tldr-daemon",
+    "crates/tldr-governor",
     "crates/tldr-mcp",
     "vendor/tree-sitter-yaml",
 ]
