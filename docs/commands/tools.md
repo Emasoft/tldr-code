@@ -203,6 +203,8 @@ Flags: `--base-ref <BASE_REF>` (default `HEAD`), `--staged`, `--max-findings <N>
 - `module` (L7) — Module-level diff
 - `architecture` (L8) — Architecture-level diff
 
+**OCaml interface files (`.mli`):** at `function`, `statement` and `class` an `.mli` is compared declaration by declaration (`val`, `external`, `type`, `exception`, `module`, `module type`, `class`, `include`, `open`; names inside a module are `M.f`). Against its `.ml`, a `val` pairs with the `let` of its name and is reported as one `update`, a `let` without a `val` as a `delete`, and a `val` without a `let` as an `insert`. `token` and `expression` parse an `.mli` with the interface grammar.
+
 **`identical`:** without `--semantic-only`, `identical` is `true` only when the two
 files have equal bytes. When the chosen granularity finds no change but the bytes
 differ (Markdown, JSON or YAML text, or a top-level constant, import or comment
