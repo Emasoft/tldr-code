@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T11:57:03+0100
+updated: 2026-12-07T12:00:26+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -51,3 +51,4 @@ Small items that reviews found and nobody has done. Each box is one item.
 - Correction to the commit message of 41747af9 (TRDD-EU2KD3SR), which cannot be amended: reporting every val/let pair as one update does not reveal an interface that drifted from its implementation, since a matching pair is also an update. The rule is a deliberate choice: a signature and a body always differ as text, so the pair is reported as an update. Its cost is that an .ml that exactly implements its .mli is never identical; it reveals nothing about drift either way.
 - tldr diff -g expression on two .mli files (one val removed) gives one delete row named val (the keyword, not the removed name close) with zero width (column 0 to 0), seen after 41747af9.
 - tldr extract on a C# record (public record Point(int X, int Y) { public int Sum() ... }) lists no class: classes is empty and Sum is in functions with is_method true.
+- BZCC3PSD (49378da1), checked in the code after it was archived: cache clear stops the daemon and clears files before print_output; daemon stop cleans up before each print, and --all prints its summary after the loop; fix apply writes its files before it prints. The commit message of d49967f4 says this went on the archived card; archived cards are immutable, so it is here.
