@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T03:21:21+0100
+updated: 2026-12-07T04:49:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -41,6 +41,8 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The identifier count of quality/dead_code.rs build_refcounts skips files outside the folder, or the limit is documented
 - [x] tldr diff prints with println, which panics when the reader closes the pipe (moved to TRDD-BZCC3PSD, which covers every command)
 - [ ] Go specs names len or reflect.DeepEqual as the function under test when the if condition calls it on a stored result
+- [ ] definition --project on a folder named build, dist or target walks it (the skip list also drops the root itself; from reading the code)
+- [ ] chop in a Kotlin function accepts the line of a compound assignment inside an if (now: no PDG node is anchored there; by a reviewer's report)
 
 ## Notes
 

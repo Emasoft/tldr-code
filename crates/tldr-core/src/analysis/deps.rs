@@ -842,7 +842,11 @@ fn detect_cycles(deps: &BTreeMap<PathBuf, Vec<PathBuf>>, max_length: usize) -> V
     }
 
     // Convert HashSet to Vec (cycles are already deduplicated)
-    cycles.into_iter().collect()
+    // TRDD-YOUSV7MR: a HashSet iterates in a different order in every process;
+    // sort the cycles so the report order is the same in every run.
+    let mut ordered: Vec<DepCycle> = cycles.into_iter().collect();
+    ordered.sort_by(|a, b| a.path.cmp(&b.path));
+    ordered
 }
 
 /// DFS helper for cycle detection.

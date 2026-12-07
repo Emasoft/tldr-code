@@ -279,7 +279,7 @@ fn collect_source_files(path: &Path, lang: Option<Language>) -> Vec<PathBuf> {
         .follow_links(true)
         .sort_by(|a, b| a.path().cmp(b.path()))
         .into_iter()
-        .filter_map(|e| e.ok())
+        .filter_map(crate::walker::ok_or_record)
     {
         let entry_path = entry.path();
 

@@ -492,6 +492,19 @@ pub fn analyze_coupling_with_graph(
         }
     }
 
+    // TRDD-YOUSV7MR: the call graph keeps its edges in a HashSet, so the order
+    // of the edges of one pair differs per process. Sort them.
+    for edges in pair_calls.values_mut() {
+        edges.sort_by(|a, b| {
+            (&a.src_file, &a.src_func, &a.dst_file, &a.dst_func).cmp(&(
+                &b.src_file,
+                &b.src_func,
+                &b.dst_file,
+                &b.dst_func,
+            ))
+        });
+    }
+
     // Calculate coupling for each pair
     let mut couplings: Vec<ModuleCoupling> = Vec::new();
 
@@ -501,11 +514,14 @@ pub fn analyze_coupling_with_graph(
         couplings.push(coupling);
     }
 
-    // Sort by score descending
+    // Sort by score descending. Ties break on the module pair so the cut at
+    // `max_pairs` keeps the same rows in every run (TRDD-YOUSV7MR).
     couplings.sort_by(|a, b| {
         b.score
             .partial_cmp(&a.score)
             .unwrap_or(std::cmp::Ordering::Equal)
+            .then_with(|| a.source.cmp(&b.source))
+            .then_with(|| a.target.cmp(&b.target))
     });
 
     // Calculate statistics
@@ -739,10 +755,14 @@ fn find_shared_imports(
     let source_imports = import_maps.get(source).unwrap_or(&empty);
     let target_imports = import_maps.get(target).unwrap_or(&empty);
 
-    source_imports
+    // TRDD-YOUSV7MR: a HashSet intersection iterates in a different order in
+    // every process, so sort it.
+    let mut shared: Vec<String> = source_imports
         .intersection(target_imports)
         .cloned()
-        .collect()
+        .collect();
+    shared.sort();
+    shared
 }
 
 /// Convert a path to a module name

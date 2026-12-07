@@ -36,7 +36,7 @@
 //! - Chidamber & Kemerer, "A Metrics Suite for Object Oriented Design"
 //! - Health spec section 4.2
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::walker::walk_project;
@@ -341,8 +341,15 @@ pub fn analyze_cohesion_with_options(
     let warnings =
         skipped_file_warnings("cohesion", file_paths.len() - purposely_skipped, failures);
 
-    // Sort by LCOM4 descending (worst cohesion first)
-    all_classes.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+    // Sort by LCOM4 descending (worst cohesion first). Ties break on file,
+    // line, name so the order does not depend on traversal (TRDD-YOUSV7MR).
+    all_classes.sort_by(|a, b| {
+        b.lcom4
+            .cmp(&a.lcom4)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.name.cmp(&b.name))
+    });
 
     // Calculate summary statistics
     let total_classes = all_classes.len();
@@ -912,7 +919,10 @@ fn extract_go_structs(root: tree_sitter::Node, source: &str) -> Vec<ClassInfo> {
     // Second pass: collect receiver methods and associate with structs
     collect_go_methods(root, source, &mut structs);
 
-    structs.into_values().collect()
+    let mut found: Vec<ClassInfo> = structs.into_values().collect();
+    // TRDD-YOUSV7MR: HashMap order differs per process; source order is stable.
+    found.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    found
 }
 
 fn collect_go_structs(
@@ -1025,7 +1035,10 @@ fn extract_rust_structs(root: tree_sitter::Node, source: &str) -> Vec<ClassInfo>
     // Second pass: collect impl block methods and associate with structs
     collect_rust_impl_methods(root, source, &mut structs);
 
-    structs.into_values().collect()
+    let mut found: Vec<ClassInfo> = structs.into_values().collect();
+    // TRDD-YOUSV7MR: HashMap order differs per process; source order is stable.
+    found.sort_by(|a, b| a.line.cmp(&b.line).then_with(|| a.name.cmp(&b.name)));
+    found
 }
 
 fn collect_rust_structs(
@@ -1615,7 +1628,8 @@ fn compute_class_cohesion(
         let method = methods[0];
         let method_source = &source[method.start_byte..method.end_byte];
         let fields = extract_field_accesses(method_source, file_path);
-        let field_vec: Vec<String> = fields.into_iter().collect();
+        let mut field_vec: Vec<String> = fields.into_iter().collect();
+        field_vec.sort();
 
         return ClassCohesion {
             name: class_info.name.clone(),
@@ -1702,18 +1716,24 @@ fn compute_class_cohesion(
 
     // Build component info
     let component_ids = uf.get_components();
-    let mut component_map: HashMap<usize, (Vec<String>, HashSet<String>)> = HashMap::new();
+    // TRDD-YOUSV7MR: components come out in order of their first method and
+    // fields sorted, so two runs print the same bytes (a HashMap / HashSet
+    // iterates in a different order in every process).
+    let mut component_map: HashMap<usize, (Vec<String>, BTreeSet<String>)> = HashMap::new();
+    let mut component_order: Vec<usize> = Vec::new();
 
     for (i, &comp_id) in component_ids.iter().enumerate() {
-        let entry = component_map
-            .entry(comp_id)
-            .or_insert_with(|| (Vec::new(), HashSet::new()));
+        let entry = component_map.entry(comp_id).or_insert_with(|| {
+            component_order.push(comp_id);
+            (Vec::new(), BTreeSet::new())
+        });
         entry.0.push(methods[i].name.clone());
         entry.1.extend(method_fields[i].iter().cloned());
     }
 
-    let components: Vec<ComponentInfo> = component_map
-        .into_values()
+    let components: Vec<ComponentInfo> = component_order
+        .into_iter()
+        .filter_map(|comp_id| component_map.remove(&comp_id))
         .map(|(methods, fields)| ComponentInfo {
             methods,
             fields: fields.into_iter().collect(),

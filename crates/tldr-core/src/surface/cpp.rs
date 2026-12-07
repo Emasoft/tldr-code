@@ -65,7 +65,7 @@ fn find_cpp_files(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         return (headers, sources);
     }
 
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {

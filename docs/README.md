@@ -64,6 +64,11 @@ Every command supports `json`, `text` and `compact` via `--format`; `sarif` and 
 --format dot      # Graphviz visualization (only: calls, impact, hubs, inheritance, clones, deps)
 ```
 
+A folder that cannot be opened is left out of the answer, and the answer says so: JSON names it in
+`warnings` and most commands count it in `files_skipped`; text ends with a `Files skipped` block. Where the output
+has no place for that (SARIF, DOT, the list that `interface` prints, a failed command in JSON), the
+warning is on stderr. An answer from a running daemon or an MCP tool may not name it yet.
+
 ## Architecture
 
 TLDR uses a **5-layer analysis stack** for token-efficient code understanding:

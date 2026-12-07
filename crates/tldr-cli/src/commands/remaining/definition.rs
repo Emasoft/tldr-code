@@ -4422,7 +4422,9 @@ fn resolve_cross_file_walk(
         .into_iter()
         .filter_entry(|e| !is_skipped_dir(e.path()));
 
-    for entry in walker.flatten() {
+    // An unreadable folder may hold the symbol: record it, so "not found" names it
+    // (TRDD-JC5WUKRQ).
+    for entry in walker.filter_map(tldr_core::walker::ok_or_record) {
         let path = entry.path();
         // An empty root is the current folder (a relative file whose marker
         // sits in the cwd): walk "." but report paths without the "./".

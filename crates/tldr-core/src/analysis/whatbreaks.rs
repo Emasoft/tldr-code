@@ -55,7 +55,7 @@
 //! println!("Direct callers: {}", report.summary.direct_caller_count);
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -240,7 +240,9 @@ pub struct WhatbreaksReport {
     /// Explanation of why this target type was chosen (T15 mitigation)
     pub detection_reason: String,
     /// Results from each sub-analysis
-    pub sub_results: HashMap<String, SubResult>,
+    // TRDD-YOUSV7MR: a BTreeMap, so the JSON object lists its keys in the same
+    // order on every run (a HashMap order differs per process).
+    pub sub_results: BTreeMap<String, SubResult>,
     /// Aggregated summary statistics
     pub summary: WhatbreaksSummary,
     /// Total time for all analyses in milliseconds
@@ -873,7 +875,7 @@ pub fn whatbreaks_analysis_with_impact_root(
         .unwrap_or_else(|| resolve_file_target_language(target, target_type, project_path));
 
     // Run sub-analyses based on target type
-    let mut sub_results: HashMap<String, SubResult> = HashMap::new();
+    let mut sub_results: BTreeMap<String, SubResult> = BTreeMap::new();
     let mut summary = WhatbreaksSummary::default();
 
     match target_type {

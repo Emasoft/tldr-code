@@ -338,8 +338,14 @@ pub fn handle_todo(args: Value) -> ToolsCallResult {
         }
     }
 
-    // Check for secrets
+    // Check for secrets. The files the scan could not read (TRDD-9LWUVMOU) are
+    // reported in `files_skipped` / `warnings`, left out when there are none
+    // (TRDD-JC5WUKRQ): without them an unreadable folder reads as a clean scan.
+    let mut files_skipped = 0usize;
+    let mut warnings: Vec<String> = Vec::new();
     if let Ok(secrets_report) = tldr_core::scan_secrets(&path, 4.5, false, None) {
+        files_skipped = secrets_report.files_skipped;
+        warnings = secrets_report.warnings.clone();
         for secret in secrets_report.findings.iter().take(5) {
             todos.push(serde_json::json!({
                 "category": "security",
@@ -352,13 +358,18 @@ pub fn handle_todo(args: Value) -> ToolsCallResult {
         }
     }
 
-    ToolsCallResult::text(
-        serde_json::json!({
-            "total_items": todos.len(),
-            "action_items": todos
-        })
-        .to_string(),
-    )
+    let mut result = serde_json::json!({
+        "total_items": todos.len(),
+        "action_items": todos
+    });
+    if files_skipped > 0 {
+        result["files_skipped"] = serde_json::json!(files_skipped);
+    }
+    if !warnings.is_empty() {
+        result["warnings"] = serde_json::json!(warnings);
+    }
+
+    ToolsCallResult::text(result.to_string())
 }
 
 #[cfg(test)]

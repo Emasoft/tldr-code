@@ -35,6 +35,7 @@ pub fn resolve_python_package(package_name: &str) -> TldrResult<ResolvedPackage>
         ));
     }
 
+    // ubs:ignore - python3 -c runs no shell; package_name passed is_valid_python_identifier above
     let output = Command::new("python3")
         .arg("-c")
         .arg(format!(
@@ -293,9 +294,8 @@ pub fn find_python_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding Python files.
 fn find_python_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
+        return;
     };
 
     for entry in entries.flatten() {

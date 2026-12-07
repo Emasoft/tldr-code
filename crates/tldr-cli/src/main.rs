@@ -497,8 +497,33 @@ fn main() -> ExitCode {
         std::env::set_var("TLDR_LOG", "debug");
     }
 
+    // TRDD-JC5WUKRQ: a one-shot command keeps the folders its walk could not
+    // open and says so in its answer (see `output::finish_walk_issues`).
+    // `daemon start` is long-lived: it records nothing, so nothing piles up.
+    if !matches!(cli.command, Command::Daemon(DaemonCommand::Start(_))) {
+        tldr_core::walker::start_recording_walk_issues();
+    }
+
     // Run the command
     let result = run_command(&cli);
+
+    // The walk issues no report has named yet go last in the output (stdout
+    // block in text format, stderr lines for every other format). A command
+    // that names a folder itself (`vuln`) has told the sink, so only a folder
+    // nobody named is left here.
+    // A broken pipe here ends quietly, like any other write (`is_broken_pipe`).
+    // A command that failed after printing its report (a non-zero exit by
+    // design) still names the folders it could not read: the report on screen
+    // looks complete otherwise.
+    let result = match result {
+        Ok(()) => tldr_cli::output::finish_walk_issues(cli.format).map_err(anyhow::Error::from),
+        Err(e) => {
+            if !is_broken_pipe(&e) {
+                let _ = tldr_cli::output::finish_walk_issues(cli.format);
+            }
+            Err(e)
+        }
+    };
 
     // Handle result
     match result {

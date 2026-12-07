@@ -63,7 +63,7 @@ fn find_c_files(dir: &Path) -> (Vec<PathBuf>, Vec<PathBuf>) {
         return (headers, sources);
     }
 
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             // why: `path.is_dir()` follows symlinks, so a symlinked directory

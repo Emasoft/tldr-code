@@ -968,6 +968,22 @@
   about 2x faster on several cores for Python projects; memory use grows by 2 to 10%. The output is the
   same: compared byte for byte on projects in 15 languages (few calls cross files in the C++, Kotlin,
   Swift, Lua and Scala samples, so those prove less).
+- **A folder that cannot be opened is named in the answer** (silent-walks-v1, TRDD-JC5WUKRQ). Most
+  commands that walk a folder left it out without a word, with exit code 0.
+  - JSON names it in `warnings` and counts it in `files_skipped` (most commands). Text ends with a `Files skipped`
+    block. Where there is no place for that (SARIF, DOT, the list that `interface` prints), the
+    warning is on stderr.
+  - A "not found" answer names it too, since the symbol may be in there: `impact`, and `definition`
+    where it searches the folder (not for Python, where it follows imports).
+  - MCP `tldr_todo` passes on what its secrets scan skipped.
+  - Known limit: an answer computed by a running daemon or by another MCP tool names such a folder
+    only where it already did.
+- **Reports print the same rows in the same order on every run** (stable-output-v1, TRDD-YOUSV7MR).
+  `cohesion`, `coupling`, `health`, `temporal`, `debt`, `churn`, `deps`, `patterns`, `api-check`,
+  `verify`, `whatbreaks FILE` and `diagnostics` printed rows or keys in a new order each time. A list
+  cut at a limit could also keep other rows, and `churn` could name another most changed file.
+  **Changed** for Rust callers: the maps in those reports are now `BTreeMap`. Still varying: `impact`,
+  `context`, `change-impact`, `hubs`, `dead` and `whatbreaks FUNCTION`.
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
   - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
     Python).

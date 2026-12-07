@@ -609,7 +609,11 @@ fn aggregate_file_sequences(
     all_examples: &mut HashMap<(String, String), Vec<TemporalExample>>,
     args: &TemporalArgs,
 ) {
-    for (key, calls) in file_sequences {
+    // TRDD-YOUSV7MR: visit the callers in key order; a HashMap order differs in
+    // every process and decided which examples were kept.
+    let mut ordered: Vec<(&String, &Vec<String>)> = file_sequences.iter().collect();
+    ordered.sort_by(|a, b| a.0.cmp(b.0));
+    for (key, calls) in ordered {
         // why: legacy (e.g. Python) sequence keys are bare `<func>:<var>`
         // with no file path, so scanning a directory with two files that
         // define same-named functions/variables collided on this key and
@@ -701,7 +705,11 @@ impl BigramCounter {
         file: &str,
         first_line: &HashMap<(String, String, String), u32>,
     ) {
-        for (key, calls) in sequences {
+        // TRDD-YOUSV7MR: visit the callers in key order; a HashMap order differs in
+        // every process and decided which examples were kept.
+        let mut ordered: Vec<(&String, &Vec<String>)> = sequences.iter().collect();
+        ordered.sort_by(|a, b| a.0.cmp(b.0));
+        for (key, calls) in ordered {
             // Recover the caller (function) name to look up `first_line`.
             // Call-graph-derived keys are `<file>::<caller>` (caller is
             // the part AFTER "::"); legacy Python keys are `<func>:<var>`
@@ -804,6 +812,8 @@ pub fn mine_bigrams(
             .partial_cmp(&a.confidence)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.support.cmp(&a.support))
+            .then_with(|| a.before.cmp(&b.before))
+            .then_with(|| a.after.cmp(&b.after))
     });
 
     (counter, constraints)
@@ -864,8 +874,11 @@ pub fn mine_trigrams(
         // Add to heap with support as priority
         if heap.len() < MAX_TRIGRAMS {
             heap.push(Reverse((*count, a.clone(), b.clone(), c.clone())));
-        } else if let Some(&Reverse((min_support, _, _, _))) = heap.peek() {
-            if *count > min_support {
+        } else if let Some(Reverse((min_support, min_a, min_b, min_c))) = heap.peek() {
+            // TRDD-YOUSV7MR: compare the whole key, not only the support, so which
+            // of several equal-support trigrams is kept does not depend on the
+            // HashMap iteration order.
+            if (count, a, b, c) > (min_support, min_a, min_b, min_c) {
                 heap.pop();
                 heap.push(Reverse((*count, a.clone(), b.clone(), c.clone())));
             }
@@ -893,6 +906,7 @@ pub fn mine_trigrams(
             .partial_cmp(&a.confidence)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.support.cmp(&a.support))
+            .then_with(|| a.sequence.cmp(&b.sequence))
     });
 
     trigrams
@@ -1013,7 +1027,12 @@ fn analyze_temporal_directory(
         config.use_type_resolution = false;
         match build_project_call_graph_v2(&canonical, config) {
             Ok(ir) => {
-                for (file_path, file_ir) in &ir.files {
+                // TRDD-YOUSV7MR: `ir.files` is a HashMap; visit the files in path
+                // order so the `max_files` cut, the example order and the
+                // aggregate counts are the same in every run.
+                let mut ordered_files: Vec<_> = ir.files.iter().collect();
+                ordered_files.sort_by(|a, b| a.0.cmp(b.0));
+                for (file_path, file_ir) in ordered_files {
                     if start_time.elapsed() > timeout {
                         break;
                     }
@@ -1150,6 +1169,8 @@ fn analyze_temporal_directory(
             .partial_cmp(&a.confidence)
             .unwrap_or(std::cmp::Ordering::Equal)
             .then_with(|| b.support.cmp(&a.support))
+            .then_with(|| a.before.cmp(&b.before))
+            .then_with(|| a.after.cmp(&b.after))
     });
 
     // Apply query filter if specified

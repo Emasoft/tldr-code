@@ -1,10 +1,10 @@
 ---
 trdd-id: JC5WUKRQ
 title: Many folder walks still drop unreadable folders in silence
-column: dev
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T00:13:21+0100
-updated: 2026-12-07T00:40:17+0100
+updated: 2026-12-07T08:23:37+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,7 +25,8 @@ Left by TRDD-9LWUVMOU, which fixed vuln, secure and scan_secrets only. Use Proje
 
 - 2026-12-07T00:13:21+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07T00:40:17+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+- 2026-12-07T08:23:37+0100 — COMPLETE by main-agent@tldr-code. fixed and tested.
 
 ## Acceptance
 
-- [ ] Each listed walk reports what it could not open, or a reason is recorded here
+- [x] Each listed walk reports what it could not open, or a reason is recorded here

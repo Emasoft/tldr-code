@@ -344,6 +344,10 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
         fs::write(output_path, &output_str)?;
     } else {
         println!("{}", output_str);
+        // The report is out and names the folders its own walk could not read:
+        // only now does the shared report stop repeating them. With `-O` the
+        // report is a file, so they are still shown on stderr.
+        tldr_core::walker::commit_reported_walk_issues();
     }
 
     Ok(())
@@ -376,6 +380,9 @@ fn collect_files(
             let entry = match item {
                 Ok(entry) => entry,
                 Err(issue) => {
+                    // The report names it: the shared walk-issue report must not
+                    // repeat it (TRDD-JC5WUKRQ).
+                    tldr_core::walker::mark_walk_issue_reported(&issue);
                     walk_issues.push(issue.to_string());
                     continue;
                 }

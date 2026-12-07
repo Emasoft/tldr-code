@@ -14,7 +14,7 @@
 //! tldr api-check src/ --severity high --format text
 //! ```
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -2816,8 +2816,9 @@ fn serialize_misuse_severity(sev: &MisuseSeverity) -> String {
 
 /// Build summary from findings
 fn build_summary(findings: &[MisuseFinding], files_scanned: u32) -> APICheckSummary {
-    let mut by_category: HashMap<String, u32> = HashMap::new();
-    let mut by_severity: HashMap<String, u32> = HashMap::new();
+    // TRDD-YOUSV7MR: BTreeMap, so the summary keys keep one order on every run.
+    let mut by_category: BTreeMap<String, u32> = BTreeMap::new();
+    let mut by_severity: BTreeMap<String, u32> = BTreeMap::new();
     let mut apis_checked: Vec<String> = Vec::new();
 
     for finding in findings {

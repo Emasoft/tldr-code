@@ -4,7 +4,7 @@ title: reaching-defs calls imports, paths and receivers uninitialized
 column: dev
 status: tasked
 created: 2026-12-07T01:16:11+0100
-updated: 2026-12-07T01:17:02+0100
+updated: 2026-12-07T04:55:26+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -26,3 +26,8 @@ Still reported as definitely uninitialized: Python os in os.path.join (a module 
 - 2026-12-07T01:16:11+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07T01:16:25+0100 — column → dev by main-agent@tldr-code. assigned to a worker
 - 2026-12-07T01:17:02+0100 — column → dev by main-agent@tldr-code. assigned to a worker
+
+## Acceptance
+
+- [ ] Imports, paths, receivers, called names and bindings are not called uninitialized in the 15 languages fixed
+- [ ] Every slice line that the change removes is shown to be a wrong dependency

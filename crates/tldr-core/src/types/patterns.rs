@@ -4,7 +4,7 @@
 //! Addresses blockers: A10 (PatternReport type not defined)
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 // =============================================================================
 // Pattern Report (A10)
@@ -127,9 +127,10 @@ impl PatternMetadata {
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct LanguageDistribution {
     /// Files by language
-    pub files_by_language: HashMap<String, usize>,
+    // TRDD-YOUSV7MR: BTreeMap, so the JSON keys keep one order on every run.
+    pub files_by_language: BTreeMap<String, usize>,
     /// Patterns by language
-    pub patterns_by_language: HashMap<String, usize>,
+    pub patterns_by_language: BTreeMap<String, usize>,
 }
 
 // =============================================================================
@@ -703,7 +704,7 @@ pub struct PatternSummary {
     /// Total patterns found
     pub total_patterns: usize,
     /// Patterns by category
-    pub by_category: HashMap<String, usize>,
+    pub by_category: BTreeMap<String, usize>,
     /// Average confidence
     pub average_confidence: f64,
 }

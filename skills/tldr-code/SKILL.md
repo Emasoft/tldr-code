@@ -433,6 +433,11 @@ JSON is the default and is the most token-efficient for downstream parsing; use
 `--format text` when you just want to read the answer. `sarif`/`dot` are
 command-specific and rejected at runtime elsewhere.
 
+A folder that cannot be opened is left out of the answer, and the answer says so: JSON names it in
+`warnings` and most commands count it in `files_skipped`; text ends with a `Files skipped` block. Where the output
+has no place for that (SARIF, DOT, the list that `interface` prints, a failed command in JSON), the
+warning is on stderr. An answer from a running daemon or an MCP tool may not name it yet.
+
 ## Daemon mode (measure first)
 
 The daemon keeps state in memory so repeated queries *can* become cache hits:

@@ -2037,3 +2037,60 @@ fn test_module_info_text_compression() {
         json.len()
     );
 }
+
+/// TRDD-JC5WUKRQ: a folder counts as already named only when its WHOLE path is
+/// in the text, followed by `: ` and the reason; a sibling (`/x/ab`), a child (`/x/a/b`) or a longer parent
+/// (`/y/x/a`) does not name `/x/a`.
+#[test]
+fn test_already_named_compares_whole_paths() {
+    use crate::output::already_named;
+    use tldr_core::walker::WalkIssue;
+
+    let issue = WalkIssue::new(Some(PathBuf::from("/x/a")), "Permission denied");
+    assert!(already_named(&issue, "Skipped /x/a: could not be read (x)"));
+    assert!(!already_named(
+        &issue,
+        "Skipped /x/ab: could not be read (x)"
+    ));
+    assert!(!already_named(
+        &issue,
+        "Skipped /x/a/b: could not be read (x)"
+    ));
+    assert!(!already_named(
+        &issue,
+        "Skipped /y/x/a: could not be read (x)"
+    ));
+    assert!(!already_named(&issue, ""));
+    // A mention of the path, or a sibling with a space, is not a report of it.
+    assert!(!already_named(&issue, "Directory /x/a\n0 files"));
+    assert!(!already_named(
+        &issue,
+        "Skipped /x/a b: could not be read (x)"
+    ));
+}
+
+/// TRDD-JC5WUKRQ: a report that names `/x/ab` still gets `/x/a` added.
+#[test]
+fn test_merge_keeps_a_folder_whose_name_prefixes_a_reported_one() {
+    use super::merge_walk_issues;
+    use tldr_core::walker::WalkIssue;
+
+    let issues = [
+        WalkIssue::new(Some(PathBuf::from("/x/a")), "denied"),
+        WalkIssue::new(Some(PathBuf::from("/x/ab")), "denied"),
+    ];
+    let mut value = serde_json::json!({
+        "files_skipped": 1,
+        "warnings": ["Skipped /x/ab: could not be read (denied)"]
+    });
+    assert!(merge_walk_issues(&mut value, &issues));
+    assert_eq!(value["files_skipped"], 2, "{value}");
+    let warnings = value["warnings"].as_array().expect("warnings");
+    assert_eq!(warnings.len(), 2, "{value}");
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.as_str().unwrap_or_default().contains("Skipped /x/a:")),
+        "{value}"
+    );
+}

@@ -1221,9 +1221,8 @@ pub fn find_python_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding Python files.
 fn find_python_files_recursive(dir: &Path, files: &mut Vec<PathBuf>, in_package_tree: bool) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
+        return;
     };
 
     for entry in entries.flatten() {

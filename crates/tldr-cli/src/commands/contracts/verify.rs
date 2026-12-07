@@ -21,7 +21,7 @@
 //! tldr verify ./src --format text
 //! ```
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -182,7 +182,7 @@ pub fn run_verify(
     let files_analyzed = files.len() as u32;
 
     // Initialize report
-    let mut sub_results: HashMap<String, SubAnalysisResult> = HashMap::new();
+    let mut sub_results: BTreeMap<String, SubAnalysisResult> = BTreeMap::new();
     let mut files_failed = 0u32;
 
     // Run sub-analyses
@@ -561,7 +561,7 @@ fn sweep_dead_stores(
 
 /// Build the verify summary from sub-analysis results.
 fn build_verify_summary(
-    sub_results: &HashMap<String, SubAnalysisResult>,
+    sub_results: &BTreeMap<String, SubAnalysisResult>,
     total_files: u32,
 ) -> VerifySummary {
     // Count items from each sub-analysis
@@ -594,7 +594,7 @@ fn build_verify_summary(
 
 /// Compute function coverage from analysis results.
 fn compute_coverage(
-    sub_results: &HashMap<String, SubAnalysisResult>,
+    sub_results: &BTreeMap<String, SubAnalysisResult>,
     total_files: u32,
 ) -> CoverageInfo {
     let mut constrained_functions: HashSet<String> = HashSet::new();

@@ -3,7 +3,7 @@
 //! This module defines all data types used across the remaining analysis
 //! commands. Types are designed for JSON serialization with serde.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 use clap::ValueEnum;
 use serde::{Deserialize, Serialize};
@@ -1387,10 +1387,10 @@ pub struct APICheckSummary {
     pub total_findings: u32,
     /// Findings by category
     #[serde(default)]
-    pub by_category: HashMap<String, u32>,
+    pub by_category: BTreeMap<String, u32>,
     /// Findings by severity
     #[serde(default)]
-    pub by_severity: HashMap<String, u32>,
+    pub by_severity: BTreeMap<String, u32>,
     /// APIs that were checked
     #[serde(default)]
     pub apis_checked: Vec<String>,

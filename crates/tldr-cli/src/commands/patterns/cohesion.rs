@@ -1019,7 +1019,13 @@ fn format_cohesion_classes_text(report: &CohesionReport) -> String {
         .iter()
         .filter(|c| c.verdict == CohesionVerdict::SplitCandidate)
         .collect();
-    candidates.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+    candidates.sort_by(|a, b| {
+        b.lcom4
+            .cmp(&a.lcom4)
+            .then_with(|| a.file_path.cmp(&b.file_path))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.class_name.cmp(&b.class_name))
+    });
 
     if candidates.is_empty() {
         output.push_str("  No split candidates found.\n\n");

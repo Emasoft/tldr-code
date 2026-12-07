@@ -215,7 +215,7 @@ fn build_tree_children(
             should_include_entry(e, exclude_hidden, gitignore)
         });
 
-    for entry in walker.filter_map(|e| e.ok()) {
+    for entry in walker.filter_map(crate::walker::ok_or_record) {
         let path = entry.path();
 
         // Skip the directory itself

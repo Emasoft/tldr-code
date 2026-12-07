@@ -124,7 +124,7 @@ fn find_ruby_files(dir: &Path) -> Vec<PathBuf> {
     }
 
     let mut files = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {

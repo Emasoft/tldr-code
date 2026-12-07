@@ -227,6 +227,7 @@ impl DiagnosticsArgs {
             // distinguish "no tools" from a real diagnostics run that found
             // nothing. The new behavior — valid JSON on stdout — is purely
             // additive: JSON consumers no longer choke on 0-byte stdout.
+            let _ = crate::output::finish_walk_issues(format);
             std::process::exit(60);
         }
 
@@ -275,6 +276,7 @@ impl DiagnosticsArgs {
             }
             // Preserve exit code 61 (S6-R36) so callers can still discriminate
             // tool-failure from clean/dirty runs. Stdout now carries the JSON.
+            let _ = crate::output::finish_walk_issues(format);
             std::process::exit(61);
         }
 
@@ -344,6 +346,9 @@ impl DiagnosticsArgs {
         // 14. Compute exit code (S6-R36 mitigation: distinct codes)
         let exit_code = compute_exit_code(&report.summary, self.strict);
         if exit_code != 0 {
+            // `process::exit` skips `main`, which prints the folders the walk
+            // could not read: do it here first (TRDD-JC5WUKRQ).
+            let _ = crate::output::finish_walk_issues(format);
             std::process::exit(exit_code);
         }
 

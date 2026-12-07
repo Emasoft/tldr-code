@@ -1687,9 +1687,8 @@ fn find_javascript_surface_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding JavaScript files.
 fn find_js_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
+        return;
     };
 
     for entry in entries.flatten() {
@@ -1712,9 +1711,8 @@ fn find_js_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
 }
 
 fn find_ts_backed_js_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
+        return;
     };
 
     for entry in entries.flatten() {

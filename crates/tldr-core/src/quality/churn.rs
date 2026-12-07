@@ -1227,7 +1227,12 @@ pub fn get_author_stats(
         .collect();
 
     // Step 5: Sort by commits descending
-    result.sort_by_key(|b| std::cmp::Reverse(b.commits));
+    // TRDD-YOUSV7MR: `author_map` is a HashMap; authors with equal commits break on the email.
+    result.sort_by(|a, b| {
+        b.commits
+            .cmp(&a.commits)
+            .then_with(|| a.email.cmp(&b.email))
+    });
 
     Ok(result)
 }
@@ -1312,7 +1317,13 @@ pub fn build_summary(
     // Find the file with the highest commit_count
     let most_churned_file = file_stats
         .values()
-        .max_by_key(|f| f.commit_count)
+        // TRDD-YOUSV7MR: the files come from a HashMap; among equal commit counts the
+        // smallest path wins, so the same file is named in every run.
+        .max_by(|a, b| {
+            a.commit_count
+                .cmp(&b.commit_count)
+                .then_with(|| b.file.cmp(&a.file))
+        })
         .map(|f| f.file.clone())
         .unwrap_or_default();
 

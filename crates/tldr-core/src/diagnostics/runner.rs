@@ -520,14 +520,15 @@ pub fn run_tools_parallel(
 
         let handles: Vec<_> = tools
             .iter()
-            .map(|tool| {
+            .enumerate()
+            .map(|(index, tool)| {
                 let tx = tx.clone();
                 let tool = tool.clone();
                 let path = path.clone();
 
                 thread::spawn(move || {
                     let (result, diags) = run_tool(&tool, &path, timeout_secs);
-                    let _ = tx.send((result, diags));
+                    let _ = tx.send((index, result, diags));
                 })
             })
             .collect();
@@ -535,8 +536,12 @@ pub fn run_tools_parallel(
         // Drop the original sender so rx.iter() terminates
         drop(tx);
 
-        // Collect results
-        for (result, diags) in rx.iter() {
+        // Collect results. TRDD-YOUSV7MR: they arrive in the order the threads
+        // finish, which differs on every run; put them back in the order of
+        // `tools` so `tools_run` and `diagnostics` are the same each time.
+        let mut finished: Vec<(usize, ToolResult, Vec<Diagnostic>)> = rx.iter().collect();
+        finished.sort_by_key(|(index, _, _)| *index);
+        for (_, result, diags) in finished {
             all_results.push(result);
             all_diagnostics.extend(diags);
         }
@@ -833,5 +838,25 @@ mod tests {
                 || get_install_suggestion("php").contains("php")
         );
         assert!(get_install_suggestion("phpstan").contains("composer"));
+    }
+
+    /// TRDD-YOUSV7MR: `tools_run` must follow the order of the tools handed
+    /// in, not the order in which the threads happen to finish. The first fake
+    /// tool sleeps longest, so it finishes last.
+    #[cfg(unix)]
+    #[test]
+    fn test_parallel_run_keeps_tool_order() {
+        let fake = |name: &'static str, pause: &'static str| ToolConfig {
+            name,
+            binary: "sh",
+            args: vec!["-c".to_string(), format!("sleep {pause}; echo")],
+            is_type_checker: false,
+            is_linter: true,
+        };
+        let tools = vec![fake("slow", "1"), fake("middle", "0.5"), fake("fast", "0")];
+        let dir = tempfile::TempDir::new().expect("tempdir");
+        let report = run_tools_parallel(&tools, dir.path(), 30).expect("report");
+        let names: Vec<&str> = report.tools_run.iter().map(|t| t.name.as_str()).collect();
+        assert_eq!(names, vec!["slow", "middle", "fast"]);
     }
 }

@@ -37,7 +37,7 @@ pub mod test_idioms;
 pub mod type_coverage;
 pub mod validation;
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
 
@@ -116,8 +116,8 @@ impl PatternMiner {
         let mut files_analyzed = 0;
         let mut files_skipped = 0;
         let mut files_partial = 0;
-        let mut files_by_language: HashMap<String, usize> = HashMap::new();
-        let mut patterns_by_language: HashMap<String, usize> = HashMap::new();
+        let mut files_by_language: BTreeMap<String, usize> = BTreeMap::new();
+        let mut patterns_by_language: BTreeMap<String, usize> = BTreeMap::new();
 
         // Aggregate signals across all files
         let mut aggregated_signals = PatternSignals::default();

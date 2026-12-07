@@ -2753,11 +2753,25 @@ pub fn analyze_debt(options: DebtOptions) -> TldrResult<DebtReport> {
     }
 
     // Sort issues by debt_minutes descending
-    all_issues.sort_by_key(|b| std::cmp::Reverse(b.debt_minutes));
+    all_issues.sort_by(|a, b| {
+        b.debt_minutes
+            .cmp(&a.debt_minutes)
+            .then_with(|| a.file.cmp(&b.file))
+            .then_with(|| a.line.cmp(&b.line))
+            .then_with(|| a.rule.cmp(&b.rule))
+            .then_with(|| a.element.cmp(&b.element))
+            .then_with(|| a.message.cmp(&b.message))
+    });
 
     // Top files by debt (sorted by total_minutes descending, limited to top_k)
     let mut sorted_files: Vec<_> = file_debts.values().cloned().collect();
-    sorted_files.sort_by_key(|b| std::cmp::Reverse(b.total_minutes));
+    // TRDD-YOUSV7MR: `file_debts` is a HashMap, so files with equal debt came out in
+    // a different order in every process; ties now break on the file path.
+    sorted_files.sort_by(|a, b| {
+        b.total_minutes
+            .cmp(&a.total_minutes)
+            .then_with(|| a.file.cmp(&b.file))
+    });
     let top_files: Vec<_> = sorted_files.into_iter().take(options.top_k).collect();
 
     Ok(DebtReport {

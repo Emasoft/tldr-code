@@ -83,7 +83,7 @@ fn find_swift_files(dir: &Path) -> Vec<PathBuf> {
 }
 
 fn find_swift_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    if let Ok(entries) = std::fs::read_dir(dir) {
+    if let Some(entries) = crate::walker::read_dir_or_record(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
             if path.is_dir() {

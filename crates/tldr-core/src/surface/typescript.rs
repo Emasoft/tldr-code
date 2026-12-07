@@ -916,9 +916,8 @@ pub fn find_typescript_files(root: &Path) -> Vec<PathBuf> {
 
 /// Recursive helper for finding TypeScript files.
 fn find_ts_files_recursive(dir: &Path, files: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(_) => return,
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
+        return;
     };
 
     for entry in entries.flatten() {

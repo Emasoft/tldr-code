@@ -8,7 +8,7 @@
 //! All report types include implicit schema versioning through the module's
 //! SCHEMA_VERSION constant. Consumers should check schema compatibility.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
 use clap::ValueEnum;
@@ -1032,7 +1032,8 @@ pub struct VerifyReport {
     pub path: PathBuf,
 
     /// Results from each sub-analysis
-    pub sub_results: HashMap<String, SubAnalysisResult>,
+    // TRDD-YOUSV7MR: a BTreeMap, so the JSON keys keep one order on every run.
+    pub sub_results: BTreeMap<String, SubAnalysisResult>,
 
     /// Summary statistics
     pub summary: VerifySummary,

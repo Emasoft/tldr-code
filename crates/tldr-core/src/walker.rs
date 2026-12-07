@@ -163,6 +163,192 @@ impl std::fmt::Display for WalkIssue {
     }
 }
 
+impl WalkIssue {
+    /// An issue from a walk that is not an `ignore` walk (a raw `read_dir` or
+    /// `walkdir` loop): the entry that failed and the OS error text.
+    pub fn new(path: Option<PathBuf>, detail: impl Into<String>) -> Self {
+        WalkIssue {
+            path,
+            detail: detail.into(),
+        }
+    }
+}
+
+/// Most distinct issues the sink below keeps; a walk over a pathological tree
+/// must not grow it without bound.
+const MAX_RECORDED_WALK_ISSUES: usize = 1000;
+
+/// The sink for walk errors that a caller of [`ProjectWalker::iter`] never sees
+/// (TRDD-JC5WUKRQ). `None` means recording is off, which is the default: a
+/// long-lived process (daemon, MCP server) never turns it on, so nothing
+/// piles up and no request can read another request's issues. The one-shot
+/// `tldr` command line turns it on once, before the command runs, and reports
+/// what was recorded when it prints the answer.
+static WALK_ISSUE_SINK: std::sync::Mutex<Option<Vec<RecordedIssue>>> = std::sync::Mutex::new(None);
+
+/// An issue and its dedup key: the canonical path, so the same folder met
+/// through two spellings (`/var/..` and `/private/var/..`) is one issue.
+type RecordedIssue = (Option<PathBuf>, WalkIssue);
+
+fn lock_sink() -> std::sync::MutexGuard<'static, Option<Vec<RecordedIssue>>> {
+    WALK_ISSUE_SINK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The folders a command has named itself (see [`mark_walk_issue_reported`]).
+static REPORTED_WALK_ISSUES: std::sync::Mutex<Vec<Option<PathBuf>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn lock_reported() -> std::sync::MutexGuard<'static, Vec<Option<PathBuf>>> {
+    REPORTED_WALK_ISSUES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Folders a command reported but has not yet printed (see
+/// [`commit_reported_walk_issues`]).
+static STAGED_WALK_ISSUES: std::sync::Mutex<Vec<Option<PathBuf>>> =
+    std::sync::Mutex::new(Vec::new());
+
+fn lock_staged() -> std::sync::MutexGuard<'static, Vec<Option<PathBuf>>> {
+    STAGED_WALK_ISSUES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// Turn the sink on: from now on [`ProjectWalker::iter`] and
+/// [`record_walk_issue`] keep the errors they would have dropped.
+pub fn start_recording_walk_issues() {
+    let mut sink = lock_sink();
+    if sink.is_none() {
+        *sink = Some(Vec::new());
+        // A fresh run: no folder has been named by a command yet.
+        lock_reported().clear();
+        lock_staged().clear();
+    }
+}
+
+/// Keep one walk error for the report. Does nothing while the sink is off;
+/// an entry already recorded (same path) is kept once, since an aggregate
+/// command walks the same tree several times.
+pub fn record_walk_issue(issue: WalkIssue) {
+    let mut sink = lock_sink();
+    if let Some(issues) = sink.as_mut() {
+        if issues.len() >= MAX_RECORDED_WALK_ISSUES {
+            return;
+        }
+        let key = issue
+            .path
+            .as_ref()
+            .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+        if lock_reported().contains(&key) {
+            return;
+        }
+        if !issues.iter().any(|(k, _)| *k == key) {
+            issues.push((key, issue));
+        }
+    }
+}
+
+/// A command that names an unreadable folder in its own report (it walks with
+/// [`ProjectWalker::iter_results`]) calls this for each issue it reported. It
+/// only STAGES the folder: nothing leaves the shared report until the command
+/// has printed that report and calls [`commit_reported_walk_issues`].
+pub fn mark_walk_issue_reported(issue: &WalkIssue) {
+    let key = issue
+        .path
+        .as_ref()
+        .map(|p| std::fs::canonicalize(p).unwrap_or_else(|_| p.clone()));
+    lock_staged().push(key);
+}
+
+/// Called once the command has printed its report to stdout: every folder
+/// staged by [`mark_walk_issue_reported`] now counts as named. A command that
+/// failed, or wrote its report to a file (`-O`), never calls it, so the shared
+/// report still shows those folders (on stderr / last in text).
+pub fn commit_reported_walk_issues() {
+    let staged: Vec<Option<PathBuf>> = std::mem::take(&mut *lock_staged());
+    let mut sink = lock_sink();
+    let Some(issues) = sink.as_mut() else {
+        return;
+    };
+    for key in staged {
+        issues.retain(|(k, _)| *k != key);
+        lock_reported().push(key);
+    }
+}
+
+/// Take everything recorded so far, sorted by path, and leave the sink empty
+/// (still on). Empty when recording is off.
+pub fn take_recorded_walk_issues() -> Vec<WalkIssue> {
+    let mut sink = lock_sink();
+    let recorded = sink.as_mut().map(std::mem::take).unwrap_or_default();
+    let mut issues: Vec<WalkIssue> = recorded.into_iter().map(|(_, issue)| issue).collect();
+    issues.sort_by(|a, b| a.path.cmp(&b.path));
+    issues
+}
+
+/// For a raw `walkdir` loop: keep the entry, or record why it could not be read
+/// and drop it. Use as `.filter_map(walker::ok_or_record)` in place of
+/// `.filter_map(|e| e.ok())`, which loses the error in silence.
+pub fn ok_or_record(res: Result<walkdir::DirEntry, walkdir::Error>) -> Option<walkdir::DirEntry> {
+    match res {
+        Ok(entry) => Some(entry),
+        Err(err) => {
+            // A symlink loop and a link to nothing are not read failures: a
+            // walk that follows links meets them in healthy trees, and nothing
+            // a command would read is hidden by them.
+            let broken_link = err
+                .io_error()
+                .is_some_and(|io| io.kind() == std::io::ErrorKind::NotFound);
+            if err.loop_ancestor().is_some() || broken_link {
+                return None;
+            }
+            let detail = err
+                .io_error()
+                .map_or_else(|| err.to_string(), |io| io.to_string());
+            record_walk_issue(WalkIssue::new(err.path().map(Path::to_path_buf), detail));
+            None
+        }
+    }
+}
+
+/// For a raw `read_dir` walk: the entries of `dir`, or `None` once the reason it
+/// could not be opened is recorded. A folder that is gone is not recorded.
+pub fn read_dir_or_record(dir: &Path) -> Option<std::fs::ReadDir> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => Some(entries),
+        Err(err) => {
+            if err.kind() != std::io::ErrorKind::NotFound {
+                record_walk_issue(WalkIssue::new(Some(dir.to_path_buf()), err.to_string()));
+            }
+            None
+        }
+    }
+}
+
+/// The `warnings` entries for `issues`: one `Skipped <path>: could not be read
+/// (<why>)` line per issue for the first [`MAX_SKIP_WARNINGS`] of them, then
+/// one `and <N> more entries skipped` line. Same order as `issues`.
+///
+/// [`MAX_SKIP_WARNINGS`]: crate::quality::skipped_files::MAX_SKIP_WARNINGS
+pub fn walk_issue_warnings(issues: &[WalkIssue]) -> Vec<String> {
+    use crate::quality::skipped_files::MAX_SKIP_WARNINGS;
+    let mut warnings: Vec<String> = issues
+        .iter()
+        .take(MAX_SKIP_WARNINGS)
+        .map(WalkIssue::to_string)
+        .collect();
+    if issues.len() > MAX_SKIP_WARNINGS {
+        warnings.push(format!(
+            "and {} more entries skipped",
+            issues.len() - MAX_SKIP_WARNINGS
+        ));
+    }
+    warnings
+}
+
 /// Builder for project walks.
 ///
 /// Produces an iterator of [`ignore::DirEntry`]s after applying:
@@ -251,11 +437,21 @@ impl ProjectWalker {
     /// Iterate yielded entries.
     ///
     /// Errors during traversal (permission denied, broken symlinks, etc.)
-    /// are silently skipped — the caller gets only successful `DirEntry`s. A
-    /// caller that must not report a scan as complete when a folder could not
-    /// be opened uses [`ProjectWalker::iter_results`] instead.
+    /// are not yielded: the caller gets only successful `DirEntry`s. They go
+    /// to the sink ([`start_recording_walk_issues`]) when it is on, which is
+    /// how the `tldr` command line reports an unreadable folder for every
+    /// command. A caller that must name them itself uses
+    /// [`ProjectWalker::iter_results`] instead.
     pub fn iter(self) -> impl Iterator<Item = DirEntry> {
-        self.iter_results().filter_map(Result::ok)
+        self.iter_results().filter_map(|item| match item {
+            Ok(entry) => Some(entry),
+            Err(issue) => {
+                // Dropped here, but handed to the sink so a command line run
+                // can still say the answer is incomplete (TRDD-JC5WUKRQ).
+                record_walk_issue(issue);
+                None
+            }
+        })
     }
 
     /// Like [`ProjectWalker::iter`], but a traversal error (an unreadable
@@ -672,5 +868,42 @@ mod tests {
         assert!(issues[0].to_string().contains("locked"), "{}", issues[0]);
         assert_eq!(issues[0].path.as_deref(), Some(locked.as_path()));
         assert_eq!(plain, vec!["good.rs".to_string()]);
+    }
+
+    /// TRDD-JC5WUKRQ: a folder a command named itself leaves the shared report
+    /// (now and when a later walk meets it again); another folder stays.
+    #[test]
+    fn test_mark_walk_issue_reported_forgets_only_that_folder() {
+        start_recording_walk_issues();
+        let named = PathBuf::from("/nonexistent-walker-test/named");
+        let other = PathBuf::from("/nonexistent-walker-test/other");
+        record_walk_issue(WalkIssue::new(Some(named.clone()), "denied"));
+        record_walk_issue(WalkIssue::new(Some(other.clone()), "denied"));
+        mark_walk_issue_reported(&WalkIssue::new(Some(named.clone()), "denied"));
+        // Staged only: nothing is forgotten before the command printed its report.
+        assert_eq!(
+            take_recorded_walk_issues()
+                .into_iter()
+                .filter(|i| i
+                    .path
+                    .as_ref()
+                    .is_some_and(|p| p.starts_with("/nonexistent-walker-test")))
+                .count(),
+            2
+        );
+        record_walk_issue(WalkIssue::new(Some(named.clone()), "denied"));
+        record_walk_issue(WalkIssue::new(Some(other.clone()), "denied"));
+        commit_reported_walk_issues();
+        // Met again by a later walk: still not recorded.
+        record_walk_issue(WalkIssue::new(Some(named.clone()), "denied"));
+        let kept: Vec<Option<PathBuf>> = take_recorded_walk_issues()
+            .into_iter()
+            .map(|i| i.path)
+            .filter(|p| {
+                p.as_ref()
+                    .is_some_and(|p| p.starts_with("/nonexistent-walker-test"))
+            })
+            .collect();
+        assert_eq!(kept, vec![Some(other)]);
     }
 }
