@@ -289,7 +289,8 @@ fn agg13_9_ocaml_halstead_no_difficulty_sentinel() {
 #[test]
 fn agg13_11_ocaml_diff_ml_vs_mli_reports_changes() {
     let d = TempDir::new().expect("tempdir");
-    // 12 let bindings in the .ml, 12 `val` declarations in the .mli.
+    // 12 let bindings in the .ml (plus one the interface does not export) and
+    // 12 `val` declarations in the .mli.
     let names = [
         "read",
         "write",
@@ -310,46 +311,57 @@ fn agg13_11_ocaml_diff_ml_vs_mli_reports_changes() {
         ml.push_str(&format!("let {n} x = x\n"));
         mli.push_str(&format!("val {n} : 'a -> 'a\n"));
     }
+    ml.push_str("let internal x = x\n");
     let ml_path = put(d.path(), "vendor/opam/src/format/opamFile.ml", &ml);
     let mli_path = put(d.path(), "vendor/opam/src/format/opamFile.mli", &mli);
     let report = run_json(&["diff", &ml_path, &mli_path, "--format", "json"]);
     assert_eq!(report["identical"], false);
     let changes = report["changes"].as_array().expect("changes array");
-    // opamFile.ml is ~4061 LOC, opamFile.mli is ~1162 LOC. Pre-fix
-    // we got 4 changes (only top-level let bindings). Post-fix the
-    // diff sees the .mli `val` declarations as functions too, which
-    // produces many more pair/move/delete edits. Demand at least 10
-    // — a numeric threshold that comfortably exceeds the pre-fix
-    // value while remaining stable across small grammar updates.
-    assert!(
-        changes.len() >= 10,
-        "expected >= 10 changes between opamFile.ml and opamFile.mli, got {}",
-        changes.len()
-    );
+    // Exact list (TRDD-EU2KD3SR): the old `>= 10` passed without the fix, because the
+    // 12 changes were the 12 `let`s reported as deleted. Each `val` pairs with the
+    // `let` of its name (one update each); only the unexported `let` is a delete.
+    let of_type = |t: &str| -> Vec<&str> {
+        changes
+            .iter()
+            .filter(|c| c["change_type"].as_str() == Some(t))
+            .filter_map(|c| c["name"].as_str())
+            .collect()
+    };
+    let mut updated = of_type("update");
+    updated.sort_unstable();
+    let mut expected = names.to_vec();
+    expected.sort_unstable();
+    assert_eq!(updated, expected, "report: {report}");
+    assert_eq!(of_type("delete"), ["internal"], "report: {report}");
+    assert!(of_type("insert").is_empty(), "report: {report}");
+    assert_eq!(changes.len(), 13, "report: {report}");
+    assert!(report["fallback_granularity"].is_null(), "report: {report}");
 }
 
 /// The claim of AGG13-11 in its own words: `.mli` declarations pair against
 /// `.ml` `let` bindings. A `val read` and a `let read` are the same function,
 /// so the diff must not report `read` as deleted.
 #[test]
-#[ignore = "product bug: `tldr diff a.ml a.mli` reports every .ml let as `delete` (and tokenises the .mli: inserts for `val`, `:`, `->`, `string`) instead of pairing `val read` with `let read`"]
 fn agg13_11_ocaml_diff_ml_vs_mli_pairs_declarations_with_bindings() {
     let d = TempDir::new().expect("tempdir");
     let ml = put(d.path(), "one.ml", "let read path = path\n");
     let mli = put(d.path(), "one.mli", "val read : string -> string\n");
     let report = run_json(&["diff", &ml, &mli, "--format", "json"]);
-    let deleted: Vec<&str> = report["changes"]
+    let rows: Vec<String> = report["changes"]
         .as_array()
         .expect("changes array")
         .iter()
-        .filter(|c| c["change_type"].as_str() == Some("delete"))
-        .filter_map(|c| c["name"].as_str())
+        .map(|c| {
+            format!(
+                "{}:{}",
+                c["change_type"].as_str().unwrap_or("?"),
+                c["name"].as_str().unwrap_or("?")
+            )
+        })
         .collect();
-    assert!(
-        !deleted.contains(&"read"),
-        "`val read` in the .mli must pair with `let read` in the .ml, got deletes {:?}; report: {report}",
-        deleted
-    );
+    // The pair is one update of `read`: never a delete of `read`, never token rows.
+    assert_eq!(rows, ["update:read"], "report: {report}");
+    assert!(report["fallback_granularity"].is_null(), "report: {report}");
 }
 
 // =============================================================================

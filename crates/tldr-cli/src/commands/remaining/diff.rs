@@ -188,6 +188,9 @@ struct ExtractedNode {
     params: String,
     /// Whether this is a method (inside a class)
     is_method: bool,
+    /// Namespace of an OCaml declaration (value, type, module, ...): nodes pair only within
+    /// one namespace. 0 for every other language (TRDD-EU2KD3SR).
+    ns: u8,
 }
 
 impl ExtractedNode {
@@ -211,6 +214,7 @@ impl ExtractedNode {
             normalized_body: normalized,
             params: String::new(),
             is_method: false,
+            ns: 0,
         }
     }
 
@@ -906,16 +910,27 @@ impl DiffArgs {
             RemainingError::parse_error(&self.file_a, format!("Unsupported language: .{}", ext))
         })?;
 
+        // OCaml interface (TRDD-EU2KD3SR): the pair is compared declaration by
+        // declaration; see `run_ocaml_declaration_diff`.
+        if is_ocaml_interface_pair(lang, &self.file_a, &self.file_b) {
+            return run_ocaml_declaration_diff(
+                &self.file_a,
+                &self.file_b,
+                self.semantic_only,
+                self.granularity,
+            );
+        }
+
         // Read file contents
         let source_a = fs::read_to_string(&self.file_a)?;
         let source_b = fs::read_to_string(&self.file_b)?;
 
         // Parse both files using language-aware parser
         let pool = ParserPool::new();
-        let tree_a = pool.parse(&source_a, lang).map_err(|e| {
+        let tree_a = parse_for_diff(&pool, &source_a, lang, &self.file_a).map_err(|e| {
             RemainingError::parse_error(&self.file_a, format!("Failed to parse file: {}", e))
         })?;
-        let tree_b = pool.parse(&source_b, lang).map_err(|e| {
+        let tree_b = parse_for_diff(&pool, &source_b, lang, &self.file_b).map_err(|e| {
             RemainingError::parse_error(&self.file_b, format!("Failed to parse file: {}", e))
         })?;
 
@@ -1001,10 +1016,10 @@ impl DiffArgs {
 
         // Parse both files using existing tree-sitter infrastructure
         let pool = ParserPool::new();
-        let lhs_tree = pool.parse(&lhs_src, lang).map_err(|e| {
+        let lhs_tree = parse_for_diff(&pool, &lhs_src, lang, &self.file_a).map_err(|e| {
             RemainingError::parse_error(&self.file_a, format!("Failed to parse file: {}", e))
         })?;
-        let rhs_tree = pool.parse(&rhs_src, lang).map_err(|e| {
+        let rhs_tree = parse_for_diff(&pool, &rhs_src, lang, &self.file_b).map_err(|e| {
             RemainingError::parse_error(&self.file_b, format!("Failed to parse file: {}", e))
         })?;
 
@@ -1103,10 +1118,10 @@ impl DiffArgs {
 
         // Parse both files using existing tree-sitter infrastructure
         let pool = ParserPool::new();
-        let lhs_tree = pool.parse(&lhs_src, lang).map_err(|e| {
+        let lhs_tree = parse_for_diff(&pool, &lhs_src, lang, &self.file_a).map_err(|e| {
             RemainingError::parse_error(&self.file_a, format!("Failed to parse file: {}", e))
         })?;
-        let rhs_tree = pool.parse(&rhs_src, lang).map_err(|e| {
+        let rhs_tree = parse_for_diff(&pool, &rhs_src, lang, &self.file_b).map_err(|e| {
             RemainingError::parse_error(&self.file_b, format!("Failed to parse file: {}", e))
         })?;
 
@@ -1435,6 +1450,409 @@ fn extract_ocaml_value_spec(node: Node, source: &[u8]) -> Option<ExtractedNode> 
     ))
 }
 
+// =============================================================================
+// OCaml interface files (TRDD-EU2KD3SR)
+// =============================================================================
+
+// An OCaml value, type, module, module type and exception of one name are five
+// different things; `detect_changes_with` pairs only nodes of the same namespace
+// (namespace 0 is every other language: one namespace).
+const OCAML_NS_VALUE: u8 = 1;
+const OCAML_NS_TYPE: u8 = 2;
+const OCAML_NS_MODULE: u8 = 3;
+const OCAML_NS_MODULE_TYPE: u8 = 4;
+const OCAML_NS_EXCEPTION: u8 = 5;
+const OCAML_NS_CLASS: u8 = 6;
+const OCAML_NS_DIRECTIVE: u8 = 7;
+
+/// True for an OCaml interface file (`.mli`).
+fn is_ocaml_interface_path(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| e.eq_ignore_ascii_case("mli"))
+}
+
+/// True when a diff compares OCaml files and at least one is an interface: the pair is
+/// then compared declaration by declaration (`run_ocaml_declaration_diff`).
+fn is_ocaml_interface_pair(lang: Language, file_a: &Path, file_b: &Path) -> bool {
+    lang == Language::Ocaml && (is_ocaml_interface_path(file_a) || is_ocaml_interface_path(file_b))
+}
+
+/// Parse `source` for a diff. An OCaml `.mli` has its own grammar: with the
+/// implementation grammar `val` is not an item, so the file came out as error nodes and
+/// token rows (TRDD-EU2KD3SR). Every other file goes through the parser pool as before.
+fn parse_for_diff(
+    pool: &ParserPool,
+    source: &str,
+    lang: Language,
+    path: &Path,
+) -> Result<tree_sitter::Tree, String> {
+    if lang == Language::Ocaml && is_ocaml_interface_path(path) {
+        let mut parser = tree_sitter::Parser::new();
+        parser
+            .set_language(&tree_sitter_ocaml::LANGUAGE_OCAML_INTERFACE.into())
+            .map_err(|e| e.to_string())?;
+        return parser
+            .parse(source, None)
+            .ok_or_else(|| "the OCaml interface parser returned no tree".to_string());
+    }
+    pool.parse(source, lang).map_err(|e| e.to_string())
+}
+
+fn ocaml_text(source: &[u8], start: usize, end: usize) -> String {
+    String::from_utf8_lossy(&source[start..end]).into_owned()
+}
+
+fn ocaml_child<'a>(node: Node<'a>, kinds: &[&str]) -> Option<Node<'a>> {
+    let mut cursor = node.walk();
+    let found = node
+        .children(&mut cursor)
+        .find(|child| kinds.contains(&child.kind()));
+    found
+}
+
+fn ocaml_qualified(prefix: &str, name: &str) -> String {
+    if prefix.is_empty() {
+        name.to_string()
+    } else {
+        format!("{prefix}.{name}")
+    }
+}
+
+fn collect_ocaml_comment_cuts(node: Node, cuts: &mut Vec<(usize, usize, &'static str)>) {
+    let mut cursor = node.walk();
+    for child in node.children(&mut cursor) {
+        if child.kind() == "comment" {
+            cuts.push((child.start_byte(), child.end_byte(), " "));
+        } else {
+            collect_ocaml_comment_cuts(child, cuts);
+        }
+    }
+}
+
+/// Text of `node` for comparison: comments dropped, whitespace collapsed, and each
+/// `(start, end, replacement)` range of `cuts` replaced. The declaration's own name is
+/// cut to `_`, so a declaration renamed with its shape unchanged compares equal to the
+/// original (the rename pass) and the name is compared on its own.
+fn ocaml_compare_text(
+    node: Node,
+    source: &[u8],
+    mut cuts: Vec<(usize, usize, &'static str)>,
+) -> String {
+    collect_ocaml_comment_cuts(node, &mut cuts);
+    cuts.sort_by_key(|cut| (cut.0, std::cmp::Reverse(cut.1)));
+    let mut out = String::new();
+    let mut pos = node.start_byte();
+    for (start, end, replacement) in cuts {
+        if start < pos {
+            continue; // inside a range already cut
+        }
+        out.push_str(&ocaml_text(source, pos, start));
+        out.push_str(replacement);
+        pos = end;
+    }
+    out.push_str(&ocaml_text(source, pos, node.end_byte()));
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+fn ocaml_decl(
+    name: String,
+    kind: NodeKind,
+    ns: u8,
+    shown: Node,
+    source: &[u8],
+    compare: String,
+) -> ExtractedNode {
+    let mut node = ExtractedNode::new(
+        name,
+        kind,
+        shown.start_position().row as u32 + 1,
+        shown.end_position().row as u32 + 1,
+        shown.start_position().column as u32,
+        ocaml_text(source, shown.start_byte(), shown.end_byte()),
+    );
+    node.normalized_body = compare;
+    node.ns = ns;
+    node
+}
+
+/// A `module` or `module type` declaration, from its `module_binding` or
+/// `module_type_definition` node. The node compares by its header (parameters and a
+/// module type that is not a `sig ... end`), and the declarations inside its `sig` or
+/// `struct` are separate nodes named `M.f`, so `module M : sig ... end` in an `.mli`
+/// pairs with `module M = struct ... end` in the `.ml`.
+fn collect_ocaml_module(
+    holder: Node,
+    is_type: bool,
+    source: &[u8],
+    prefix: &str,
+    out: &mut Vec<ExtractedNode>,
+) {
+    let name_kind = if is_type {
+        "module_type_name"
+    } else {
+        "module_name"
+    };
+    let Some(name_node) = ocaml_child(holder, &[name_kind]) else {
+        return;
+    };
+    let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+    if name == "_" {
+        return;
+    }
+    let qualified = ocaml_qualified(prefix, &name);
+    let keyword = if is_type { "module type" } else { "module" };
+    let mut shown = format!("{keyword} {name}");
+    let mut compare = format!("{keyword} _");
+    let mut pending: Option<&str> = None;
+    let mut bodies = Vec::new();
+    let mut cursor = holder.walk();
+    for child in holder.children(&mut cursor) {
+        match child.kind() {
+            "module" | "type" | "comment" | "attribute" | "item_attribute" => {}
+            ":" | "=" | ":=" => pending = Some(child.kind()),
+            "signature" | "structure" => {
+                pending = None;
+                bodies.push(child);
+            }
+            _ if child.id() == name_node.id() => {}
+            _ => {
+                let text = ocaml_compare_text(child, source, Vec::new());
+                let token = pending.take().unwrap_or("");
+                for part in [&mut shown, &mut compare] {
+                    part.push(' ');
+                    if !token.is_empty() {
+                        part.push_str(token);
+                        part.push(' ');
+                    }
+                    part.push_str(&text);
+                }
+            }
+        }
+    }
+    let mut node = ocaml_decl(
+        qualified.clone(),
+        NodeKind::Class,
+        if is_type {
+            OCAML_NS_MODULE_TYPE
+        } else {
+            OCAML_NS_MODULE
+        },
+        holder,
+        source,
+        compare,
+    );
+    node.body = shown;
+    out.push(node);
+    for body in bodies {
+        collect_ocaml_items(body, source, &qualified, out);
+    }
+}
+
+/// Collect the declarations of an OCaml compilation unit, `struct` or `sig`: `val`,
+/// `let`, `external`, `type`, `exception`, `module` and `module type`, each one node
+/// with its own name (`M.f` inside a module `M`), in source order.
+fn collect_ocaml_items(container: Node, source: &[u8], prefix: &str, out: &mut Vec<ExtractedNode>) {
+    let mut cursor = container.walk();
+    for item in container.children(&mut cursor) {
+        match item.kind() {
+            "value_specification" | "external" => {
+                if let Some(name_node) =
+                    ocaml_child(item, &["value_name", "parenthesized_operator"])
+                {
+                    let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+                    let cuts = vec![(name_node.start_byte(), name_node.end_byte(), "_")];
+                    let compare = ocaml_compare_text(item, source, cuts);
+                    out.push(ocaml_decl(
+                        ocaml_qualified(prefix, &name),
+                        NodeKind::Function,
+                        OCAML_NS_VALUE,
+                        item,
+                        source,
+                        compare,
+                    ));
+                }
+            }
+            "value_definition" => {
+                let mut inner = item.walk();
+                let bindings: Vec<Node> = item
+                    .children(&mut inner)
+                    .filter(|child| child.kind() == "let_binding")
+                    .collect();
+                for binding in &bindings {
+                    // Only a plain name: `let _ = ...`, `let () = ...` and
+                    // `let (a, b) = ...` declare no single name.
+                    let Some(name_node) = binding
+                        .child_by_field_name("pattern")
+                        .filter(|p| matches!(p.kind(), "value_name" | "parenthesized_operator"))
+                    else {
+                        continue;
+                    };
+                    let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+                    if name == "_" {
+                        continue; // `let _ = ...` declares nothing
+                    }
+                    let cuts = vec![(name_node.start_byte(), name_node.end_byte(), "_")];
+                    let compare = ocaml_compare_text(*binding, source, cuts);
+                    let shown = if bindings.len() == 1 { item } else { *binding };
+                    out.push(ocaml_decl(
+                        ocaml_qualified(prefix, &name),
+                        NodeKind::Function,
+                        OCAML_NS_VALUE,
+                        shown,
+                        source,
+                        compare,
+                    ));
+                }
+            }
+            "type_definition" => {
+                let mut inner = item.walk();
+                let bindings: Vec<Node> = item
+                    .children(&mut inner)
+                    .filter(|child| child.kind() == "type_binding")
+                    .collect();
+                for binding in &bindings {
+                    let Some(name_node) = binding.child_by_field_name("name") else {
+                        continue;
+                    };
+                    let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+                    let cuts = vec![(name_node.start_byte(), name_node.end_byte(), "_")];
+                    let compare = ocaml_compare_text(*binding, source, cuts);
+                    let shown = if bindings.len() == 1 { item } else { *binding };
+                    out.push(ocaml_decl(
+                        ocaml_qualified(prefix, &name),
+                        NodeKind::Class,
+                        OCAML_NS_TYPE,
+                        shown,
+                        source,
+                        compare,
+                    ));
+                }
+            }
+            "exception_definition" => {
+                let Some(declaration) = ocaml_child(item, &["constructor_declaration"]) else {
+                    continue;
+                };
+                let Some(name_node) = ocaml_child(declaration, &["constructor_name"]) else {
+                    continue;
+                };
+                let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+                let cuts = vec![(name_node.start_byte(), name_node.end_byte(), "_")];
+                let compare = ocaml_compare_text(declaration, source, cuts);
+                out.push(ocaml_decl(
+                    ocaml_qualified(prefix, &name),
+                    NodeKind::Class,
+                    OCAML_NS_EXCEPTION,
+                    item,
+                    source,
+                    compare,
+                ));
+            }
+            "module_definition" => {
+                let mut inner = item.walk();
+                let bindings: Vec<Node> = item
+                    .children(&mut inner)
+                    .filter(|child| child.kind() == "module_binding")
+                    .collect();
+                for binding in bindings {
+                    collect_ocaml_module(binding, false, source, prefix, out);
+                }
+            }
+            "module_type_definition" => collect_ocaml_module(item, true, source, prefix, out),
+            "class_definition" | "class_type_definition" => {
+                let is_type = item.kind() == "class_type_definition";
+                let (binding_kind, name_kind) = if is_type {
+                    ("class_type_binding", "class_type_name")
+                } else {
+                    ("class_binding", "class_name")
+                };
+                let mut inner = item.walk();
+                let bindings: Vec<Node> = item
+                    .children(&mut inner)
+                    .filter(|child| child.kind() == binding_kind)
+                    .collect();
+                for binding in &bindings {
+                    let Some(name_node) = ocaml_child(*binding, &[name_kind]) else {
+                        continue;
+                    };
+                    let name = ocaml_text(source, name_node.start_byte(), name_node.end_byte());
+                    let cuts = vec![(name_node.start_byte(), name_node.end_byte(), "_")];
+                    let compare = ocaml_compare_text(*binding, source, cuts);
+                    let shown = if bindings.len() == 1 { item } else { *binding };
+                    out.push(ocaml_decl(
+                        ocaml_qualified(prefix, &name),
+                        NodeKind::Class,
+                        OCAML_NS_CLASS,
+                        shown,
+                        source,
+                        compare,
+                    ));
+                }
+            }
+            // `include` and `open` have no name: the whole text, comments and spacing
+            // aside, is the name, so a changed one is a delete plus an insert.
+            "include_module" | "include_module_type" | "open_module" => {
+                let text = ocaml_compare_text(item, source, Vec::new());
+                out.push(ocaml_decl(
+                    ocaml_qualified(prefix, &text),
+                    NodeKind::Class,
+                    OCAML_NS_DIRECTIVE,
+                    item,
+                    source,
+                    text.clone(),
+                ));
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Declarations of an OCaml file, for a diff in which one side is an `.mli`.
+fn extract_ocaml_declarations(root: Node, source: &[u8]) -> Vec<ExtractedNode> {
+    let mut nodes = Vec::new();
+    collect_ocaml_items(root, source, "", &mut nodes);
+    nodes
+}
+
+/// Diff of two OCaml files, at least one an `.mli` (TRDD-EU2KD3SR): declaration against
+/// declaration, by name. A `val` pairs with the `let` of its name. The two texts always
+/// differ (a signature against a body), so such a pair is one `update`: never a delete
+/// or an insert, and never silent, since an empty list for differing bytes would fall
+/// back to token rows. A `let` with no `val` is a `delete`, a `val` with no `let` an
+/// `insert`. A `move` means the relative order changed, not that a line shifted.
+fn run_ocaml_declaration_diff(
+    file_a: &Path,
+    file_b: &Path,
+    semantic_only: bool,
+    granularity: DiffGranularity,
+) -> Result<DiffReport> {
+    let source_a = fs::read_to_string(file_a)?;
+    let source_b = fs::read_to_string(file_b)?;
+    let pool = ParserPool::new();
+    let tree_a = parse_for_diff(&pool, &source_a, Language::Ocaml, file_a)
+        .map_err(|e| RemainingError::parse_error(file_a, format!("Failed to parse file: {}", e)))?;
+    let tree_b = parse_for_diff(&pool, &source_b, Language::Ocaml, file_b)
+        .map_err(|e| RemainingError::parse_error(file_b, format!("Failed to parse file: {}", e)))?;
+    let nodes_a = extract_ocaml_declarations(tree_a.root_node(), source_a.as_bytes());
+    let nodes_b = extract_ocaml_declarations(tree_b.root_node(), source_b.as_bytes());
+    let changes = detect_changes_with(&nodes_a, &nodes_b, file_a, file_b, semantic_only, true);
+    let summary = summarize_changes(&changes);
+    Ok(DiffReport {
+        file_a: file_a.display().to_string(),
+        file_b: file_b.display().to_string(),
+        identical: changes.is_empty(),
+        changes,
+        summary: Some(summary),
+        granularity,
+        fallback_granularity: None,
+        file_changes: None,
+        module_changes: None,
+        import_graph_summary: None,
+        arch_changes: None,
+        arch_summary: None,
+    })
+}
+
 fn extract_function_node(
     node: Node,
     source: &[u8],
@@ -1547,8 +1965,23 @@ fn detect_changes(
     file_b: &Path,
     semantic_only: bool,
 ) -> Vec<ASTChange> {
-    let mut changes = Vec::new();
+    detect_changes_with(nodes_a, nodes_b, file_a, file_b, semantic_only, false)
+}
 
+/// `detect_changes`, with one choice: how a `Move` is decided. By default a node whose
+/// line differs is a move (a function added above shifts every function below it).
+/// With `moves_by_order` a move is a change of the relative order of the paired nodes,
+/// so a removed declaration is one delete and not one delete plus a move for each
+/// declaration below it (the OCaml interface diff, TRDD-EU2KD3SR).
+fn detect_changes_with(
+    nodes_a: &[ExtractedNode],
+    nodes_b: &[ExtractedNode],
+    file_a: &Path,
+    file_b: &Path,
+    semantic_only: bool,
+    moves_by_order: bool,
+) -> Vec<ASTChange> {
+    let mut changes = Vec::new();
     // real-repo-fixes-v1 (P9.BUG-R8): build a multi-value index keyed by
     // node name so overloads (`@overload def locate_app(...)` × N) and
     // duplicate-named methods across classes (`__init__` in flask's
@@ -1565,6 +1998,28 @@ fn detect_changes(
     // Track which nodes have been matched
     let mut matched_a: Vec<bool> = vec![false; nodes_a.len()];
     let mut matched_b: Vec<bool> = vec![false; nodes_b.len()];
+    // Every pair of the first pass, as (index in A, index in B), in the order of A.
+    let mut pairs: Vec<(usize, usize)> = Vec::new();
+    let move_change = |node_a: &ExtractedNode, node_b: &ExtractedNode| ASTChange {
+        change_type: ChangeType::Move,
+        node_kind: node_a.kind,
+        name: Some(node_a.name.clone()),
+        old_location: Some(Location::with_column(
+            file_a.display().to_string(),
+            node_a.line,
+            node_a.column,
+        )),
+        new_location: Some(Location::with_column(
+            file_b.display().to_string(),
+            node_b.line,
+            node_b.column,
+        )),
+        old_text: None,
+        new_text: None,
+        similarity: Some(1.0),
+        children: None,
+        base_changes: None,
+    };
 
     // First pass: exact name matches with stable best-of pairing.
     //
@@ -1584,7 +2039,7 @@ fn detect_changes(
         let chosen = candidates
             .iter()
             .copied()
-            .filter(|&j| !matched_b[j])
+            .filter(|&j| !matched_b[j] && nodes_b[j].ns == node_a.ns)
             .min_by_key(|&j| {
                 let n_b = &nodes_b[j];
                 // Lower is better. Priority order: same kind, then exact
@@ -1601,6 +2056,7 @@ fn detect_changes(
         if let Some(j) = chosen {
             matched_a[i] = true;
             matched_b[j] = true;
+            pairs.push((i, j));
             let node_b = &nodes_b[j];
 
             // Check if body changed
@@ -1629,28 +2085,21 @@ fn detect_changes(
                     children: None,
                     base_changes: None,
                 });
-            } else if node_a.line != node_b.line && !semantic_only {
+            } else if !moves_by_order && node_a.line != node_b.line && !semantic_only {
                 // Same content but moved - only report if not semantic_only
-                changes.push(ASTChange {
-                    change_type: ChangeType::Move,
-                    node_kind: node_a.kind,
-                    name: Some(node_a.name.clone()),
-                    old_location: Some(Location::with_column(
-                        file_a.display().to_string(),
-                        node_a.line,
-                        node_a.column,
-                    )),
-                    new_location: Some(Location::with_column(
-                        file_b.display().to_string(),
-                        node_b.line,
-                        node_b.column,
-                    )),
-                    old_text: None,
-                    new_text: None,
-                    similarity: Some(1.0),
-                    children: None,
-                    base_changes: None,
-                });
+                changes.push(move_change(node_a, node_b));
+            }
+        }
+    }
+
+    if moves_by_order && !semantic_only {
+        // `pairs` follows the order of A. A pair outside one longest run that is in the
+        // same order in B changed its place; one with changed text is already an update.
+        let order_in_b: Vec<usize> = pairs.iter().map(|&(_, j)| j).collect();
+        let stays = longest_increasing_run(&order_in_b);
+        for (k, &(i, j)) in pairs.iter().enumerate() {
+            if !stays[k] && nodes_a[i].normalized_body == nodes_b[j].normalized_body {
+                changes.push(move_change(&nodes_a[i], &nodes_b[j]));
             }
         }
     }
@@ -1677,7 +2126,7 @@ fn detect_changes(
             if used_b[j] {
                 continue;
             }
-            if node_a.kind != node_b.kind {
+            if node_a.kind != node_b.kind || node_a.ns != node_b.ns {
                 continue;
             }
 
@@ -1776,6 +2225,32 @@ fn detect_changes(
     });
 
     changes
+}
+
+/// Marks the members of one longest strictly increasing run of `values` (`true` for a
+/// member). For the positions in B of the pairs of `detect_changes_with` taken in the
+/// order of A, the members are the pairs that kept their relative order.
+fn longest_increasing_run(values: &[usize]) -> Vec<bool> {
+    let mut tails: Vec<usize> = Vec::new(); // tails[len - 1]: index of the smallest end of a run of that length
+    let mut previous: Vec<Option<usize>> = vec![None; values.len()];
+    for (k, &value) in values.iter().enumerate() {
+        let len = tails.partition_point(|&t| values[t] < value);
+        if len > 0 {
+            previous[k] = Some(tails[len - 1]);
+        }
+        if len == tails.len() {
+            tails.push(k);
+        } else {
+            tails[len] = k;
+        }
+    }
+    let mut member = vec![false; values.len()];
+    let mut cursor = tails.last().copied();
+    while let Some(k) = cursor {
+        member[k] = true;
+        cursor = previous[k];
+    }
+    member
 }
 
 // =============================================================================
@@ -2710,16 +3185,27 @@ impl DiffArgs {
             RemainingError::parse_error(&self.file_a, format!("Unsupported language: .{}", ext))
         })?;
 
+        // OCaml interface (TRDD-EU2KD3SR): declarations have no statements; see
+        // `run_ocaml_declaration_diff`.
+        if is_ocaml_interface_pair(lang, &self.file_a, &self.file_b) {
+            return run_ocaml_declaration_diff(
+                &self.file_a,
+                &self.file_b,
+                self.semantic_only,
+                self.granularity,
+            );
+        }
+
         // Read file contents
         let source_a = fs::read_to_string(&self.file_a)?;
         let source_b = fs::read_to_string(&self.file_b)?;
 
         // Parse both files
         let pool = ParserPool::new();
-        let tree_a = pool.parse(&source_a, lang).map_err(|e| {
+        let tree_a = parse_for_diff(&pool, &source_a, lang, &self.file_a).map_err(|e| {
             RemainingError::parse_error(&self.file_a, format!("Failed to parse: {}", e))
         })?;
-        let tree_b = pool.parse(&source_b, lang).map_err(|e| {
+        let tree_b = parse_for_diff(&pool, &source_b, lang, &self.file_b).map_err(|e| {
             RemainingError::parse_error(&self.file_b, format!("Failed to parse: {}", e))
         })?;
 
@@ -3072,17 +3558,23 @@ pub fn run_class_diff(file_a: &Path, file_b: &Path, semantic_only: bool) -> Resu
         RemainingError::parse_error(file_a, format!("Unsupported language: .{}", ext))
     })?;
 
+    // OCaml interface (TRDD-EU2KD3SR): declarations, not classes; see
+    // `run_ocaml_declaration_diff`.
+    if is_ocaml_interface_pair(lang, file_a, file_b) {
+        let report =
+            run_ocaml_declaration_diff(file_a, file_b, semantic_only, DiffGranularity::Class)?;
+        return Ok(finalize_file_report(report, file_a, file_b, semantic_only));
+    }
+
     // Read file contents
     let source_a = fs::read_to_string(file_a)?;
     let source_b = fs::read_to_string(file_b)?;
 
     // Parse both files
     let pool = ParserPool::new();
-    let tree_a = pool
-        .parse(&source_a, lang)
+    let tree_a = parse_for_diff(&pool, &source_a, lang, file_a)
         .map_err(|e| RemainingError::parse_error(file_a, format!("Failed to parse file: {}", e)))?;
-    let tree_b = pool
-        .parse(&source_b, lang)
+    let tree_b = parse_for_diff(&pool, &source_b, lang, file_b)
         .map_err(|e| RemainingError::parse_error(file_b, format!("Failed to parse file: {}", e)))?;
 
     // Extract class information from both files
@@ -4512,7 +5004,7 @@ fn compute_structural_fingerprint(path: &Path) -> Result<(u64, Vec<String>)> {
 
     let source = fs::read_to_string(path)?;
     let pool = ParserPool::new();
-    let tree = match pool.parse(&source, lang) {
+    let tree = match parse_for_diff(&pool, &source, lang, path) {
         Ok(t) => t,
         Err(_) => {
             // Parse failure: hash raw content

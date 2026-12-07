@@ -996,6 +996,17 @@
   empty for the defs inside a `defmodule`. A C# nested type and an Elixir nested module are
   now classes of their own (a C# record keeps its methods in `functions`). `health` counts change to
   match. `structure` output is unchanged.
+- **`tldr diff` compares OCaml interface files declaration by declaration** (diff-ocaml-interface-v1,
+  TRDD-EU2KD3SR). An `.mli` was parsed with the implementation grammar, so `a.ml` against `a.mli`
+  reported every `let` as deleted, and two `.mli` files gave token rows. An `.mli` is now parsed with
+  the interface grammar and compared by declaration (`val`, `external`, `type`, `exception`, `module`,
+  `module type`, `class`, `include`, `open`; names inside a module are qualified `M.f`). A `val`
+  pairs with the `let` of its name and is one `update`, never a delete; a `let` without a `val` is a
+  delete and a `val` without a `let` an insert. A removed declaration is one `delete`, an added one
+  one `insert`, and a removal no longer moves the declarations below it. This applies to the
+  function, statement and class granularities; the token, expression and directory granularities
+  now parse `.mli` with the right grammar. C headers against C sources and `.d.ts` files still give
+  plain inserts or token rows, and `.pyi` is not supported.
 - **Wrong or missing answers in several languages** (exposed-bugs-v1, TRDD-1VQ21MO3).
   - `tldr reaching-defs` no longer calls a field such as `this.owners` uninitialized (Java, Kotlin,
     Python).
