@@ -180,7 +180,11 @@ lazy_static::lazy_static! {
         // Password in config
         SecretPattern {
             name: "Password",
-            pattern: Regex::new(r#"(?i)(password|passwd|pwd)\s*[:=]\s*['"](?P<v>[^'"]{4,})['"]"#).unwrap(),
+            // `pass` counts only after a separator (`DB_PASS`, `default_pass`), never
+            // alone or inside `bypass`, `compass` or `dbPass`: a bare `pass: 'Pass'` is a
+            // test verdict (4 of the 5 findings this widening first added on 21 real
+            // trees). Native files (`.env` ...) still take a bare `PASS` (TRDD-24VWBPHO).
+            pattern: Regex::new(r#"(?i)(password|passwd|pass[_-]?phrase|pwd|[a-z0-9][_-]pass)\s*[:=]\s*['"](?P<v>[^'"]{4,})['"]"#).unwrap(),
             severity: Severity::High,
             description: "Hardcoded password detected",
         },
@@ -610,31 +614,40 @@ fn scan_content(
 
         // Check each pattern
         for pattern in SECRET_PATTERNS.iter() {
-            let Some(caps) = pattern.pattern.captures(line) else {
-                continue;
-            };
-            let Some(mat) = caps.get(0) else {
+            let all: Vec<_> = pattern.pattern.captures_iter(line).collect();
+            let Some(first) = all.first().and_then(|c| c.get(0)) else {
                 continue;
             };
             if pattern.name == "Private Key" {
                 // The header is not secret; a key body after it on the same
                 // line (a key in a one-line JSON string) is.
-                if !line[mat.end()..].trim().is_empty() {
-                    spans.push((mat.end(), line.trim_end().len()));
+                if !line[first.end()..].trim().is_empty() {
+                    spans.push((first.end(), line.trim_end().len()));
                 }
             } else {
                 // The value group when the pattern has one, else the match. Every
-                // match of the line is masked, although only the first can be a
-                // finding: a line shown for another finding must not carry it.
-                spans.extend(pattern.pattern.captures_iter(line).filter_map(|c| {
+                // match of the line is masked, so a line shown for another finding
+                // never carries it.
+                spans.extend(all.iter().filter_map(|c| {
                     let secret = c.name("v").or_else(|| c.get(0))?;
                     Some((secret.start(), secret.end()))
                 }));
             }
-            // Skip placeholder/example values for generic patterns
-            if is_placeholder_pattern_match(line, pattern.name) {
+            // The finding is the first match whose OWN value is not a placeholder
+            // (TRDD-24VWBPHO): a real password after a placeholder of the same kind
+            // on one line must still be reported. Each match is judged from its own
+            // start, so the placeholder check reads its own assignment and not the
+            // first one of the line. Still one finding per pattern per line.
+            let Some(caps) = all.iter().find(|c| {
+                c.get(0).is_some_and(|m| {
+                    !is_placeholder_pattern_match(&line[m.start()..], pattern.name)
+                })
+            }) else {
                 continue;
-            }
+            };
+            let Some(mat) = caps.get(0) else {
+                continue;
+            };
             drafts.push(Draft {
                 column: mat.start(),
                 pattern: pattern.name,
@@ -973,8 +986,11 @@ enum NativeForm {
     Dotenv,
     /// `.sh`, `.bash`, `.zsh`: only `export NAME=value` lines.
     ShellScript,
-    /// `.ini`, `.properties`, `.conf`, `.cfg`, `.pypirc`, `.aws/credentials`: `name = value`.
+    /// `.ini`, `.properties`, `.conf`, `.cfg`: `name = value`; a `$word` value is a variable.
     Ini,
+    /// `.pypirc`, `.aws/credentials`, `.aws/config`: `name = value`, read with no
+    /// interpolation, so a `$word` value is a literal password.
+    IniLiteral,
     /// `.npmrc`: `//host/:_authToken=value`, `_auth=value`.
     Npmrc,
     /// `.netrc`, `_netrc`: `password value`.
@@ -989,12 +1005,19 @@ enum NativeForm {
 
 impl NativeForm {
     /// Whether the unquoted value at `start..end` of `line` is computed, so it is not a
-    /// secret. Nothing is expanded inside single quotes, nor in the three forms that
-    /// hold only literal passwords.
+    /// secret. Nothing is expanded inside single quotes, nor in the five forms that hold
+    /// only literal passwords: `.netrc`, `.pgpass`, `.git-credentials`, and the two ini
+    /// files read with no interpolation, `.pypirc` and `.aws/credentials` (`IniLiteral`).
+    /// A `$word` value there is a password, not a variable. `${NAME}` and `%(name)s`
+    /// stay quiet in every form (`VALUE_REFERENCE`, `is_placeholder_value`): they are
+    /// template markers, not literal passwords.
     fn computes(self, line: &str, start: usize, end: usize) -> bool {
         !matches!(
             self,
-            NativeForm::Netrc | NativeForm::Pgpass | NativeForm::GitCredentials
+            NativeForm::Netrc
+                | NativeForm::Pgpass
+                | NativeForm::GitCredentials
+                | NativeForm::IniLiteral
         ) && !line[..start].ends_with('\'')
             && COMPUTED_VALUE.is_match(&line[start..end])
     }
@@ -1040,7 +1063,7 @@ fn native_form(path: &Path) -> Option<NativeForm> {
     match name.as_str() {
         ".npmrc" => return Some(NativeForm::Npmrc),
         ".netrc" | "_netrc" => return Some(NativeForm::Netrc),
-        ".pypirc" => return Some(NativeForm::Ini),
+        ".pypirc" => return Some(NativeForm::IniLiteral),
         ".pgpass" => return Some(NativeForm::Pgpass),
         ".git-credentials" => return Some(NativeForm::GitCredentials),
         ".env" | ".envrc" => return Some(NativeForm::Dotenv),
@@ -1058,7 +1081,7 @@ fn native_form(path: &Path) -> Option<NativeForm> {
             .and_then(|p| p.file_name())
             .is_some_and(|d| d == ".aws")
     {
-        return Some(NativeForm::Ini);
+        return Some(NativeForm::IniLiteral);
     }
     match ext {
         Some("ini" | "properties" | "conf" | "cfg") => Some(NativeForm::Ini),
@@ -1068,8 +1091,10 @@ fn native_form(path: &Path) -> Option<NativeForm> {
 }
 
 /// Which pattern a variable name stands for, by what the name ENDS with:
-/// `DB_PASSWORD`, `API_KEY`, `SECRET_KEY`, `GITHUB_TOKEN` are credentials,
-/// `TOKEN_TTL`, `PASSWORD_MIN_LENGTH`, `TOKEN_URL`, `SECRET_FILE` are not.
+/// `DB_PASSWORD`, `DB_PASS`, `SSH_PASSPHRASE`, `API_KEY`, `SECRET_KEY`,
+/// `GITHUB_TOKEN` are credentials, `TOKEN_TTL`, `PASSWORD_MIN_LENGTH`, `TOKEN_URL`,
+/// `SECRET_FILE`, `BYPASS`, `COMPASS` are not (`pass` counts only as a whole word:
+/// alone or after a separator).
 /// `npm` adds the `.npmrc` `_auth` key.
 fn classify_secret_name(name: &str, npm: bool) -> Option<&'static str> {
     let n = name.trim().to_ascii_lowercase();
@@ -1077,7 +1102,18 @@ fn classify_secret_name(name: &str, npm: bool) -> Option<&'static str> {
     if ends(&["aws_secret_access_key", "aws-secret-access-key"]) {
         return Some("AWS Secret Key");
     }
-    if ends(&["password", "passwd", "pwd"]) {
+    // TRDD-24VWBPHO: `pass` and `passphrase` names. A bare `ends_with("pass")` would
+    // take `BYPASS` and `COMPASS`.
+    if ends(&[
+        "password",
+        "passwd",
+        "pwd",
+        "passphrase",
+        "pass_phrase",
+        "pass-phrase",
+    ]) || n == "pass"
+        || ends(&["_pass", "-pass", ".pass"])
+    {
         return Some("Password");
     }
     if ends(&["api_key", "api-key", "api.key", "apikey"]) {
@@ -1304,7 +1340,7 @@ fn native_hits(form: NativeForm, line: &str) -> Vec<NativeHit> {
                 hits.extend(kv_hit(line, &body[..eq], rest_off, true, false));
             }
         }
-        NativeForm::Ini | NativeForm::Npmrc => {
+        NativeForm::Ini | NativeForm::IniLiteral | NativeForm::Npmrc => {
             let npm = form == NativeForm::Npmrc;
             let sep = if npm { t.find('=') } else { t.find([':', '=']) };
             if let Some(i) = sep {

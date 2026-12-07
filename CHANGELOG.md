@@ -821,6 +821,30 @@
 
 ### Fixed
 
+- **The secrets scan finds more passwords and judges each value on its own**
+  (secrets-gaps-v1, TRDD-24VWBPHO, `crates/tldr-core/src/security/secrets.rs`,
+  `crates/tldr-core/tests/secrets_gaps_v1.rs`).
+  - In `.pypirc`, `.aws/credentials` and `.aws/config` a value made only of `$` words is now
+    reported: nothing expands it there. `.ini`, `.conf`, `.cfg` and `.properties` still treat
+    `$word` as a variable. `${NAME}` and `%(name)s` stay quiet everywhere.
+  - Names such as `DB_PASS`, `PASS` and `PASSPHRASE` count as passwords, and their value is
+    masked in the line of any other finding. `BYPASS`, `COMPASS` and `PASS_THROUGH` stay quiet.
+    In a native file such as `.env`, a name ending in `_PASS` with a number value
+    (`NUM_PASS=10`) is now reported too.
+  - Behaviour change: the placeholder check now looks at each match on its own. A real
+    password after a placeholder on the same line is reported
+    (`connect(password='changeme', admin_password='...')`), and a placeholder after an
+    unrelated assignment is quiet (`url = "https://h/"; password = 'changeme'`). Both cases
+    are tested. A placeholder word before the match on the same line is not tested.
+  - Not reported in quoted source code: a bare `pass` key, PHP `$pass` and camel-case
+    `dbPass`. A first draft reported them and gave 4 false alarms (`pass: 'Pass'`) in one
+    JavaScript project; the PHP project in that study scanned no files. A follow-up restores
+    `$pass` and `dbPass`.
+  - Evidence: 8 of the 9 new tests fail on the code before this change, and all 9 pass with
+    it (checked on clean copies). On 21 real projects the new scanner gains one finding over
+    the old one, a commented `default_pass: "guest"` (by the worker's study).
+  - Still open: a run of the non-UTF-8 file-name test on Linux.
+
 - **Call-graph and dataflow commands no longer print a different order on each run**
   (stable-callgraph-output-v1, TRDD-YOUSV7MR, `crates/tldr-core/src/types.rs`,
   `analysis/{impact,change_impact,hubs}.rs`, `context/builder.rs`, `dataflow/available.rs`,
