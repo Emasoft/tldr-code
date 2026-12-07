@@ -103,41 +103,39 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// Run `git <args>` in `dir` and fail the test if git exits non-zero.
+    // TRDD-2U7D9PNS: the user's global git hooks plus an unchecked `git commit`
+    // left HEAD missing under load, so a different test failed each run. Hooks
+    // are disabled here and every exit status is asserted.
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        // ubs:ignore - test-only helper: runs git directly with fixed arguments, no shell
+        let out = Command::new("git")
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("git {:?} could not run: {}", args, e));
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// Helper: initialize a git repo with an initial commit in a temp directory.
     fn init_git_repo() -> tempfile::TempDir {
         let tmp = tempfile::TempDir::new().expect("create temp dir");
         let dir = tmp.path();
 
-        Command::new("git")
-            .args(["init"])
-            .current_dir(dir)
-            .output()
-            .expect("git init");
-
-        Command::new("git")
-            .args(["config", "user.email", "test@test.com"])
-            .current_dir(dir)
-            .output()
-            .expect("git config email");
-
-        Command::new("git")
-            .args(["config", "user.name", "Test"])
-            .current_dir(dir)
-            .output()
-            .expect("git config name");
+        git(dir, &["init"]);
+        git(dir, &["config", "user.email", "test@test.com"]);
+        git(dir, &["config", "user.name", "Test"]);
 
         // Create an initial commit so HEAD exists.
         std::fs::write(dir.join("README.md"), "# test\n").expect("write readme");
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
-        Command::new("git")
-            .args(["commit", "-m", "init"])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "init"]);
 
         tmp
     }
@@ -150,16 +148,8 @@ mod tests {
         // Commit a file with known content.
         let original = "fn original() {}\n";
         std::fs::write(dir.join("lib.rs"), original).expect("write lib.rs");
-        Command::new("git")
-            .args(["add", "lib.rs"])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
-        Command::new("git")
-            .args(["commit", "-m", "add lib.rs"])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
+        git(dir, &["add", "lib.rs"]);
+        git(dir, &["commit", "-m", "add lib.rs"]);
 
         // Modify the file (uncommitted).
         std::fs::write(dir.join("lib.rs"), "fn modified() {}\n").expect("overwrite lib.rs");
@@ -204,16 +194,8 @@ mod tests {
         // Commit a file.
         let original = "fn to_delete() {}\n";
         std::fs::write(dir.join("doomed.rs"), original).expect("write doomed.rs");
-        Command::new("git")
-            .args(["add", "doomed.rs"])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
-        Command::new("git")
-            .args(["commit", "-m", "add doomed.rs"])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
+        git(dir, &["add", "doomed.rs"]);
+        git(dir, &["commit", "-m", "add doomed.rs"]);
 
         // Delete the file from the working tree.
         std::fs::remove_file(dir.join("doomed.rs")).expect("delete doomed.rs");

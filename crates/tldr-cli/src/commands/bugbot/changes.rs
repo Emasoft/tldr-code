@@ -235,41 +235,39 @@ mod tests {
     use super::*;
     use tempfile::TempDir;
 
+    /// Run `git <args>` in `dir` and fail the test if git exits non-zero.
+    // TRDD-2U7D9PNS: the user's global git hooks plus an unchecked `git commit`
+    // left HEAD missing under load, so a different test failed each run. Hooks
+    // are disabled here and every exit status is asserted.
+    fn git(dir: &std::path::Path, args: &[&str]) {
+        // ubs:ignore - test-only helper: runs git directly with fixed arguments, no shell
+        let out = Command::new("git")
+            .args(["-c", "core.hooksPath=/dev/null"])
+            .args(args)
+            .current_dir(dir)
+            .output()
+            .unwrap_or_else(|e| panic!("git {:?} could not run: {}", args, e));
+        assert!(
+            out.status.success(),
+            "git {:?} failed: {}",
+            args,
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
     /// Helper: initialize a git repo with an initial commit in a temp directory.
     fn init_git_repo() -> TempDir {
         let tmp = TempDir::new().expect("create temp dir");
         let dir = tmp.path();
 
-        Command::new("git")
-            .args(["init"])
-            .current_dir(dir)
-            .output()
-            .expect("git init");
-
-        Command::new("git")
-            .args(["config", "user.email", "test@test.com"])
-            .current_dir(dir)
-            .output()
-            .expect("git config email");
-
-        Command::new("git")
-            .args(["config", "user.name", "Test"])
-            .current_dir(dir)
-            .output()
-            .expect("git config name");
+        git(dir, &["init"]);
+        git(dir, &["config", "user.email", "test@test.com"]);
+        git(dir, &["config", "user.name", "Test"]);
 
         // Create an initial commit so HEAD exists
         std::fs::write(dir.join("README.md"), "# test\n").expect("write readme");
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
-        Command::new("git")
-            .args(["commit", "-m", "init"])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-m", "init"]);
 
         tmp
     }
@@ -301,11 +299,7 @@ mod tests {
     fn test_detect_changes_base_ref_method() {
         let tmp = init_git_repo();
         // Create a branch named "main" so the base ref is valid
-        Command::new("git")
-            .args(["branch", "main"])
-            .current_dir(tmp.path())
-            .output()
-            .expect("git branch main");
+        git(tmp.path(), &["branch", "main"]);
 
         let result =
             detect_changes(tmp.path(), "main", false, &Language::Python).expect("detect_changes");
@@ -324,11 +318,7 @@ mod tests {
         std::fs::write(dir.join("hello.js"), "console.log('hi')\n").expect("write js");
 
         // Stage them all (so git sees them as changes)
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         // Detect only Rust changes
         let result =
@@ -374,16 +364,8 @@ mod tests {
         // Modify a tracked file (create it first, commit, then modify)
         let rs_file = dir.join("lib.rs");
         std::fs::write(&rs_file, "pub fn old() {}\n").expect("write rs");
-        Command::new("git")
-            .args(["add", "lib.rs"])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
-        Command::new("git")
-            .args(["commit", "-m", "add lib"])
-            .current_dir(dir)
-            .output()
-            .expect("git commit");
+        git(dir, &["add", "lib.rs"]);
+        git(dir, &["commit", "-m", "add lib"]);
 
         // Now modify it without staging
         std::fs::write(&rs_file, "pub fn new_version() {}\n").expect("overwrite rs");
@@ -411,11 +393,7 @@ mod tests {
         // Create only non-Rust files
         std::fs::write(dir.join("app.py"), "x = 1\n").expect("write py");
         std::fs::write(dir.join("app.js"), "var x = 1;\n").expect("write js");
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         let result = detect_changes(dir, "HEAD", true, &Language::Rust).expect("detect_changes");
 
@@ -451,11 +429,7 @@ mod tests {
         std::fs::write(dir.join(".tldrignore"), "corpus/\n").unwrap();
 
         // Stage all files
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         let result = detect_changes(dir, "HEAD", true, &Language::Python).expect("detect_changes");
 
@@ -498,11 +472,7 @@ mod tests {
         // `.tldrignore` lives at the REPO ROOT, not under `project`.
         std::fs::write(dir.join(".tldrignore"), "other/\n").unwrap();
 
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         let project = dir.join("crate");
         let result =
@@ -608,11 +578,7 @@ mod tests {
         if let Some(text) = project_ignore {
             std::fs::write(dir.join("crate/.tldrignore"), text).unwrap();
         }
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         // `project` is the non-canonical spelling (`/var/...` on macOS), the shape
         // that used to panic.
@@ -743,11 +709,7 @@ mod tests {
         std::fs::write(dir.join("crate/gen/out.py"), "x = 1\n").unwrap();
         std::fs::write(dir.join("crate/src/main.py"), "y = 2\n").unwrap();
         std::fs::write(dir.join("crate/.tldrignore"), "/gen/\n").unwrap();
-        Command::new("git")
-            .args(["add", "."])
-            .current_dir(dir)
-            .output()
-            .expect("git add");
+        git(dir, &["add", "."]);
 
         let alias = TempDir::new().expect("alias dir");
         std::os::unix::fs::symlink(dir, alias.path().join("repo")).expect("symlink");
