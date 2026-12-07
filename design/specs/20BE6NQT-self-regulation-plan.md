@@ -94,7 +94,7 @@ The stopped #18 worker left unreviewed edits in `enriched.rs`, `search.rs`, `out
 Owner goal 2026-12-07 (verbatim on TRDD-20BE6NQT): the number of running jobs follows system resources "measured in realtime, audo adjusting regularly to always keep all cores under 50% usage". This section replaces the fixed 7-slot rule above; everything else in G1 stands. Reviewed in two rounds on 2026-12-07.
 
 - **Measured facts it rests on.**
-  - `kern.clockrate` hz = 100, so per-core tick counters advance every 10 ms. Over a window W, one core reads in steps of 1/(100·W): 10% at 100 ms, 1% at 1 s. The 14 cores summed read in steps of 1/(1400·W): 0.3% at 250 ms.
+  - `kern.clockrate` hz = 100, and the per-core counters of `host_processor_info(PROCESSOR_CPU_LOAD_INFO)` were sampled on 2026-12-07 with `scripts_dev/governor-proto/src/bin/ticks.rs`: 99-100 ticks per core in 1 s, 24-25 in 250 ms. So they advance every 10 ms. Over a window W, one core reads in steps of 1/(100·W): 10% at 100 ms, 4% at 250 ms, 1% at 1 s. The 14 cores summed read in steps of 1/(1400·W): 0.3% at 250 ms.
   - 14 logical CPUs here (10 performance, 4 efficiency).
   - Supervised `tldr body main.rs --from 1 --to 200`, duty 0.5, period 20 ms: mean 7.7 ms, max 10.3 ms over 100 runs; plain 4.6 ms mean (hyperfine, not alternating, no cargo or rustc running, other load not measured). Mean overhead +3.1 ms; the max bounds the total. Earlier step 0 figures are p95 with a `tldr --version` child (+21 ms over 50 noisy runs, +4.6 ms over 200), a different statistic.
   - `libc` 0.2.180 (the locked version) declares `host_processor_info` and `PROCESSOR_CPU_LOAD_INFO`: no new crate.
@@ -103,20 +103,22 @@ Owner goal 2026-12-07 (verbatim on TRDD-20BE6NQT): the number of running jobs fo
   - A reader takes a fresh sample and diffs it against the newest stored sample at least 250 ms old (aggregate load) and the newest at least 1 s old (per-core load). It never sleeps when such samples exist.
   - It appends its sample when the newest stored one is at least 250 ms old and it gets `load.lock` without blocking (write temp file, then `rename`).
   - No sample at least 250 ms old: a heavy job takes one synchronous 250 ms sample. A light job does not wait (see light lane) and appends its own sample when it finishes, so the next caller has a baseline.
+  - No sample at least 1 s old: `free(x)` cannot be read to 1%, so the per-core check is skipped and only the aggregate rule decides; it is applied again once a 1 s window exists.
 - **Signals.**
   - `E` (external load, in cores) = aggregate busy cores over the window minus `R` (tldr CPU rate, in cores).
   - `R` = sum of the CPU rates the supervisors write into their slot files (from `getrusage`/`proc_pid_rusage` deltas of their child, refreshed every 500 ms).
   - `T` = threads held by tldr jobs (from the slot files).
   - `free(x)` = cores whose 1 s busy fraction is below x.
-- **Heavy admission** (turnstile holder, at most one new slot per 250 ms tick): admit while `E + 0.5·(T+1) ≤ 0.5·ncpu − 0.5` and `free(0.45) ≥ 1`. Hard ceiling `floor(ncpu/2)` threads.
-  - Example at the ceiling, ncpu = 14, T = 7, one core pegged by another program: E = 1.0, so 1.0 + 3.5 = 4.5 ≤ 6.5. No back-off, and one slot of headroom stays.
+- **Heavy admission** (turnstile holder, at most one new slot per 250 ms tick): admit while `E + 0.5·(T+1) ≤ 0.5·ncpu − 0.5` and `free(0.45) ≥ 1`. Hard ceiling `floor(ncpu/2)` threads, light slots included.
+  - Admission example, ncpu = 14, one core pegged by another program (E = 1.0): at T = 6, 1.0 + 0.5·7 = 4.5 ≤ 6.5, so a seventh thread is admitted; at T = 7 the hard ceiling blocks admission whatever the load.
   - Progress rule: with T = 0 one heavy job is admitted regardless, so tldr never starves.
 - **Heavy back-off.** A supervisor re-samples every 500 ms.
   - When `E + R > 0.5·ncpu`, it multiplies its duty by 0.8, floor 0.1.
   - When `E + R ≤ 0.5·ncpu − 1`, it adds 0.05, cap 0.5.
+  - Back-off example at the ceiling, same machine: T = 7 threads at duty 0.5 give R = 3.5, so E + R = 4.5 ≤ 7. No back-off.
   - The test runs at T = 7 with one externally pegged core and asserts no back-off.
-- **Light lane.** 2 reserved slots, always supervised. Duty stays fixed at 0.5 (no back-off), so a light job keeps the 20 ms contract measured above and never exceeds 50% per thread.
-  - Members: `body` and other line-range reads. `structure`/`extract` of one file stay heavy until the 2 MB measurement in `reports/governor/` is read, because a 2 MB `structure` run takes seconds, not milliseconds.
+- **Light lane.** 2 reserved slots out of the `floor(ncpu/2)` ceiling (so at most 5 heavy threads), always supervised, counted in `T` and `R`. Duty stays fixed at 0.5 (no back-off), so a light job keeps the 20 ms contract measured above and never exceeds 50% per thread.
+  - Members: `body` and other line-range reads. `structure`/`extract` of one file stay heavy: on 2026-12-07 a hyperfine run of `structure` on a 2 MB file (2 warm-up plus 20 runs per command, supervised and plain) had not finished after about 20 minutes and was stopped (synthetic input, one file repeated seven times; machine load average up to 105). So they are not light. A clean measurement sets any size bound later.
 - **Contract wording for the docs.**
   - Each tldr compute thread runs at most 50% of every 20 ms period.
   - Heavy work starts only while external load plus tldr load stays at or below half the machine with half a core of margin.
