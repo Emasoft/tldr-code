@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T12:12:03+0100
+updated: 2026-12-08T12:35:59+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -42,3 +42,4 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 ## Status
 
 - 2026-12-08 S1b committed (early stop before the whole-project parse) without a measured gain: every 22k-tree run timed out under host load 12-136. Tests prove warning text and kept unreadable-file warnings only. Owed: one clean run at a time on an idle host, narrowed vs --no-callgraph vs FULL, CPU and wall; issues 29, 30, 33 stay open until then. Worker report: reports/search-callgraph-s1/20261208_120911+0100-s1b-early-cap.md (local).
+- 2026-12-08 open questions for the clean measurement: (1) after the stop, parse_files_until_cap read-checks every unparsed file (read_source) so unreadable-file warnings do not depend on the stop point; that is a full read of the rest of the tree and its cost is unmeasured, it may erode the gain (alternative: compute M without reading). (2) a plain files-over-cap pre-check was not shown to be insufficient. (3) no test compares the early-stop verdict with the full selection across languages. The c238bac5 CHANGELOG lines were written by the main agent, not the S1b worker (the worker was told not to edit it).
