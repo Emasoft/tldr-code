@@ -1,6 +1,10 @@
 target/
 target-linux/
 target-linux-compat/
+# extra cargo target dirs of parallel/verify builds (never staged; delete after use)
+/target-*/
+# subagent design drafts (owner rule 2026-12-07: design_dev/ is the gitignored twin of design/)
+/design_dev/
 corpus/
 .claude/
 # why: thoughts/ is private scratch, EXCEPT the shipped design docs under
