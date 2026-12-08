@@ -48,6 +48,12 @@ pub struct ToolRegistry {
     /// L1 in-process cache for tool results.
     /// Wrapped in RefCell because the server is single-threaded (blocking stdio loop).
     cache: RefCell<L1Cache>,
+    /// TRDD-H5A8IN11 phase 3c: set by the stdio server (`server::run`) only. With it, a cache
+    /// miss runs the tool as a governed job child instead of in this process. Without it (a
+    /// registry built by `new` for a library caller, a test, or the job child itself) the tool
+    /// runs in-process: the job child must compute, and a test binary has no job entry.
+    #[cfg(unix)]
+    governor: Option<crate::job::Governor>,
 }
 
 impl ToolRegistry {
@@ -59,6 +65,8 @@ impl ToolRegistry {
                 Duration::from_secs(DEFAULT_CACHE_TTL_SECS),
                 DEFAULT_CACHE_MAX_ENTRIES,
             )),
+            #[cfg(unix)]
+            governor: None,
         };
 
         // Register all tools
@@ -71,6 +79,13 @@ impl ToolRegistry {
         registry.register_composite_tools();
 
         registry
+    }
+
+    /// Run every cache miss of [`ToolRegistry::call_tool`] as a governed job (TRDD-H5A8IN11
+    /// phase 3c). The executable that runs this registry must call `job::run_if_job` first.
+    #[cfg(unix)]
+    pub fn set_governor(&mut self, governor: crate::job::Governor) {
+        self.governor = Some(governor);
     }
 
     /// Register a tool
@@ -117,6 +132,29 @@ impl ToolRegistry {
             key
         };
 
+        // TRDD-H5A8IN11 phase 3c: in the stdio server a miss of a known tool runs as a governed
+        // job child (queue, slot, duty cycle) and never in this process; a hit (above) and an
+        // unknown tool name take no slot. The job runs `call_tool_uncached` itself, so the
+        // walk issues and the panic guard stay the same.
+        #[cfg(unix)]
+        let result = match &self.governor {
+            Some(governor) if self.tools.contains_key(name) => governor.call(name, &arguments),
+            _ => self.call_tool_uncached(name, arguments),
+        };
+        #[cfg(not(unix))]
+        let result = self.call_tool_uncached(name, arguments);
+
+        // Cache successful results only (errors should be retryable; a busy answer is an error)
+        if !skip_cache && result.is_error != Some(true) {
+            self.cache.borrow_mut().insert(cache_key, result.clone());
+        }
+
+        result
+    }
+
+    /// Run one tool call in this process, with no cache: the walk-issue record and the panic
+    /// guard of a call. The governed job child (`job::run_if_job`) computes through this.
+    pub fn call_tool_uncached(&self, name: &str, arguments: Value) -> ToolsCallResult {
         // TRDD-3RTDMPCX: this call's own record of the folders its walks could
         // not open; it ends up in THIS answer only (and in its cache entry, so a
         // replay carries the same warnings as the answer it replays).
@@ -136,11 +174,6 @@ impl ToolRegistry {
 
         drop(walk_guard);
         result.push_walk_issues(&walk_scope.take());
-        // Cache successful results only (errors should be retryable)
-        if !skip_cache && result.is_error != Some(true) {
-            self.cache.borrow_mut().insert(cache_key, result.clone());
-        }
-
         result
     }
 

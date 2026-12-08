@@ -3577,6 +3577,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tldr-core",
+ "tldr-governor",
  "tokio",
 ]
 

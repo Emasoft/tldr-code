@@ -25,7 +25,7 @@ The [Model Context Protocol](https://modelcontextprotocol.io/) is a standard int
                                            └─────────────────┘
 ```
 
-The MCP server computes every result directly through `tldr-core`. It does not talk to `tldr-daemon`; the daemon's query cache is a separate mechanism used by the CLI (see [Caching](#caching)).
+The MCP server computes every result through `tldr-core`. It does not talk to `tldr-daemon`; the daemon's query cache is a separate mechanism used by the CLI (see [Caching](#caching)). On unix the server never computes in its own process: a tool call that misses its cache runs in a governed child of the server, under the machine-wide queue and 50% duty cycle of the CLI (see [the governor](docs/governor.md#tldr-mcp); paths relative to the repository root, as in [See Also](#see-also)).
 
 ## Installation
 
@@ -189,15 +189,21 @@ echo '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"tldr_struc
 
 ## Configuration
 
-The `tldr-mcp` binary itself has no configuration surface: it parses no CLI
-arguments and reads no environment variables. All inputs — project root, file
-paths, language — are arguments on each tool call.
+The `tldr-mcp` binary has no configuration surface of its own: the only argument
+it parses is the hidden job entry `__job <spec file>`, which the server runs as
+its own governed child and which refuses to run by hand
+(`tldr: server job entry needs a grant`). All inputs — project root, file paths,
+language — are arguments on each tool call.
 
-Other `TLDR_*` variables do exist in the codebase, but the `tldr-mcp` binary
-reads none of them: they belong to `tldr-daemon` and `tldr-cli` (daemon socket
-and registry directories, the bugbot daemon client, the semantic embedding
-cache, quiet mode) — `docs/commands/daemon.md` documents `TLDR_SOCKET_DIR`.
-The daemon's log level, for instance, comes from:
+On unix the server reads the governor variables `TLDR_GOVERNOR_DIR`,
+`TLDR_MAX_WORKERS`, `TLDR_MAX_THREADS_PER_JOB` and `TLDR_QUEUE_TIMEOUT` once, at
+start, and appends one `start` and one `end` line per job to the file named by
+`TLDR_GOVERNOR_TRACE`, with the meaning `docs/governor.md` gives them. Other
+`TLDR_*` variables do exist in the codebase, but the `tldr-mcp` binary reads none
+of them: they belong to `tldr-daemon` and `tldr-cli` (daemon socket and registry
+directories, the bugbot daemon client, the semantic embedding cache, quiet mode)
+— `docs/commands/daemon.md` documents `TLDR_SOCKET_DIR`. The daemon's log level,
+for instance, comes from:
 
 | Variable | Consumed by | Where | Default |
 |----------|-------------|-------|---------|
@@ -230,7 +236,9 @@ Two distinct error surfaces:
 
 1. **Tool-level failures** come back as a normal JSON-RPC *result* with
    `"isError": true` (missing arguments, paths that don't exist, analysis
-   errors, panics caught at the tool boundary):
+   errors, panics caught at the tool boundary, and on unix the governor answers:
+   `tldr: busy — N jobs queued, retry` when the call waited longer than
+   `TLDR_QUEUE_TIMEOUT` for a slot, or a governor failure; none of them is cached):
 
 ```json
 {
@@ -348,7 +356,10 @@ echo '{"jsonrpc":"2.0","id":0,"method":"initialize"}' | tldr-mcp
 Every MCP tool call recomputes through `tldr-core`; only an identical call within
 the 15 s L1 TTL window is served from memory. The daemon's warmed cache speeds up
 CLI commands, not MCP tool calls — for interactive MCP sessions there is no
-persistent warm-up path.
+persistent warm-up path. On unix a recomputed call also waits for a governor slot
+and runs at a 50% duty cycle in a child process (`tldr governor status` shows the
+slots and the queue); the server answers one frame at a time, so while a call
+waits for its slot the next frames of that session wait too.
 
 ## See Also
 

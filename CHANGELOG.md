@@ -4,6 +4,23 @@
 
 ### Added
 
+- **`tldr-mcp` runs every cache-missing tool call as a governed job** (governor-mcp-v1, TRDD-H5A8IN11
+  phase 3c, `crates/tldr-mcp/src/job.rs`, `crates/tldr-cli/src/bin/tldr_mcp.rs`,
+  `crates/tldr-cli/tests/governor_mcp_v1.rs`, `docs/governor.md`, `docs/MCP.md`). On unix a `tools/call`
+  that misses the L1 cache takes a heavy slot through the machine-wide queue and runs in a supervised
+  child of the server (`tldr-mcp __job <spec>`) at the 50% duty cycle. A queue timeout answers the tool
+  error `tldr: busy — N jobs queued, retry` (`isError: true`, not cached). Cache hits, unknown tools,
+  `initialize` and `tools/list` take no slot. The job entry refuses to run without a grant
+  (`tldr: server job entry needs a grant`, non-zero exit, empty stdout). New public API:
+  `ToolRegistry::call_tool_uncached`, `ToolRegistry::set_governor`, `tldr_mcp::job`, and `Deserialize`
+  on `ToolsCallResult` and `ContentItem`; a first argument `__job` of the `tldr-mcp` binary now
+  selects the job entry. Tested: 6 real-binary tests (trace and share bound, busy, refusal, hand-opened
+  slot descriptor, cache hit and unknown tool take no slot, byte-for-byte equal answer for
+  `tldr_structure` only). Not tested: a killed server (the job's own watchdog is covered for the CLI
+  front only), a spec file left behind when the server is SIGKILLed, the non-unix build, the cost of the
+  extra process per miss. The server loop is serial, so while a call waits for a slot (up to
+  `TLDR_QUEUE_TIMEOUT`, default 90 s) later frames of the session wait too. Restart MCP clients after
+  upgrading: a `tldr-mcp` started before stays ungoverned.
 - **The served daemon no longer reloads `.tldr/cache/query_cache.bin` at start** (daemon-cache-fresh-v1,
   TRDD-I2VCYD3T, `crates/tldr-cli/src/commands/daemon/daemon.rs`,
   `crates/tldr-cli/tests/daemon_cache_fresh_v1.rs`). Entries are keyed by path, not content, so a file

@@ -243,8 +243,9 @@ pub struct ToolsCallParams {
     pub arguments: Value,
 }
 
-/// MCP tools/call response result
-#[derive(Debug, Clone, Serialize)]
+/// MCP tools/call response result. `Deserialize` too: the server parses the result its governed
+/// job child prints (TRDD-H5A8IN11 phase 3c, `crate::job`).
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ToolsCallResult {
     pub content: Vec<ContentItem>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -299,7 +300,7 @@ impl ToolsCallResult {
     }
 }
 /// Content item in tool result
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ContentItem {
     #[serde(rename = "type")]
     pub content_type: String,

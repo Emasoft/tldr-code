@@ -7,11 +7,14 @@
 //! # Modules
 //!
 //! - [`cache`] - L1 in-process cache for tool results
+//! - `job` - governed tool calls: the job child of a cache miss and its entry (unix only)
 //! - [`protocol`] - JSON-RPC 2.0 protocol handling
 //! - [`server`] - JSON-RPC dispatch loop (`run` for stdio; `process_request` for tests)
 //! - [`tools`] - Tool definitions and registry
 
 pub mod cache;
+#[cfg(unix)]
+pub mod job;
 pub mod protocol;
 pub mod server;
 pub mod tools;

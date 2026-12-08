@@ -10,8 +10,16 @@ use serde_json::{json, Value};
 use std::io::{self, BufRead, Write};
 
 /// Run the MCP stdio server (blocking).
+///
+/// TRDD-H5A8IN11 phase 3c: on unix every cache miss of a `tools/call` runs as a governed job
+/// child of this executable, so the binary must call `job::run_if_job` before this. There is no
+/// switch to compute in-process here; the loop stays serial, so a call waiting for a slot holds
+/// the later frames of the session for up to `TLDR_QUEUE_TIMEOUT`.
 pub fn run() {
-    let registry = ToolRegistry::new();
+    #[allow(unused_mut)]
+    let mut registry = ToolRegistry::new();
+    #[cfg(unix)]
+    registry.set_governor(crate::job::Governor::from_env());
     eprintln!("TLDR MCP server ready ({} tools)", registry.tool_count());
 
     let stdin = io::stdin();

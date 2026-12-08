@@ -2,8 +2,9 @@
 
 Every `tldr` command except `--help`, `--version`, `daemon` and `governor status` goes through a
 machine-wide queue and a 50% duty cycle, so several agents or sessions running `tldr` at once
-cannot pin the machine (TRDD-H5A8IN11, spec 20BE6NQT, section G1). Unix only: on Windows `tldr`
-runs ungoverned. There is no switch to turn it off.
+cannot pin the machine (TRDD-H5A8IN11, spec 20BE6NQT, section G1). Every `tldr-mcp` tool call
+that misses its cache does too ([tldr-mcp](#tldr-mcp)). Unix only: on Windows `tldr` runs
+ungoverned. There is no switch to turn it off.
 
 ## Contract
 
@@ -132,7 +133,34 @@ cache schema and revision match the `cache_guard` it reported. Restart a daemon 
 it keeps running its old code (a daemon older than 3b computes, and is not routed to from a grant),
 and `tldr warm` refuses any daemon whose status has no `cache_guard`.
 
+## tldr-mcp
+
+`tldr-mcp` never computes a tool itself (3c). A `tools/call` that misses the 15 s L1 cache takes a
+heavy slot through the same queue, then runs the tool in a child of the server,
+`tldr-mcp __job <spec file>`, under the same supervisor and duty cycle as a CLI job; the server
+parses the result the child prints and caches it as before. The child runs the same in-process
+call the server ran before, so the answer does not change (tested byte for byte for
+`tldr_structure` only). A cache hit, an unknown tool name, `initialize` and `tools/list` take no slot.
+
+- Queue timeout: the call answers a tool error (`isError: true`) with the text
+  `tldr: busy — N jobs queued, retry` instead of computing; the error is not cached, so a retry
+  queues again. The server loop is serial: while a call waits for a slot (up to
+  `TLDR_QUEUE_TIMEOUT`, default 90 s), later frames of the same session wait too.
+- Any other governor failure (state directory unusable, a job that failed or printed no result)
+  is a tool error too, by design: the call is never computed in the server instead (only the
+  queue timeout is covered by a test).
+- The job entry refuses to run without a grant: run by hand, `tldr-mcp __job ...` exits non-zero,
+  prints nothing on stdout and prints `tldr: server job entry needs a grant` on stderr. It has no
+  front to queue through, unlike a hand-run `tldr __job`.
+- The server reads `TLDR_GOVERNOR_DIR`, `TLDR_MAX_WORKERS`, `TLDR_MAX_THREADS_PER_JOB` and
+  `TLDR_QUEUE_TIMEOUT` once, at start, and writes `TLDR_GOVERNOR_TRACE` lines like the CLI front.
+- The job runs the same orphan watchdog as a CLI job (a 250 ms poll of its parent; it ends its
+  process group when the supervisor is gone). Tested for the CLI front (`governor_kill_v1`), not
+  yet for a killed `tldr-mcp`.
+- A `tldr-mcp` process started before an upgrade keeps running its old, ungoverned code until its
+  client session ends: restart MCP clients after upgrading.
+
 ## Not covered yet
 
-Windows (the governor is unix only; there `tldr` runs ungoverned), the daemon, the MCP server and
+Windows (the governor is unix only; there `tldr` and `tldr-mcp` run ungoverned), the daemon and
 the `tldr-daemon` binary (later phases), RAM tokens, and `QOS_CLASS_UTILITY` for the job child.
