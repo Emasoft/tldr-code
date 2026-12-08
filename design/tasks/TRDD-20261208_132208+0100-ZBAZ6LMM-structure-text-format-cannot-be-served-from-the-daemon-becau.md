@@ -4,7 +4,7 @@ title: structure text format cannot be served from the daemon because the cached
 column: todo
 status: tasked
 created: 2026-12-08T13:22:08+0100
-updated: 2026-12-08T13:22:42+0100
+updated: 2026-12-08T17:14:22+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -27,3 +27,7 @@ approval-datetime: 2026-12-08T13:22:08+0100
 ## Context
 
 Found while fixing CUGF3G0B (worker report reports/H5A8IN11/20261208_124020+0100-cugf3g0b.md, local): FileStructure.functions and .methods are serde(skip_serializing), so the cached JSON the daemon stores lacks them and a text-format structure hit prints a lossy result (already true before CUGF3G0B). The CUGF3G0B change hides this by never routing structure -f text to the daemon (structure.rs, writer.is_text()), so the default text mode gets no warm benefit. Fix: rebuild functions and methods from definitions on a hit (or serialize them), then route text again. Acceptance: after tldr warm, tldr structure -f text hits and prints exactly what a cold run prints.
+
+## Status
+
+2026-12-08 worker report reports/H5A8IN11/20261208_170617+0100-hitflags.md (read whole, scratch not applied): rebuilding functions/methods from definitions is unsound (two enumerators, equality over 18 languages unproven). Sound way, green in scratch reports_dev/hitflags/stage2 only: the daemon cache value carries per-file functions/methods (daemon.rs structure_cache_value at 4 producers) and structure.rs serves a text hit only when every file has both lists. It needs an edit of daemon_never_computes_v1.rs:546-561 (the test asserts text is never served) and changes the raw daemon structure payload. The default output format is json, not text as this card says. Evidence is a Python fixture only. NEXT: apply stage2 by a worker with the pre-check of the report, rerun the daemon suites, independent verify.
