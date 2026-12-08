@@ -356,13 +356,17 @@ fn tldr_warm_is_one_heavy_front_job_and_fills_the_daemon() {
     );
 }
 
-// Key agreement (coordinator order, 3b stage 2): after `tldr warm`, a request of the CLI shape
+// Key agreement (3b stage 2, TRDD-CUGF3G0B): after `tldr warm`, a request of the CLI shape
 // (`params_with_path_lang`: `path` + the detected `language`) that names the project by the
 // CANONICAL path the served daemon uses (start.rs canonicalizes it; the warm keys use it) HITS the
-// warmed entries. NOT covered, measured by hand (report of 2026-12-08): the CLI sends the path as
-// typed, so a raw `/var/...` spelling misses on structure/extract/calls (the keys hash the path
-// string), and `calls` misses on every spelling (the warmed slot is not sent, R1). EXPECTED RED
-// on HEAD: nothing is warmed, so the structure request misses.
+// warmed entries, and so do the plain `tldr structure`, `tldr extract` and `tldr calls` commands
+// given the path AS TYPED (the client router canonicalizes `path` / `file` before routing; on
+// macOS the TempDir sits under `/var/...`, a symlink of the canonical `/private/var/...`).
+// A hit is proven per command by two things: `salsa_stats.hits` rose, and the CLI wrote no new
+// `fallback` line for that command (a hit the CLI cannot decode still counts as a daemon hit,
+// then falls back: that is the old `calls` slot). EXPECTED RED before CUGF3G0B: the raw spelling
+// misses (the keys hash the path string) and `calls` misses on every spelling (the warmed slot
+// held the compat `ProjectCallGraph` and was not sent).
 #[test]
 fn warmed_entries_hit_a_canonical_path_request() {
     let d = Daemon::start();
@@ -390,31 +394,177 @@ fn warmed_entries_hit_a_canonical_path_request() {
             short(&reply)
         );
     }
-    // Documents the CURRENT behaviour, not a goal: the CLI routes the path as typed and the keys
-    // hash the path string, so the raw spelling (`/var/...` on macOS, a symlink of the canonical
-    // `/private/var/...`) misses the warmed entries, and `calls` misses on every spelling (the
-    // warmed slot is not sent, R1). Fixing the spelling belongs to the client router
-    // (canonicalize before routing), not to the warm path. When the raw path IS canonical (no
-    // symlink above the temp dir), there is nothing to document.
-    let raw = d.project();
-    if raw != cp {
-        let reply = d.raw(&format!(
-            r#"{{"cmd":"structure","path":"{raw}","language":"python"}}"#
-        ));
-        assert!(
-            is_miss(&reply),
-            "the raw spelling now hits: update the report and this note -> {}",
-            short(&reply)
-        );
-    }
+    // The warmed calls slot holds the shape the Calls handler serves and the CLI decodes.
     let calls = d.raw(&format!(
         r#"{{"cmd":"calls","path":"{cp}","language":"python"}}"#
     ));
     assert!(
-        is_miss(&calls),
-        "the calls slot now hits: R1 changed, update UNSERVABLE_WARM_SLOT -> {}",
+        !is_miss(&calls) && calls.get("error").is_none(),
+        "the warmed calls slot missed: {}",
         short(&calls)
     );
+    let payload = calls.get("result").unwrap_or(&calls);
+    for field in ["root", "nodes", "edges", "total_edges", "shown_edges"] {
+        assert!(
+            payload.get(field).is_some(),
+            "the warmed calls slot is not a CallGraphOutput (no {field}): {}",
+            short(&calls)
+        );
+    }
+
+    // The plain CLI commands, path typed raw.
+    let raw = d.project();
+    if cfg!(target_os = "macos") {
+        assert_ne!(
+            raw, cp,
+            "the fixture path is already canonical: the raw-spelling case is not exercised"
+        );
+    }
+    let raw_file = format!("{raw}/m0.py");
+    for (command, args) in [
+        ("structure", vec!["structure", raw.as_str()]),
+        ("extract", vec!["extract", raw_file.as_str()]),
+        ("calls", vec!["calls", raw.as_str()]),
+    ] {
+        let hits_before = hits(&d);
+        let fallbacks_before = fallbacks(&d, command);
+        let out = d.tldr().args(&args).output().unwrap();
+        assert!(
+            out.status.success(),
+            "tldr {command} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let fallbacks_after = fallbacks(&d, command);
+        assert_eq!(
+            fallbacks_after,
+            fallbacks_before,
+            "tldr {command} {raw} fell back to computing: {}",
+            d.log()
+        );
+        assert!(
+            hits(&d) > hits_before,
+            "tldr {command} {raw} did not hit the served daemon cache"
+        );
+    }
+}
+
+/// Cache hits the served daemon counted so far.
+fn hits(d: &Daemon) -> u64 {
+    d.raw(r#"{"cmd":"status"}"#)["salsa_stats"]["hits"]
+        .as_u64()
+        .unwrap_or(0)
+}
+
+/// Client-side `fallback` lines the CLI wrote to the daemon log for `command`.
+fn fallbacks(d: &Daemon, command: &str) -> usize {
+    d.log()
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| v["event"] == "fallback" && v["command"] == command)
+        .count()
+}
+
+// TRDD-CUGF3G0B (coordinator order): a cache hit prints byte for byte what a cold run (no daemon
+// reachable) prints for the same command line, in JSON and in text, with the path typed raw
+// two ways: absolute through a symlink (`/var/...` on macOS, the TempDir spelling) and RELATIVE
+// (`.` / `m0.py`, cwd = the project). Each hit is checked to be a hit (hits rose, no new
+// `fallback` line), so the comparison is not two cold runs. EXPECTED RED before the client fix:
+// the hit carries the canonical root (`/private/var/...`) the warm keyed on; `structure -f text`
+// also lost every function (now never served); a bare `tldr extract m0.py` never reached the
+// daemon (empty parent).
+#[test]
+fn a_warm_hit_prints_what_a_cold_run_prints() {
+    let d = Daemon::start();
+    let raw = d.project();
+    let raw_file = format!("{raw}/m0.py");
+    // (command, args, run in the project folder)
+    let mut runs: Vec<(&str, Vec<&str>, bool)> = Vec::new();
+    for fmt in ["json", "text"] {
+        runs.push((
+            "structure",
+            vec!["structure", raw.as_str(), "-f", fmt],
+            false,
+        ));
+        runs.push((
+            "extract",
+            vec!["extract", raw_file.as_str(), "-f", fmt],
+            false,
+        ));
+        runs.push(("calls", vec!["calls", raw.as_str(), "-f", fmt], false));
+        runs.push(("structure", vec!["structure", ".", "-f", fmt], true));
+        runs.push(("extract", vec!["extract", "m0.py", "-f", fmt], true));
+        runs.push(("calls", vec!["calls", ".", "-f", fmt], true));
+    }
+
+    // Cold: a TMPDIR / registry where no daemon lives, so every command computes itself.
+    let nowhere = TempDir::new_in("/tmp").unwrap();
+    let mut cold = Vec::new();
+    for (command, args, in_project) in &runs {
+        let mut cmd = Command::new(assert_cmd::cargo::cargo_bin!("tldr"));
+        cmd.env("TMPDIR", nowhere.path())
+            .env("TLDR_DAEMON_REGISTRY_DIR", nowhere.path())
+            .env("TLDR_GOVERNOR_DIR", d.gov.path())
+            .env_remove("TLDR_MAX_WORKERS")
+            .env_remove("TLDR_MAX_THREADS_PER_JOB")
+            .env_remove("TLDR_QUEUE_TIMEOUT")
+            .env_remove("TLDR_GOVERNOR_TRACE")
+            .timeout(Duration::from_secs(120))
+            .args(args);
+        if *in_project {
+            cmd.current_dir(d.proj.path());
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "cold tldr {command} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        cold.push(String::from_utf8_lossy(&out.stdout).to_string());
+    }
+
+    let out = d.tldr().args(["warm", raw.as_str()]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "tldr warm failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+
+    for ((command, args, in_project), cold_stdout) in runs.iter().zip(&cold) {
+        let hits_before = hits(&d);
+        let fallbacks_before = fallbacks(&d, command);
+        let mut cmd = d.tldr();
+        cmd.args(args);
+        if *in_project {
+            cmd.current_dir(d.proj.path());
+        }
+        let out = cmd.output().unwrap();
+        assert!(
+            out.status.success(),
+            "hit tldr {command} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        // `structure -f text` is never served from the daemon (structure.rs: the JSON payload
+        // cannot carry `functions` / `methods`), so it must not touch the cache at all.
+        let served = !(*command == "structure" && args.contains(&"text"));
+        if served {
+            assert_eq!(
+                fallbacks(&d, command),
+                fallbacks_before,
+                "tldr {args:?} (in project: {in_project}) did not hit"
+            );
+            assert!(
+                hits(&d) > hits_before,
+                "tldr {args:?} (in project: {in_project}) did not hit"
+            );
+        } else {
+            assert_eq!(hits(&d), hits_before, "tldr {args:?} was served");
+        }
+        let hit_stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        assert_eq!(
+            hit_stdout, *cold_stdout,
+            "tldr {args:?} (in project: {in_project}): the cache hit printed something else than the cold run"
+        );
+    }
 }
 
 /// The `cache_guard` of the served daemon (3b stage 2): its identity and current revision.

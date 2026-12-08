@@ -11,7 +11,7 @@ use clap::Args;
 use tldr_core::types::CodeStructure;
 use tldr_core::{get_code_structure, resolve_target_language, IgnoreSpec, Language};
 
-use crate::commands::daemon_router::{params_with_path_lang, try_daemon_route};
+use crate::commands::daemon_router::{params_with_path_lang, respell_hit_path, try_daemon_route};
 use crate::output::{format_structure_text, OutputFormat, OutputWriter};
 
 /// Extract code structure (functions, classes, imports)
@@ -110,8 +110,24 @@ impl StructureArgs {
                 map.insert("max_depth".to_string(), serde_json::json!(depth));
             }
         }
-        if let Some(structure) = try_daemon_route::<CodeStructure>(&self.path, "structure", params)
-        {
+        // TRDD-CUGF3G0B: the text format is never served from the daemon. The cached payload is
+        // JSON, and `FileStructure.functions` / `.methods` are `#[serde(skip_serializing)]` in
+        // tldr-core, so a hit comes back without them and the text listing would lose every
+        // function (a cold run lists them). JSON output carries `definitions` and is served.
+        let routed = if writer.is_text() {
+            None
+        } else {
+            try_daemon_route::<CodeStructure>(&self.path, "structure", params)
+        };
+        if let Some(mut structure) = routed {
+            // TRDD-CUGF3G0B: the router sent the canonical path, so a hit carries paths under
+            // it; print the spelling a cold run prints (under the path as typed).
+            if let Ok(canonical) = self.path.canonicalize() {
+                structure.root = respell_hit_path(&structure.root, &canonical, &self.path);
+                for file in &mut structure.files {
+                    file.path = respell_hit_path(&file.path, &canonical, &self.path);
+                }
+            }
             // Output based on format
             if writer.is_text() {
                 let text = format_structure_text(&structure);

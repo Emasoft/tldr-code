@@ -81,8 +81,8 @@ grep tree-sitter-python Cargo.lock
 1. Use the **daemon** for caching:
 ```bash
 tldr daemon start
-tldr calls src/  # computed by the client: the warmed call-graph slot is not handed to the daemon
-tldr calls src/  # Now cached
+tldr warm     # computes in this process and hands the entries to the daemon (it never computes)
+tldr calls .  # served from the daemon cache: same project, path typed raw or canonical
 ```
 
 2. Limit analysis scope:

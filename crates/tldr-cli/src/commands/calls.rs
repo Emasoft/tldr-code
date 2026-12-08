@@ -234,7 +234,13 @@ impl CallsArgs {
         if let serde_json::Value::Object(ref mut map) = params {
             map.insert("max_items".to_string(), serde_json::json!(self.max_items));
         }
-        if let Some(output) = try_daemon_route::<CallGraphOutput>(&self.path, "calls", params) {
+        if let Some(mut output) = try_daemon_route::<CallGraphOutput>(&self.path, "calls", params) {
+            // TRDD-CUGF3G0B: a hit carries the root and language of the request the slot was
+            // filled for (the canonical served project, the resolved language). A cold run
+            // prints the path as typed and the detected language (`None` when nothing was
+            // detected). Print what the cold run prints.
+            output.root = self.path.clone();
+            output.language = detected_language;
             // Output based on format
             if writer.is_text() {
                 let mut text = String::new();

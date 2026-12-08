@@ -288,6 +288,40 @@ fn calls_query_key(root: &Path, language: Language, max_items: usize) -> QueryKe
     )
 }
 
+/// Compute the `CallGraphOutput` payload the `Calls` handler caches and serves for `root`.
+///
+/// daemon-calls-payload-v1: the SAME v2 builder and config as the CLI direct-compute path, so
+/// the round trip through `try_daemon_route::<CallGraphOutput>` is lossless. TRDD-CUGF3G0B: the
+/// Warm step calls this too. It used to store the compat `ProjectCallGraph`
+/// (`{"edges": [...]}`) under the same key, a payload the CLI cannot decode, so a warmed
+/// `calls` slot was never a usable hit and `tldr warm` could not hand it to the served daemon.
+fn calls_payload(
+    root: &Path,
+    lang: Language,
+    max_items: usize,
+) -> Result<serde_json::Value, String> {
+    let config = tldr_core::callgraph::BuildConfig {
+        language: lang.as_str().to_string(),
+        respect_ignore: true,
+        use_type_resolution: true,
+        ..Default::default()
+    };
+    let ir = tldr_core::callgraph::build_project_call_graph_v2(root, config)
+        .map_err(|e| e.to_string())?;
+    // why canonicalize for path stripping: the direct path strips IR paths against the
+    // canonicalized root (see `CallsArgs::run`); the daemon must produce the same relative
+    // spellings.
+    let canonical_root = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+    let output = crate::commands::calls::CallGraphOutput::from_ir(
+        &ir,
+        &canonical_root,
+        root,
+        Some(lang),
+        max_items,
+    );
+    Ok(serde_json::to_value(&output).unwrap_or_default())
+}
+
 /// Maximum number of `(file, function)` cfg/dfg slots warmed per source file.
 ///
 /// Pathological files (machine-generated tables, minified bundles) can carry
@@ -520,8 +554,12 @@ impl TLDRDaemon {
         let mut errors = Vec::new();
         let mut entries = 0usize;
 
-        // 1. Warm call graph — with the CLI's default truncation
+        // 1. Warm call graph — with the CLI default truncation
         // limit, the slot a default `tldr calls` request reads.
+        // TRDD-CUGF3G0B: the payload is the `CallGraphOutput` the Calls
+        // handler serves (`calls_payload`), not the compat
+        // `ProjectCallGraph`, so the slot is a hit the CLI can decode and
+        // `tldr warm` hands it to the served daemon like every other slot.
         let calls_key = calls_query_key(
             &self.project,
             lang,
@@ -530,9 +568,12 @@ impl TLDRDaemon {
         if self.cache.get::<serde_json::Value>(&calls_key).is_some() {
             warmed.push("call_graph (cached)");
         } else {
-            match build_project_call_graph(&self.project, lang, None, true) {
-                Ok(result) => {
-                    let val = serde_json::to_value(&result).unwrap_or_default();
+            match calls_payload(
+                &self.project,
+                lang,
+                crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS,
+            ) {
+                Ok(val) => {
                     // Issue #51: warmed project-wide slots must die on
                     // Notify like handler-inserted ones, else a warm
                     // followed by an edit serves the pre-edit graph
@@ -1944,36 +1985,11 @@ impl TLDRDaemon {
                     return cache_only_miss();
                 }
                 // daemon-calls-payload-v1: build with the SAME v2 builder and
-                // config the CLI's direct-compute path uses, then cache and
-                // serve the SAME `CallGraphOutput` shape. Pre-fix this handler
-                // serialized the raw compat `ProjectCallGraph`
-                // (`{"edges": [...]}`) — a payload that never deserialized
-                // into the CLI's `CallGraphOutput`, so `try_daemon_route`
-                // always returned `None` and `tldr calls` silently fell back
-                // to direct compute, leaving the daemon cache useless for the
-                // calls command.
-                let config = tldr_core::callgraph::BuildConfig {
-                    language: lang.as_str().to_string(),
-                    respect_ignore: true,
-                    use_type_resolution: true,
-                    ..Default::default()
-                };
-                match tldr_core::callgraph::build_project_call_graph_v2(&root, config) {
-                    Ok(ir) => {
-                        // why canonicalize for path stripping: the direct path
-                        // strips IR paths against the canonicalized root (see
-                        // `CallsArgs::run`); the daemon must produce the same
-                        // relative spellings.
-                        let canonical_root =
-                            dunce::canonicalize(&root).unwrap_or_else(|_| root.clone());
-                        let output = crate::commands::calls::CallGraphOutput::from_ir(
-                            &ir,
-                            &canonical_root,
-                            &root,
-                            Some(lang),
-                            max,
-                        );
-                        let val = serde_json::to_value(&output).unwrap_or_default();
+                // config the CLI direct-compute path uses, then cache and
+                // serve the SAME `CallGraphOutput` shape (`calls_payload`, shared
+                // with the Warm step, TRDD-CUGF3G0B).
+                match calls_payload(&root, lang, max) {
+                    Ok(val) => {
                         // Issue #51: project-wide entries depend on the whole
                         // project — register the ROOT input hashes so Notify
                         // can invalidate them.
@@ -1981,9 +1997,9 @@ impl TLDRDaemon {
                         self.cache.insert(key, &val, deps);
                         DaemonResponse::Result(val)
                     }
-                    Err(e) => DaemonResponse::Error {
+                    Err(error) => DaemonResponse::Error {
                         status: "error".to_string(),
-                        error: e.to_string(),
+                        error,
                     },
                 }
             }
@@ -5569,12 +5585,12 @@ mod tests {
         );
     }
 
-    /// Spec R1: the warmed call-graph slot holds the compat `ProjectCallGraph`, which the
-    /// Calls handler type cannot read, so `tldr warm` does not hand it over
-    /// (`warm::UNSERVABLE_WARM_SLOT`). If this ever fails, the warm stores the handler shape and
-    /// the slot can be sent.
+    /// TRDD-CUGF3G0B: the warmed call-graph slot holds exactly the `CallGraphOutput` the Calls
+    /// handler computes and serves for a default `tldr calls` request, so `tldr warm` hands it
+    /// to the served daemon and the CLI decodes the hit. Before the fix the warm stored the
+    /// compat `ProjectCallGraph` (`{"edges": [...]}`), which the CLI could not decode.
     #[tokio::test]
-    async fn test_warmed_calls_slot_is_not_a_call_graph_output() {
+    async fn test_warmed_calls_slot_is_the_calls_handler_output() {
         let (_temp, project) = python_project();
         let compute = TLDRDaemon::new_compute(project.clone(), DaemonConfig::default());
         compute.warm_compute(None).await;
@@ -5583,13 +5599,31 @@ mod tests {
             Language::Python,
             crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS,
         );
-        let raw: serde_json::Value = compute
+        let warmed: serde_json::Value = compute
             .cache
             .get(&key)
             .expect("the warm cached the call-graph slot");
         assert!(
-            serde_json::from_value::<crate::commands::calls::CallGraphOutput>(raw).is_err(),
-            "the warmed calls slot now reads as CallGraphOutput: send it (drop UNSERVABLE_WARM_SLOT)"
+            serde_json::from_value::<crate::commands::calls::CallGraphOutput>(warmed.clone())
+                .is_ok(),
+            "the warmed calls slot does not read as CallGraphOutput: {warmed}"
+        );
+
+        let inline = TLDRDaemon::new(project.clone(), DaemonConfig::default());
+        let served = match inline
+            .handle_command(DaemonCommand::Calls {
+                path: None,
+                language: Some(Language::Python),
+                max_items: None,
+            })
+            .await
+        {
+            DaemonResponse::Result(value) => value,
+            other => panic!("the Calls handler failed: {other:?}"),
+        };
+        assert_eq!(
+            warmed, served,
+            "the warmed calls slot differs from what the Calls handler serves"
         );
     }
 

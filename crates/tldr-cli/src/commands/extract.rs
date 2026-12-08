@@ -3,7 +3,7 @@
 //! Returns functions, classes, imports, and call graph for a single file.
 //! Auto-routes through daemon when available for ~35x speedup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Args;
@@ -41,13 +41,23 @@ impl ExtractArgs {
             None => Language::from_path_with_siblings(&self.file),
         };
 
-        // Try daemon first for cached result (use file's parent as project root)
-        let project = self.file.parent().unwrap_or(&self.file);
-        if let Some(result) = try_daemon_route::<ModuleInfo>(
+        // Try daemon first for cached result (use file parent as project root).
+        // TRDD-CUGF3G0B: a bare file name (`tldr extract m0.py`) has an EMPTY parent, which the
+        // router cannot canonicalize, so it named no daemon and always missed; use `.` instead.
+        let project = self
+            .file
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or_else(|| Path::new("."));
+        if let Some(mut result) = try_daemon_route::<ModuleInfo>(
             project,
             "extract",
             params_with_file_lang(&self.file, resolved_lang.as_ref().map(|l| l.as_str())),
         ) {
+            // TRDD-CUGF3G0B: the daemon extracts with the project as base path, so a hit
+            // carries a project-relative `file_path`; a cold run (no base path) prints the
+            // file as typed. Print what the cold run prints.
+            result.file_path = self.file.clone();
             if writer.is_text() {
                 writer.write_text(&format_module_info_text(&result))?;
             } else {

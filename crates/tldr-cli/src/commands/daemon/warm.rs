@@ -119,15 +119,6 @@ const PUT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
 /// it is skipped and counted.
 const PUT_ENTRY_MAX_BYTES: usize = MAX_MESSAGE_SIZE - 1024 * 1024;
 
-/// Query name of the warmed project call-graph slot, which is not handed over (3b stage 2, R1).
-///
-/// WHY: the Warm step stores the compat `ProjectCallGraph` (`{"edges": [...]}`) under the key
-/// of the default `tldr calls` request, while the Calls handler and the CLI read that key as a
-/// `CallGraphOutput`, whose `root`, `nodes`, `total_edges` and `shown_edges` it lacks. A served
-/// daemon would answer a hit the CLI cannot deserialize, so the client falls back and computes
-/// anyway. The slot stays computed inside the warm (its walk still counts), it is just not sent.
-const UNSERVABLE_WARM_SLOT: &str = "calls";
-
 /// Message for a daemon that has no `cache_guard` (Q3: an error, never a silent fallback).
 const OLDER_DAEMON: &str = "the daemon does not accept warmed entries (older binary): restart it with `tldr daemon stop` then `tldr daemon start`";
 
@@ -242,12 +233,11 @@ async fn warm_into_daemon(
         anyhow::bail!("warm failed: {error}");
     }
     let indexed_files = compute.indexed_files().await;
-    let (entries, unservable): (Vec<TransferEntry>, Vec<TransferEntry>) = compute
-        .compute_entries()
-        .into_iter()
-        .partition(|e| e.key.query_name != UNSERVABLE_WARM_SLOT);
-    let (chunks, oversize_skipped) = chunk_entries(entries);
-    // Q8 counts what could be sent: after the R1 and the oversize filters.
+    // TRDD-CUGF3G0B: every slot is sent, the call graph included: the Warm step now stores
+    // the `CallGraphOutput` the Calls handler serves (it used to store a compat shape the CLI
+    // could not decode, which was held back here).
+    let (chunks, oversize_skipped) = chunk_entries(compute.compute_entries());
+    // Q8 counts what could be sent: after the oversize filter.
     let computed: usize = chunks.iter().map(Vec::len).sum();
 
     let mut stored = 0usize;
@@ -320,7 +310,6 @@ async fn warm_into_daemon(
                     "entries_stored": stored,
                     "entries_dropped": dropped,
                     "oversize_skipped": oversize_skipped,
-                    "unservable_skipped": unservable.len(),
                     "daemon_started": daemon_started,
                     "stopped": stop_reason,
                 });

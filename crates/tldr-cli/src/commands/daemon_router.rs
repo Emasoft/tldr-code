@@ -90,6 +90,43 @@ fn log_ipc_failure(project: &Path, endpoint: &str, error: &DaemonError) {
     }
 }
 
+/// Send a `path` / `file` param in its canonical spelling (TRDD-CUGF3G0B).
+///
+/// WHY: the daemon handlers key their cache on the request path STRING (`structure_query_key`,
+/// `extract_query_key`, `calls_query_key` in daemon.rs), and the served daemon and `tldr warm`
+/// use the canonical project path (start.rs canonicalizes it). A path typed raw (relative, or
+/// through a symlink such as macOS `/var` -> `/private/var`) would hash another key and miss the
+/// warmed entry. Canonicalized here with `Path::canonicalize`, as start.rs does for the project.
+/// A path that does not exist (or any non-string value, or any other key) is sent unchanged: the
+/// daemon then answers it as before.
+fn canonical_path_param(key: &str, value: serde_json::Value) -> serde_json::Value {
+    if key != "path" && key != "file" {
+        return value;
+    }
+    let canonical = value
+        .as_str()
+        .and_then(|raw| Path::new(raw).canonicalize().ok());
+    match canonical {
+        Some(path) => serde_json::json!(path),
+        None => value,
+    }
+}
+
+/// Spell `path`, taken from a daemon cache hit, the way a cold run prints it (TRDD-CUGF3G0B).
+///
+/// WHY: [`canonical_path_param`] sends the canonical path, so a hit carries paths under
+/// `canonical` (the canonical form of `typed`), while a cold run prints them under the path as
+/// the user typed it (`/var/...` rather than `/private/var/...` on macOS, `.` rather than the
+/// absolute project). A path under `canonical` is moved under `typed`; any other path is
+/// returned unchanged.
+pub fn respell_hit_path(path: &Path, canonical: &Path, typed: &Path) -> PathBuf {
+    match path.strip_prefix(canonical) {
+        Ok(rel) if rel.as_os_str().is_empty() => typed.to_path_buf(),
+        Ok(rel) => typed.join(rel),
+        Err(_) => path.to_path_buf(),
+    }
+}
+
 // =============================================================================
 // Core Router Function
 // =============================================================================
@@ -167,6 +204,7 @@ pub(crate) async fn try_daemon_route_with<T: DeserializeOwned>(
     if let serde_json::Value::Object(params_obj) = params {
         if let serde_json::Value::Object(ref mut cmd_map) = cmd_obj {
             for (key, value) in params_obj {
+                let value = canonical_path_param(&key, value);
                 cmd_map.insert(key, value);
             }
         }
@@ -771,6 +809,45 @@ mod tests {
             assert_eq!(requests.len(), 1, "requests: {requests:?}");
             assert!(requests[0].contains(r#""cmd":"structure""#), "{requests:?}");
             assert!(!requests[0].contains("cache_only"), "{requests:?}");
+        }
+
+        // TRDD-CUGF3G0B: `path` and `file` travel canonical, so a request that names the project
+        // through a symlink (macOS `/var` -> `/private/var`) hashes the same cache key as the
+        // canonical project the served daemon was warmed for. A path that does not exist and
+        // any other key travel unchanged. EXPECTED RED before the fix: the link spelling is sent.
+        #[test]
+        fn path_and_file_params_are_sent_canonical() {
+            let temp = TempDir::new().unwrap();
+            let project = temp.path().canonicalize().unwrap();
+            std::fs::write(project.join("m.py"), "x = 1\n").unwrap();
+            let links = TempDir::new().unwrap();
+            let link = links.path().join("link");
+            std::os::unix::fs::symlink(&project, &link).unwrap();
+            let daemon = FakeDaemon::start(&project, r#"{"status":"ready"}"#);
+            let missing = link.join("missing.py");
+            let runtime = tokio::runtime::Runtime::new().unwrap();
+            let _ = runtime.block_on(try_daemon_route_with::<serde_json::Value>(
+                &link,
+                "extract",
+                serde_json::json!({"path": link, "file": link.join("m.py"), "module": link}),
+                false,
+            ));
+            let _ = runtime.block_on(try_daemon_route_with::<serde_json::Value>(
+                &link,
+                "extract",
+                serde_json::json!({"file": missing}),
+                false,
+            ));
+            let requests: Vec<serde_json::Value> = daemon
+                .requests()
+                .iter()
+                .map(|l| serde_json::from_str(l).unwrap())
+                .collect();
+            assert_eq!(requests.len(), 2, "requests: {requests:?}");
+            assert_eq!(requests[0]["path"], serde_json::json!(project));
+            assert_eq!(requests[0]["file"], serde_json::json!(project.join("m.py")));
+            assert_eq!(requests[0]["module"], serde_json::json!(link));
+            assert_eq!(requests[1]["file"], serde_json::json!(missing));
         }
     }
 }
