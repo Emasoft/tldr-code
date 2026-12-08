@@ -846,6 +846,16 @@
 
 ### Fixed
 
+- **The served daemon no longer computes** (governor-daemon-never-computes-v1, TRDD-H5A8IN11 3b
+  stage 1, `crates/tldr-cli/src/commands/daemon/{types,start,daemon,warm}.rs`). `tldr daemon
+  start` ran heavy requests on its own runtime outside the governor. It now answers from the
+  cache or with status `miss` (`ComputeMode::Never`, not reachable from env, file or flag);
+  the client then computes in its own governed slot. A project-wide request with no `language`
+  is a miss without a tree walk, `semantic` is refused with an explicit error, and `tldr warm`
+  with a daemon running now prints the daemon message and exits non-zero instead of reporting
+  success. Until stage 2 the served daemon cache stays empty (no caching value); in-process
+  daemons are unchanged. A daemon started from an older binary keeps computing until it is
+  restarted.
 - **`tldr search` resolves calls only where the results need them** (search-callgraph-scope-v1,
   TRDD-YH1U942P, `crates/tldr-core/src/callgraph/{focus,builder,builder_v2,types}.rs`,
   `search/enriched.rs`). Call resolution (Step 10) now runs only for the result files, files

@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T02:49:16+0100
+updated: 2026-12-08T10:35:34+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -16,7 +16,7 @@ approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T17:16:20+0100
 parent-trdd: 20BE6NQT
-implementation-commits: [bf439042, 1675ca0b, 86673a6d, 00e076fe]
+implementation-commits: [bf439042, 1675ca0b, 86673a6d, 00e076fe, 61ef56f3]
 ---
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
@@ -27,7 +27,7 @@ implementation-commits: [bf439042, 1675ca0b, 86673a6d, 00e076fe]
 - SUPERSEDED in the Step 0 status section below: 'duty-cycle coverage of a nested tldr is PENDING (supervisor signals only the child pid)' (group signalling landed in 1675ca0b) and 'the pipe barrier is an instruction, not yet confirmed' (confirmed, gate.rs run()).
 - Still ungoverned: slot-less daemon clients (daemon warm, daemon query, raw sockets) until 3b; tldr-mcp until 3c; tldr-daemon binary until the owner decides 3d (retire or govern); Windows; library callers; the PATH binary (old, not reinstalled).
 - NEXT: 3b shape, leaning (after advisor) to a never-computing served daemon instead of shape (i): stage 1 every compute point of the served daemon answers miss (semantic refuses), stage 2 daemon warm becomes a governed front job that computes in-process and puts entries under a revision guard, stage 3 put-back at the 12 router call sites only after a hit-rate and Put-cost measurement. Counts done 2026-12-08: about 65 test functions mention handle_command (about 52 in daemon.rs, 13 in tests/ and calls.rs; 71 search results incl. definitions and doc lines, middle results elided by the display; the compute-arm share was not classified), so a DaemonConfig compute mode unreachable from env or CLI keeps them; daemon query is documented (docs/commands/daemon.md, skill references/daemon.md, daemon/spec.md) and would answer miss on an uncached compute request. Dispatch the 3b writer only after S1 reports. Then 3c. child_prologue() unwired (3b).
-- Reinstall gates: kill-the-front tests, light-lane starvation check + mixed soak reported to the owner, S1 or no extra slots; the 252 ms admission-sample gate is closed by 00e076fe except one race (a light job takes the slot between the T = 0 read and the heavy acquire, the call falls through to the synchronous sample, read from code, not tested); release strip failure (rust-objcopy SIGABRT) fixed or an explicit strip before install.
+- Reinstall gates: DO NOT reinstall the PATH binary between 3b stage 1 (61ef56f3, served daemon cache empty, tldr warm fails with a daemon running) and stage 2; kill-the-front tests, light-lane starvation check + mixed soak reported to the owner, S1 or no extra slots; the 252 ms admission-sample gate is closed by 00e076fe except one race (a light job takes the slot between the T = 0 read and the heavy acquire, the call falls through to the synchronous sample, read from code, not tested); release strip failure (rust-objcopy SIGABRT) fixed or an explicit strip before install.
 
 ## Approval log
 
@@ -68,3 +68,4 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 - 2026-12-08 limit of d0ab842c: heavy_acquire_with_a_slot_held_still_measures proves the T = 0 fast path is not taken with a slot held; it does not by itself prove the synchronous settling wait, because the slow path calls load::measure on every admission poll (gate.rs:301) and a rejected poll plus a later one can also leave two samples 250 ms apart within the 700 ms timeout. The 'green before' half of its commit body is inferred from the diff, not run.
 - 2026-12-08 3b shape decided: never-computing served daemon, spec of record design/specs/H5A8IN11-3b-never-computing.md (e128db2c), decisions Q1-Q8 in its section 8. Writer dispatch waits for the S1 worker (shared tldr-cli files).
 - 2026-12-08 shipped-behaviour changes 3b will make, main-agent decisions for the owner list (owner can reverse): a served daemon answers miss on any uncached compute request, including raw `tldr daemon query` (exit 0, Q5); semantic through a served daemon is refused with an explicit error; `tldr warm` computes in its own governed grant and exits non-zero when every computed entry was dropped as stale (Q8); warm cache keys use the project language from resolve_language_from_root instead of the Python default (Q7); a language-less request is answered from a project-language memo set by warm (Q2 revised from strict after reading the router: it sends language only with --lang).
+- 2026-12-08 3b stage 1 landed as 61ef56f3 (clean-copy verified: red 5/5, green by result lines, calls falls back after a miss; structure of a single file never reached the daemon, so only calls exercised fallback). Known regression until stage 2: served daemon cache empty; tldr warm fails with a daemon running. Session restart note: the S1b worker (YH1U942P cap before parse) and the stage 1 worker were resumed after a session break with partial uncommitted edits; stage 2 spec Q2 memo still needs the router call-site count (how many call sites pass language None) before the writer starts. Rewritten tests: governor_router_v1 control (plain request now misses), daemon_test test_daemon_semantic_query (un-ignored, asserts refusal).
