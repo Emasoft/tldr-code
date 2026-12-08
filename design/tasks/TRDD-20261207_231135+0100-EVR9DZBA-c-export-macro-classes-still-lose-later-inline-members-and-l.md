@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-07T23:13:59+0100
+updated: 2026-12-09T00:05:43+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -25,3 +25,7 @@ Left open by TRDD-Y5QF9M88 (e74b55ff). (1) In class API Widget : public Base { p
 
 - 2026-12-07T23:11:35+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07 note: e74b55ff was verified on clean copies archived from HEAD ed128617 (reports_dev/verify-y5q, local only), not '592-plus-later' as its commit message says. The two new tldr-core unit tests (test_macro_class_name_and_bases_in_every_misparse_shape, test_extract_calls_export_macro_class_methods) had no red run.
+
+## Fix plan 2026-12-09
+
+Locator report reports/EVR9DZBA/20261208_234833+0100-locate.md (PARTIAL: the tree-sitter node shapes for D1 and D5 were never dumped, every shape claim is inferred). One sonnet worker was dispatched on 2026-12-09 00:00 (1-minute load 31.6, gate 35 in its brief, which is a deliberate loosening of the earlier 30; a pass is not quiet-host evidence) with the brief design_dev/EVR9DZBA-fix-brief.md (gitignored scratch): order D5, D3, D2, D1, D4, each with its OWN red test before the fix, because e74b55ff's two unit tests had no red run. D5 first step: record today's forward-declaration output before editing. D1: dump the real node shape first and stop with a report if it does not match the guess (later members as top-level function_definition with current_class None). The probable D2 cause (macro-class member not inside a class in the tree) is inferred. No retry trigger exists: a NOT RUN needs a manual redispatch. Fix diffs are read against the red outputs and verified on a clean copy before any commit; defects not done are named as such.
