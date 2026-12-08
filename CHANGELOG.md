@@ -19,9 +19,12 @@
   in-grant `tldr` or a linter the job had started kept running unthrottled and kept the slot, so
   the next command exited 75. The job's orphan watchdog now sends SIGKILL to its own process group
   when it is the group leader. New suite `governor_kill_v1` (7 tests, needs at least 4 CPUs): on a
-  clean copy 7 pass, and without the fix the 2 nested Running tests fail. Not covered: a front that
-  dies before the job starts its watchdog, and a stopped-group member that ignores SIGHUP
-  (TRDD-YRBG3NZJ); the front has no SIGTERM handler, so SIGTERM and SIGKILL take the same path.
+  clean copy 7 pass, and without the fix the 2 nested Running tests fail. Follow-up (TRDD-YRBG3NZJ): the
+  supervisor passes its pid in `TLDR_GOVERNOR_SUPERVISOR_PID` and the watchdog compares its parent with it
+  at the first check, so a front that died before the watchdog started is noticed (suite now 9 tests; the
+  two new ones play the supervisor by hand, one red on the old watchdog, one control). Not covered: a
+  stopped-group member that ignores SIGHUP; the front has no SIGTERM handler, so SIGTERM and SIGKILL
+  take the same path.
 - **Governor: every `tldr` command except `--help`, `--version`, `daemon` and `governor status`
   runs through a machine-wide queue and a 50% duty cycle; `tldr governor status`**
   (governor-cli-v1, TRDD-H5A8IN11 phase 2, `crates/tldr-governor`,

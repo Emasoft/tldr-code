@@ -22,6 +22,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use tempfile::TempDir;
+use tldr_governor::job::ENV_SUPERVISOR_PID;
 use tldr_governor::{admission, gate, slots};
 
 /// Size of the fixture that keeps a job busy for longer than the kill sequence takes.
@@ -301,9 +302,10 @@ fn kill_the_front_mid_structure(sig: libc::c_int, phase: Phase) {
         .unwrap();
     let pgid = wait_for_job(gov.path(), slot, &mut child);
     let mut group = OwnGroup(pgid);
-    // Wait on job CPU time, not wall time: the orphan watchdog records its parent only when the
-    // job reaches `size_job_pool`, and a front killed before that is a known open race
-    // (TRDD-H5A8IN11 report). 200 ms of job CPU is far past that prologue under any host load.
+    // Wait on job CPU time, not wall time, so the kill lands while the job computes. A front
+    // killed before the watchdog started used to leave it with a dead parent as baseline; the
+    // watchdog now compares with the supervisor pid from the environment (TRDD-YRBG3NZJ, unit
+    // tests in tldr-governor job.rs; a real front cannot be killed at that instant on demand).
     let job_pid = u32::try_from(pgid).unwrap();
     let busy = poll_until(Duration::from_secs(120), || {
         gate::child_cpu_secs(job_pid).is_some_and(|s| s >= 0.2)
@@ -486,4 +488,117 @@ fn sigkill_of_the_front_ends_a_nested_in_grant_tldr_and_a_linter_while_the_group
 #[test]
 fn sigterm_of_the_front_ends_a_nested_in_grant_tldr_and_a_linter_while_the_group_runs() {
     kill_the_front_with_nested_members(libc::SIGTERM, Phase::Running);
+}
+
+/// Tests 4 and 5 (TRDD-YRBG3NZJ): the test plays the supervisor by hand (slot taken, group
+/// recorded, barrier released) for a real `tldr __job structure <big fixture>` that leads its
+/// own process group, and names `supervisor_pid` in the supervisor-pid variable. Returns the
+/// exit status when the job ended within `watch` (and whether its group was gone afterwards),
+/// `None` when it was still running (the group is then ended).
+fn hand_supervised_job(
+    supervisor_pid: u32,
+    watch: Duration,
+) -> Option<(std::process::ExitStatus, bool)> {
+    use std::io::Write;
+    use std::os::fd::{FromRawFd, OwnedFd};
+    use std::os::unix::process::CommandExt;
+
+    let slot = heavy_slot();
+    let gov = TempDir::new().unwrap();
+    let big = TempDir::new().unwrap();
+    write_fixture(big.path(), BIG_FILES, BIG_FNS);
+    let guard = slots::try_acquire_slot(gov.path(), slot)
+        .unwrap()
+        .expect("the heavy slot of a fresh dir is free");
+    // SAFETY: fcntl reads no memory; the descriptor belongs to `guard`, which outlives the call.
+    let slot_fd = unsafe { libc::fcntl(guard.raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
+    assert!(slot_fd >= 3, "dup of the slot descriptor failed");
+    // SAFETY: `slot_fd` is a fresh descriptor that nothing else owns.
+    let slot_copy = unsafe { OwnedFd::from_raw_fd(slot_fd) };
+    let mut fds = [0i32; 2];
+    // SAFETY: pipe writes two descriptors into the array, which has room for two.
+    assert_eq!(unsafe { libc::pipe(fds.as_mut_ptr()) }, 0);
+    // SAFETY: both descriptors are fresh and owned by nothing else.
+    let (barrier_read, barrier_write) =
+        unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    for fd in fds {
+        // SAFETY: fcntl F_SETFD touches only the descriptor flags.
+        unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) };
+    }
+    let inherit = [slot_fd, fds[0]];
+    let mut cmd = front(gov.path());
+    cmd.args([
+        "__job",
+        "structure",
+        big.path().to_str().unwrap(),
+        "-f",
+        "json",
+    ])
+    .env("TLDR_GOVERNED_THREADS", "1")
+    .env(gate::ENV_SLOT_FD, slot_fd.to_string())
+    .env(gate::ENV_BARRIER_FD, fds[0].to_string())
+    .env(ENV_SUPERVISOR_PID, supervisor_pid.to_string())
+    .process_group(0);
+    // SAFETY: the closure runs between fork and exec and only calls fcntl on integers.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in inherit {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(std::io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
+    let mut child = cmd.spawn().unwrap();
+    let pid = i32::try_from(child.id()).unwrap();
+    let _group = OwnGroup(pid);
+    drop(barrier_read);
+    drop(slot_copy);
+    guard.set_pgid(child.id());
+    guard.set_state(0.0, 1.0).unwrap();
+    std::fs::File::from(barrier_write).write_all(&[1]).unwrap();
+    let ended = poll_until(watch, || child.try_wait().unwrap().is_some());
+    if !ended {
+        return None;
+    }
+    let status = child.wait().unwrap();
+    let group_gone = poll_until(Duration::from_secs(5), || !group_alive(pid));
+    Some((status, group_gone))
+}
+
+/// Test 4: a supervisor pid that is not the parent of the job (the front died before the
+/// watchdog started) ends the job group at the first poll, long before the big `structure`
+/// ends. The leader sends SIGKILL to its group, itself included, and then calls exit(1): which
+/// of the two ends the process first is not defined, so both statuses mean "the watchdog
+/// fired". Test 5 is the control that shows no other failure of the setup gives that status.
+#[test]
+fn a_job_whose_supervisor_is_not_its_parent_ends_its_group_at_the_first_poll() {
+    use std::os::unix::process::ExitStatusExt;
+    let dead = {
+        let mut c = Command::new("true").spawn().unwrap();
+        let pid = c.id();
+        c.wait().unwrap();
+        pid
+    };
+    let (status, group_gone) = hand_supervised_job(dead, Duration::from_secs(5))
+        .expect("the job leader was still running 5 s after its supervisor pid stopped matching");
+    assert!(
+        status.signal() == Some(libc::SIGKILL) || status.code() == Some(1),
+        "status {status:?}"
+    );
+    assert!(
+        group_gone,
+        "a member of the job group survived the watchdog"
+    );
+}
+
+/// Test 5, the control of test 4: the same setup with the real parent as supervisor pid keeps
+/// running for the whole watch (the `structure` of the big fixture takes far longer), so the
+/// early end of test 4 comes from the pid mismatch, not from a fault of the setup.
+#[test]
+fn a_job_whose_supervisor_is_its_parent_keeps_running() {
+    let ended = hand_supervised_job(std::process::id(), Duration::from_secs(4));
+    assert!(ended.is_none(), "the job ended early: {ended:?}");
 }

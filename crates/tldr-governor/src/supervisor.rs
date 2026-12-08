@@ -377,6 +377,12 @@ pub fn supervise_with_spawn(
     on_spawn: &mut dyn FnMut(u32),
 ) -> io::Result<Outcome> {
     cmd.stdout(Stdio::piped()).process_group(0);
+    // The job leader compares its parent with this pid (TRDD-YRBG3NZJ): a front that died
+    // before the job watchdog started is noticed, not taken for the parent to wait for.
+    cmd.env(
+        crate::job::ENV_SUPERVISOR_PID,
+        std::process::id().to_string(),
+    );
     let started = Instant::now();
     let mut child = cmd.spawn()?;
     let pid =
@@ -748,6 +754,19 @@ mod tests {
         assert_eq!(pid, pgid);
         // SAFETY: getpgrp has no preconditions and returns an integer.
         assert_ne!(pgid, unsafe { libc::getpgrp() });
+    }
+
+    #[test]
+    fn child_gets_the_pid_of_the_supervisor_in_its_environment() {
+        // TRDD-YRBG3NZJ: the job watchdog compares its parent with this pid, so a front that
+        // died before the watchdog started is still noticed.
+        let no = AtomicBool::new(false);
+        let mut c = Command::new("sh");
+        c.args(["-c", "echo $TLDR_GOVERNOR_SUPERVISOR_PID"]);
+        let out = run_with(&mut c, 1.0, &no);
+        assert_eq!(out.code, 0);
+        let text = String::from_utf8(out.stdout).unwrap();
+        assert_eq!(text.trim(), std::process::id().to_string());
     }
 
     #[test]

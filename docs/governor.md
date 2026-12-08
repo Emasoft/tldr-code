@@ -37,7 +37,7 @@ runs ungoverned. There is no switch to turn it off.
    descriptor is close-on-exec in the job, and it is not signalled. It runs unthrottled and is
    not counted.
 
-If the front itself is killed (SIGKILL, or SIGTERM: the front has no SIGTERM handler, so both take the same path), the job notices within 250 ms that its parent is gone and kills its whole process group with SIGKILL, nested `tldr` calls and linters included. A group that was stopped at that moment is ended by the kernel (SIGHUP and SIGCONT to an orphaned stopped group). Either way the slot is free once the group is gone. Open points (TRDD-YRBG3NZJ): a front that dies before the job starts its watchdog, and a stopped-group member that ignores SIGHUP.
+If the front itself is killed (SIGKILL, or SIGTERM: the front has no SIGTERM handler, so both take the same path), the job notices within 250 ms that its supervisor is gone and kills its whole process group with SIGKILL, nested `tldr` calls and linters included. The supervisor passes its own pid in `TLDR_GOVERNOR_SUPERVISOR_PID`, so a front that died before the job started its watchdog is noticed at the first check; a missing or unparsable value falls back to the parent seen at start. A group that was stopped at that moment is ended by the kernel (SIGHUP and SIGCONT to an orphaned stopped group). Either way the slot is free once the group is gone. Open point (TRDD-YRBG3NZJ): a stopped-group member that ignores SIGHUP survives.
 
 ### Nested `tldr` calls
 
