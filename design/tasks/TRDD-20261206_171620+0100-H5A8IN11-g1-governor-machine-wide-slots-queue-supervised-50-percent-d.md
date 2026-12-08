@@ -1,10 +1,10 @@
 ---
 trdd-id: H5A8IN11
 title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
-column: todo
+column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T01:31:39+0100
+updated: 2026-12-08T01:33:26+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -24,6 +24,7 @@ implementation-commits: [bf439042, 1675ca0b, 86673a6d]
 ## Approval log
 
 - 2026-12-06T17:16:20+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-08T01:33:26+0100 — column → dev by main-agent@tldr-code. phases 2, 3a and the router fix landed (1675ca0b, 86673a6d); E17 proxy measurement running; 3d waits on the owner
 
 ## Acceptance conditions
 
