@@ -3,7 +3,7 @@ trdd-id: 0M2P188T
 title: tldr coupling child hung 30 CPU-minutes once inside the test suite
 column: todo
 created: 2026-09-05T20:40:44+0200
-updated: 2026-12-07T20:55:00+0100
+updated: 2026-12-08T01:50:29+0100
 current-owner: codebase-scan-2026-09-05
 task-type: bugfix
 min-approval-requirement: user
@@ -395,3 +395,7 @@ never observed at the parent commit.
 - Still open: the single-folder hang of 2026-09-05 has no known cause, so this card stays open. A large ordinary shared folder still has no bound.
 - 2026-12-07: at HEAD 592f81b2, 20 runs with --test-threads=1 and 20 with the default thread count of the path_and_schema_cleanup_v3 test file all passed (40/40 exit 0, 1-3 s each, no hang); report reports/0M2P188T/20261207_204029+0100-coupling-loop.md. Box 1 stays OPEN: these runs had d240c4fb's temp-folder skip active, so they never exercise the call graph over the temp folder, the suspected pair-mode trigger; 0/20 is not proof of absence, the runs were sequential on an idle machine, and the single-folder hang of 2026-09-05 still has no cause. Box 2 ticked: the test bounds the child with assert_cmd .timeout(120 s), read at path_and_schema_cleanup_v3.rs:328-332.
 - 2026-12-07 check: the skip claim above is now VERIFIED, not taken from the card: the test binary at 592f81b2 run on /tmp/0m2-ska/mod.py + /tmp/0m2-skb/client.py (same shape as the test's /tmp/<unique> fixtures) printed call_graph_skipped 'a system temp folder (/private/tmp)' (broad_common_root_reason, coupling.rs:1657-1668). Correction: machine load during the 40 runs was NOT measured; 'idle machine' above is unmeasured.
+
+## Status 2026-12-08
+
+- Investigation (worker report reports/0M2P188T/20261208_014750+0100-coupling-cause.md, local; its lines 'same frames as the 09-06 profile' and 'cause already fixed on HEAD' are superseded by this entry): cause NOT established. A quadratic call-resolution pattern was reproduced in a SYNTHETIC tree with a binary built from 4673d923^ (46 s at 800 files, over 150 s at 1600; HEAD 1-4 s, debug builds, single runs, 1 s resolution), and 4673d923 removed it. That old binary already contained the /tmp skip d240c4fb, so the old code was never run on the real /tmp or the 09-05 project-mode folder; the link to the original hang is inferred. Frame tallies were grep line counts (breadth, not time) and the per-thread view was cut. Next: a deterministic regression guard (count index scans per resolved call, not wall time) and, if wanted, a run of 4673d923^ with the /tmp skip reverted on a copy of a large real tree. Scratch build dir removed (cargo clean, 3.2 GiB).
