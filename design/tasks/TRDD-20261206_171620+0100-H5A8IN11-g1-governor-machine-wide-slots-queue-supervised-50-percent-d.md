@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T01:55:18+0100
+updated: 2026-12-08T02:03:19+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -16,18 +16,18 @@ approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T17:16:20+0100
 parent-trdd: 20BE6NQT
-implementation-commits: [bf439042, 1675ca0b, 86673a6d]
+implementation-commits: [bf439042, 1675ca0b, 86673a6d, 00e076fe]
 ---
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 
 ## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-12-08
 
-- Landed: phase 1 bf439042 (crate), phase 2 1675ca0b (CLI front, queue, duty cycle, grant rule, group cleanup), router fix + phase 3a 86673a6d (in-grant callers never make the daemon compute; shared server infra). Column dev.
+- Landed: phase 1 bf439042 (crate), phase 2 1675ca0b (CLI front, queue, duty cycle, grant rule, group cleanup), router fix + phase 3a 86673a6d (in-grant callers never make the daemon compute; shared server infra), admission-wait fix 00e076fe (no 252 ms sample wait at T = 0; verification green only, the tests sit in gate.rs with the fix). Column dev.
 - SUPERSEDED in the Step 0 status section below: 'duty-cycle coverage of a nested tldr is PENDING (supervisor signals only the child pid)' (group signalling landed in 1675ca0b) and 'the pipe barrier is an instruction, not yet confirmed' (confirmed, gate.rs run()).
 - Still ungoverned: slot-less daemon clients (daemon warm, daemon query, raw sockets) until 3b; tldr-mcp until 3c; tldr-daemon binary until the owner decides 3d (retire or govern); Windows; library callers; the PATH binary (old, not reinstalled).
-- NEXT: E17 proxy measurement running (release builds, HEAD vs pre-wiring); then 3b shape decision, 3c. child_prologue() unwired (3b).
-- Reinstall gates: kill-the-front tests, light-lane starvation check + mixed soak reported to the owner, S1 or no extra slots, the 252 ms admission-sample defect fixed or justified.
+- NEXT: 3b shape, leaning (after advisor) to a never-computing served daemon instead of shape (i): stage 1 every compute point of the served daemon answers miss (semantic refuses), stage 2 daemon warm becomes a governed front job that computes in-process and puts entries under a revision guard, stage 3 put-back at the 12 router call sites only after a hit-rate and Put-cost measurement. Counts done 2026-12-08: about 65 tests call handle_command on compute arms (about 52 unit tests in daemon.rs, 13 in tests/ and calls.rs), so a DaemonConfig compute mode unreachable from env or CLI keeps them; daemon query is documented (docs/commands/daemon.md, skill references/daemon.md, daemon/spec.md) and would answer miss on an uncached compute request. Dispatch the 3b writer only after S1 reports. Then 3c. child_prologue() unwired (3b).
+- Reinstall gates: kill-the-front tests, light-lane starvation check + mixed soak reported to the owner, S1 or no extra slots; the 252 ms admission-sample gate is closed by 00e076fe except one race (a light job takes the slot between the T = 0 read and the heavy acquire, the call falls through to the synchronous sample, read from code, not tested); release strip failure (rust-objcopy SIGABRT) fixed or an explicit strip before install.
 
 ## Approval log
 
@@ -64,3 +64,4 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 - 2026-12-08 E17 proxy results (reports/H5A8IN11/20261208_014231+0100-e17-spawn-cost.md, local; HEAD fa050e12 vs pre-wiring 2c251263, unstripped binaries, load 4-7 on 14 CPUs): light lane body +7.6..8.2 ms p95 (20 ms contract met under that load); heavy warm ~2.0x base (structure 266 vs 131 ms, extract 80 vs 42 ms; attributed to the 50 percent duty, not isolated); heavy cold +396/+297 ms, of which ~258-262 ms is the synchronous load sample. The SYNC_WAIT defect is confirmed as: every heavy command with no load sample younger than 5 s pays 252 ms (isolated agent commands), back-to-back runs pay it only once. Decision: with no slot held (T = 0) the progress rule admits one job regardless of load, so admission must not wait for a sample then; record a sample asynchronously instead. Fix dispatched. Also: release builds on this machine fail the strip step (rust-objcopy SIGABRT, libLLVM.dylib not loaded) and ship unstripped; add to the reinstall gates (fix the toolchain or strip explicitly before install).
 - 2026-12-08 precision on the E17 entry above: the 252 ms cost after more than 5 s idle is inferred from MAX_BASELINE_AGE_NS = 5 s and select_baseline (read in the phase-2 diff), not measured with a real idle gap (the cold arm reset the whole state dir). The +8 ms light-lane figure bounds supervisor + barrier + pre_exec together; the pre_exec share is not isolated. The strip failure was observed in two cargo build --release runs; re-check on the actual install command. Fix refinement sent: when no baseline exists, extras are decided on E estimated from getloadavg (no wait) instead of granting one slot only, so isolated multi-file commands keep their threads.
 - 2026-12-08 deviation from spec G1, ordered by the main agent: when no 250 ms-5 s load baseline exists, heavy admission takes the first slot by the progress rule without waiting, and decides extra slots on E = max(0, loadavg1 - R) from getloadavg, skipping the per-core free-core check (no window). Accepted limits: the 1-minute load average lags, so a burst that started seconds earlier can let extras be over-granted, and it still counts tldr's own recent jobs (under-granting). Bounded by the duty cycle (each thread at most 0.5 duty), the floor(ncpu/2) ceiling, and the 500 ms back-off ticks of the running job. A light job can take a slot between the T = 0 read and the heavy acquire; the slot partitions keep that bounded. Not measured: a real recent-burst case.
+- 2026-12-08 record corrections for 00e076fe: its commit body says 'E17 measured +258-262 ms on cold heavy commands'; the measured cold overhead was +297-396 ms, of which about 258-262 ms was attributed to the synchronous sample (CHANGELOG reworded in the follow-up commit). The body also cites the ubs:ignore marker at gate.rs:245; whether ubs honoured it for the unsafe call at :246 is not confirmed (ubs prints only 3 of 18 unsafe-block sites); ubs reported critical 0 and the pre-commit hook passed either way. Verify report: reports/H5A8IN11/20261208_015728+0100-sync-clean-verify.md (local), read whole by the main agent: 84 + 16 + 4 passed, the 5 new gate tests passed by name, run once under load.
