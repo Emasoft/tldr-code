@@ -526,6 +526,10 @@ fn main() -> ExitCode {
         // included, goes through the queue like any caller (the front re-executes the
         // arguments without `__job`).
         if governor_front::inside_a_grant() {
+            // governor-router-cache-only-v1: this process already holds a slot, so its daemon
+            // router must only READ the daemon cache (a daemon that computed for it would run
+            // outside every slot). See `daemon_router::try_daemon_route_with`.
+            tldr_cli::commands::daemon_router::set_in_grant(true);
             if job_mode {
                 governor_front::size_job_pool();
             } else {

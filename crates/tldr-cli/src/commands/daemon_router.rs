@@ -24,12 +24,71 @@
 //! on cache hits compared to direct computation.
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 
 use serde::de::DeserializeOwned;
 
 use crate::commands::daemon::error::DaemonError;
 use crate::commands::daemon::ipc::send_raw_command;
 use crate::commands::daemon::logging::log_client_fallback;
+use crate::commands::daemon::types::CACHE_ONLY_MISS_STATUS;
+
+// =============================================================================
+// Governor: routing from inside a grant (governor-router-cache-only-v1)
+// =============================================================================
+
+/// Set by `main` when this process runs inside a governor grant (TRDD-H5A8IN11). A router call
+/// then never makes the daemon compute: see [`try_daemon_route_with`].
+static IN_GRANT: AtomicBool = AtomicBool::new(false);
+
+/// Mark this process as running inside (or outside) a governor grant.
+pub fn set_in_grant(in_grant: bool) {
+    IN_GRANT.store(in_grant, Ordering::Relaxed);
+}
+
+/// Projects whose daemon already answered the capability probe in this process:
+/// `(canonical project, declares cache_only)`. One probe per project per process. Never evicted:
+/// a CLI process is short-lived; a long-lived embedder whose daemon restarts into another binary
+/// would keep the old answer.
+static CACHE_ONLY_PROBES: Mutex<Vec<(PathBuf, bool)>> = Mutex::new(Vec::new());
+
+/// Does the daemon of `project` declare `cache_only` support in its status reply?
+///
+/// WHY a probe and not a version check: an older daemon deserializes `{"cmd":..}` and ignores
+/// the unknown top-level `cache_only` field, so it would compute inline and outside any slot
+/// (E14 of the phase 3 proposal). Only an explicit `"cache_only": true` in the status reply
+/// proves the daemon honours the flag. A transport error is returned, not cached.
+async fn daemon_declares_cache_only(project: &Path) -> Result<bool, DaemonError> {
+    if let Some(known) = CACHE_ONLY_PROBES
+        .lock()
+        .ok()
+        .and_then(|probes| probes.iter().find(|(p, _)| p == project).map(|(_, c)| *c))
+    {
+        return Ok(known);
+    }
+    let reply = send_raw_command(project, r#"{"cmd":"status"}"#).await?;
+    let declares = serde_json::from_str::<serde_json::Value>(&reply)
+        .ok()
+        .and_then(|v| v.get("cache_only").and_then(|c| c.as_bool()))
+        .unwrap_or(false);
+    if let Ok(mut probes) = CACHE_ONLY_PROBES.lock() {
+        probes.push((project.to_path_buf(), declares));
+    }
+    Ok(declares)
+}
+
+/// Issue #67: every failure of the daemon route is a client-side fallback to direct compute and
+/// must not be silent; this writes its `fallback` line.
+fn log_ipc_failure(project: &Path, endpoint: &str, error: &DaemonError) {
+    match error {
+        DaemonError::NotRunning => log_client_fallback(project, endpoint, "daemon not running"),
+        DaemonError::ConnectionRefused => {
+            log_client_fallback(project, endpoint, "daemon connection refused")
+        }
+        e => log_client_fallback(project, endpoint, &format!("daemon ipc error: {}", e)),
+    }
+}
 
 // =============================================================================
 // Core Router Function
@@ -74,11 +133,23 @@ pub fn try_daemon_route<T: DeserializeOwned>(
 
 /// Async version of try_daemon_route.
 ///
-/// Used internally and can be called directly from async contexts.
+/// Used internally and can be called directly from async contexts. Reads the process-wide
+/// [`IN_GRANT`] flag (see [`set_in_grant`]).
 pub async fn try_daemon_route_async<T: DeserializeOwned>(
     project: &Path,
     endpoint: &str,
     params: serde_json::Value,
+) -> Option<T> {
+    try_daemon_route_with(project, endpoint, params, IN_GRANT.load(Ordering::Relaxed)).await
+}
+
+/// [`try_daemon_route_async`] with `in_grant` given by the caller instead of read from the
+/// process-wide flag, so tests can exercise both modes without touching shared state.
+pub(crate) async fn try_daemon_route_with<T: DeserializeOwned>(
+    project: &Path,
+    endpoint: &str,
+    params: serde_json::Value,
+    in_grant: bool,
 ) -> Option<T> {
     // Resolve project path to absolute
     let project = project.canonicalize().unwrap_or_else(|_| {
@@ -101,6 +172,35 @@ pub async fn try_daemon_route_async<T: DeserializeOwned>(
         }
     }
 
+    // governor-router-cache-only-v1 (TRDD-H5A8IN11): a process inside a governor grant already
+    // holds its slot. If the daemon computed for it, the work would run on the daemon's own
+    // unsized runtime, outside every slot (a bypass of the governor). So from inside a grant
+    // the router only READS the daemon: it sends `"cache_only": true` and treats status
+    // `"miss"` as a fallback to computing here, in this grant. An older daemon ignores the
+    // unknown flag and would compute, so the flag is sent only to a daemon that declares
+    // `cache_only` in its status reply; any other daemon is not routed to at all.
+    if in_grant {
+        match daemon_declares_cache_only(&project).await {
+            Ok(true) => {
+                if let serde_json::Value::Object(ref mut cmd_map) = cmd_obj {
+                    cmd_map.insert("cache_only".to_string(), serde_json::Value::Bool(true));
+                }
+            }
+            Ok(false) => {
+                log_client_fallback(
+                    &project,
+                    endpoint,
+                    "daemon does not declare cache-only support (older binary): not routing from inside a grant",
+                );
+                return None;
+            }
+            Err(e) => {
+                log_ipc_failure(&project, endpoint, &e);
+                return None;
+            }
+        }
+    }
+
     let command_json = match serde_json::to_string(&cmd_obj) {
         Ok(json) => json,
         Err(_) => return None,
@@ -117,16 +217,8 @@ pub async fn try_daemon_route_async<T: DeserializeOwned>(
     // that never ran a daemon).
     let response = match send_raw_command(&project, &command_json).await {
         Ok(resp) => resp,
-        Err(DaemonError::NotRunning) => {
-            log_client_fallback(&project, endpoint, "daemon not running");
-            return None;
-        }
-        Err(DaemonError::ConnectionRefused) => {
-            log_client_fallback(&project, endpoint, "daemon connection refused");
-            return None;
-        }
         Err(e) => {
-            log_client_fallback(&project, endpoint, &format!("daemon ipc error: {}", e));
+            log_ipc_failure(&project, endpoint, &e);
             return None;
         }
     };
@@ -144,6 +236,12 @@ pub async fn try_daemon_route_async<T: DeserializeOwned>(
         }
     };
 
+    // governor-router-cache-only-v1: the daemon answered a cache_only request without a
+    // cached result. That is a miss, not a failure: the caller computes in its own grant.
+    if response_value.get("status").and_then(|s| s.as_str()) == Some(CACHE_ONLY_MISS_STATUS) {
+        log_client_fallback(&project, endpoint, "daemon cache miss");
+        return None;
+    }
     // TRDD-3RTDMPCX: folders the daemon could not open while it computed this
     // answer come back beside it. Take them out BEFORE the typed
     // deserialisation below and hand them to this process's own record, so the
@@ -554,5 +652,125 @@ mod tests {
         let params = params_with_file_lang(Path::new("/tmp/myscript"), None);
         assert!(params.get("language").is_none());
         assert_eq!(params["file"], "/tmp/myscript");
+    }
+
+    // governor-router-cache-only-v1 (TRDD-H5A8IN11): the tests below talk to a fake daemon on
+    // the project socket and call `try_daemon_route_with` with `in_grant` given, so they never
+    // touch the process-wide `IN_GRANT` flag the other tests in this binary share.
+    #[cfg(unix)]
+    mod from_a_grant {
+        use super::*;
+        use std::io::{BufRead, BufReader, Write};
+        use std::os::unix::net::UnixListener;
+        use std::sync::Arc;
+
+        /// A daemon that answers every `status` request with `status_reply` and every other
+        /// request with a cache-only miss, recording each request line it receives.
+        struct FakeDaemon {
+            stop: Arc<AtomicBool>,
+            seen: Arc<Mutex<Vec<String>>>,
+            handle: Option<std::thread::JoinHandle<()>>,
+        }
+
+        impl FakeDaemon {
+            fn start(project: &Path, status_reply: &'static str) -> Self {
+                let socket = crate::commands::daemon::ipc::compute_socket_path(project);
+                let _ = std::fs::remove_file(&socket);
+                let listener = UnixListener::bind(&socket).unwrap();
+                listener.set_nonblocking(true).unwrap();
+                let stop = Arc::new(AtomicBool::new(false));
+                let seen = Arc::new(Mutex::new(Vec::new()));
+                let (stop2, seen2) = (stop.clone(), seen.clone());
+                let handle = std::thread::spawn(move || {
+                    while !stop2.load(Ordering::Relaxed) {
+                        match listener.accept() {
+                            Ok((mut stream, _)) => {
+                                stream.set_nonblocking(false).unwrap();
+                                let mut line = String::new();
+                                BufReader::new(&stream).read_line(&mut line).unwrap();
+                                let reply = if line.contains(r#""cmd":"status""#) {
+                                    status_reply
+                                } else {
+                                    r#"{"status":"miss","error":"cache miss"}"#
+                                };
+                                seen2.lock().unwrap().push(line.trim().to_string());
+                                stream.write_all(reply.as_bytes()).unwrap();
+                                stream.write_all(b"\n").unwrap();
+                            }
+                            Err(_) => std::thread::sleep(std::time::Duration::from_millis(5)),
+                        }
+                    }
+                    let _ = std::fs::remove_file(&socket);
+                });
+                FakeDaemon {
+                    stop,
+                    seen,
+                    handle: Some(handle),
+                }
+            }
+
+            fn requests(&self) -> Vec<String> {
+                self.seen.lock().unwrap().clone()
+            }
+        }
+
+        impl Drop for FakeDaemon {
+            fn drop(&mut self) {
+                self.stop.store(true, Ordering::Relaxed);
+                if let Some(handle) = self.handle.take() {
+                    let _ = handle.join();
+                }
+            }
+        }
+
+        fn route(project: &Path, in_grant: bool) -> Option<serde_json::Value> {
+            tokio::runtime::Runtime::new()
+                .unwrap()
+                .block_on(try_daemon_route_with(
+                    project,
+                    "structure",
+                    serde_json::json!({"path": project}),
+                    in_grant,
+                ))
+        }
+
+        // EXPECTED RED on HEAD (compile: `try_daemon_route_with` does not exist; at runtime the
+        // old router sent the request to any daemon). GREEN: only the status probe is sent.
+        #[test]
+        fn a_daemon_without_cache_only_support_is_not_routed_to_from_a_grant() {
+            let temp = TempDir::new().unwrap();
+            let project = temp.path().canonicalize().unwrap();
+            let daemon = FakeDaemon::start(&project, r#"{"status":"ready","uptime":1.0}"#);
+            assert!(route(&project, true).is_none());
+            let requests = daemon.requests();
+            assert_eq!(requests.len(), 1, "requests: {requests:?}");
+            assert!(requests[0].contains(r#""cmd":"status""#), "{requests:?}");
+        }
+
+        // A daemon that declares the capability gets the flag; its "miss" is a fallback.
+        #[test]
+        fn a_declaring_daemon_gets_cache_only_and_a_miss_falls_back() {
+            let temp = TempDir::new().unwrap();
+            let project = temp.path().canonicalize().unwrap();
+            let daemon = FakeDaemon::start(&project, r#"{"status":"ready","cache_only":true}"#);
+            assert!(route(&project, true).is_none());
+            let requests = daemon.requests();
+            assert_eq!(requests.len(), 2, "requests: {requests:?}");
+            assert!(requests[1].contains(r#""cmd":"structure""#), "{requests:?}");
+            assert!(requests[1].contains(r#""cache_only":true"#), "{requests:?}");
+        }
+
+        // Outside a grant nothing changes: no probe, no flag.
+        #[test]
+        fn outside_a_grant_the_request_has_no_flag_and_no_probe_is_sent() {
+            let temp = TempDir::new().unwrap();
+            let project = temp.path().canonicalize().unwrap();
+            let daemon = FakeDaemon::start(&project, r#"{"status":"ready"}"#);
+            let _ = route(&project, false);
+            let requests = daemon.requests();
+            assert_eq!(requests.len(), 1, "requests: {requests:?}");
+            assert!(requests[0].contains(r#""cmd":"structure""#), "{requests:?}");
+            assert!(!requests[0].contains("cache_only"), "{requests:?}");
+        }
     }
 }

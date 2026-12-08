@@ -7,15 +7,17 @@
 //! same rules keep admitting (each extra thread counts in `T`). Light lane: own turnstile,
 //! reserved slots, no load check.
 //!
-//! Waiters register a flocked `wait-<pid>.lock` file only once they actually have to wait,
+//! Waiters register a flocked `wait-<pid>-<n>.lock` file only once they actually have to wait,
 //! so a timeout can name the queue length without a coordinator (a dead waiter drops its
 //! flock with the process, and the next count removes the file).
 
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write};
-use std::os::unix::io::{FromRawFd, OwnedFd};
+use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::admission;
@@ -104,7 +106,10 @@ impl Grant {
     }
 }
 
-/// A registered waiter: a flocked `wait-<pid>.lock` file, removed on drop.
+/// Sequence number that keeps the waiter files of one process apart.
+static WAIT_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// A registered waiter: a flocked `wait-<pid>-<n>.lock` file, removed on drop.
 struct Waiter {
     path: PathBuf,
     _file: File,
@@ -118,7 +123,10 @@ impl Drop for Waiter {
 
 fn register_waiter(dir: &Path) -> io::Result<Waiter> {
     std::fs::create_dir_all(dir)?;
-    let path = dir.join(format!("wait-{}.lock", std::process::id()));
+    // One file per wait, not per process: a multi-request server waits on several threads at
+    // once, and a shared name would be counted once and removed by the first waiter to finish.
+    let n = WAIT_SEQ.fetch_add(1, Ordering::Relaxed);
+    let path = dir.join(format!("wait-{}-{n}.lock", std::process::id()));
     let file = OpenOptions::new()
         .read(true)
         .write(true)
@@ -333,29 +341,21 @@ pub fn child_cpu_secs(_pid: u32) -> Option<f64> {
     None
 }
 
-/// CPU time (user, system) in seconds of all children this process has waited for.
-pub fn reaped_children_cpu_secs() -> (f64, f64) {
-    // SAFETY: rusage is plain integers, so all-zero is valid; getrusage writes it.
-    // ubs:ignore - libc::rusage is a plain C struct of integers, so all-zero is a valid value; getrusage fills it right after.
-    let mut ru: libc::rusage = unsafe { std::mem::zeroed() };
-    // SAFETY: ru is a valid, writable rusage for the call.
-    let rc = unsafe { libc::getrusage(libc::RUSAGE_CHILDREN, &mut ru) };
-    if rc != 0 {
-        return (0.0, 0.0);
-    }
-    let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
-    (secs(ru.ru_utime), secs(ru.ru_stime))
-}
-
 /// Env var that carries the number of the inherited slot descriptor to the job.
 pub const ENV_SLOT_FD: &str = "TLDR_GOVERNOR_SLOT_FD";
 
-/// Dup the locked descriptor of the first slot of `grant` (dup clears close-on-exec, so the job
-/// and its descendants inherit it, locked) and name it in [`ENV_SLOT_FD`]. The returned fd is
+/// Dup the locked descriptor of the first slot of `grant` (close-on-exec, opened in the job only by
+/// `inherit_in_child`; the job and its descendants inherit it, locked) and name it in [`ENV_SLOT_FD`]. The returned fd is
 /// this process own copy: drop it when the run ends. The flock lives as long as any copy is open.
 fn pass_slot_fd(grant: &Grant, cmd: &mut Command) -> io::Result<OwnedFd> {
-    // SAFETY: dup reads no memory; the descriptor belongs to a slot guard that outlives the call.
-    let fd = unsafe { libc::dup(grant.slots()[0].raw_fd()) };
+    // F_DUPFD_CLOEXEC: the copy is close-on-exec from the moment it exists. A plain dup would
+    // be inheritable until the spawn, so a child that ANOTHER thread of this process spawns in
+    // that window would inherit it and keep this slot locked after this job ended (concurrent
+    // runs in one server). `inherit_in_child` clears the flag in the one child that must have
+    // it. The minimum 3 keeps the number above the standard streams, as the job side requires.
+    // SAFETY: fcntl F_DUPFD_CLOEXEC reads no memory; the descriptor belongs to a slot guard
+    // that outlives the call.
+    let fd = unsafe { libc::fcntl(grant.slots()[0].raw_fd(), libc::F_DUPFD_CLOEXEC, 3) };
     if fd < 0 {
         return Err(io::Error::last_os_error());
     }
@@ -363,6 +363,25 @@ fn pass_slot_fd(grant: &Grant, cmd: &mut Command) -> io::Result<OwnedFd> {
     let owned = unsafe { OwnedFd::from_raw_fd(fd) };
     cmd.env(ENV_SLOT_FD, fd.to_string());
     Ok(owned)
+}
+
+/// Clear close-on-exec on `fds` in the forked child only, right before it execs. The numbers
+/// stay valid in the child, so the env vars that name them need no change.
+fn inherit_in_child(cmd: &mut Command, fds: [i32; 2]) {
+    // SAFETY: the closure runs in the child between fork and exec, where only async-signal-safe
+    // calls are allowed: it makes fcntl calls on integers captured by value, allocates nothing
+    // (`last_os_error` wraps errno without a heap allocation) and touches no lock.
+    unsafe {
+        cmd.pre_exec(move || {
+            for fd in fds {
+                let flags = libc::fcntl(fd, libc::F_GETFD);
+                if flags < 0 || libc::fcntl(fd, libc::F_SETFD, flags & !libc::FD_CLOEXEC) < 0 {
+                    return Err(io::Error::last_os_error());
+                }
+            }
+            Ok(())
+        });
+    }
 }
 
 /// Env var that carries the number of the barrier pipe (read end) to the job.
@@ -378,6 +397,10 @@ fn make_barrier(cmd: &mut Command) -> io::Result<(OwnedFd, OwnedFd)> {
     }
     // SAFETY: both descriptors are fresh and owned by nothing else.
     let (read, write) = unsafe { (OwnedFd::from_raw_fd(fds[0]), OwnedFd::from_raw_fd(fds[1])) };
+    // Both ends close-on-exec: `inherit_in_child` opens the read end in the one job that needs
+    // it. (macOS has no pipe2, so a child spawned by another thread between pipe and fcntl can
+    // still copy an end; that is harmless: the byte is written before the write end closes.)
+    slots::set_cloexec(fds[0], true)?;
     slots::set_cloexec(fds[1], true)?;
     cmd.env(ENV_BARRIER_FD, fds[0].to_string());
     Ok((read, write))
@@ -494,7 +517,7 @@ pub struct RunReport {
     pub outcome: Outcome,
     pub lane: Lane,
     pub threads: usize,
-    /// User and system CPU seconds of the reaped child (`getrusage(RUSAGE_CHILDREN)`).
+    /// User and system CPU seconds of this job alone (the `wait4` usage of its direct child).
     pub user_secs: f64,
     pub sys_secs: f64,
     /// Duty at the end of the run.
@@ -505,8 +528,24 @@ pub struct RunReport {
 /// the supervisor publishes the child CPU rate and duty in the slot files and, in the
 /// heavy lane, re-measures the load and adjusts the duty by the back-off rules. The light
 /// lane keeps its duty fixed at 0.5 and leaves a load sample behind when it finishes.
+/// Installs the process-wide SIGINT handler (a Ctrl-C is forwarded to the job); a caller that
+/// must not touch signal dispositions uses [`run_cancellable`].
 pub fn run(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunReport> {
     supervisor::install_sigint_handler()?;
+    run_cancellable(cfg, grant, cmd, &supervisor::SIGINT_SEEN)
+}
+
+/// [`run`] without the process-wide SIGINT handler: the job is interrupted (SIGINT forwarded
+/// to its process group, as Ctrl-C does for `run`) when `cancel` turns true. For a server that
+/// owns its signal handling and runs several jobs at once, one flag per request. Pass a fresh
+/// `Command` per call: the `pre_exec` closure it adds stays on the `Command`, with this run
+/// bakes in this run descriptor numbers and a second run would reuse them.
+pub fn run_cancellable(
+    cfg: &Config,
+    grant: &Grant,
+    cmd: &mut Command,
+    cancel: &AtomicBool,
+) -> io::Result<RunReport> {
     let duty = Duty::new(admission::DUTY_MAX);
     let publish = |rate: f64, duty: f64| {
         for (i, slot) in grant.slots().iter().enumerate() {
@@ -515,7 +554,7 @@ pub fn run(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunRepo
     };
     // The job inherits a dup of the locked slot descriptor: holding it is its proof of being
     // inside this grant (see `in_grant`). Closed in this process when the run ends.
-    let _slot_fd = pass_slot_fd(grant, cmd)?;
+    let slot_fd = pass_slot_fd(grant, cmd)?;
     publish(0.0, duty.get());
     let heavy = grant.lane == Lane::Heavy;
     let mut prev = (0.0f64, Instant::now());
@@ -538,7 +577,13 @@ pub fn run(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunRepo
     // slot records carry its process group id, which is only known after the spawn. The write
     // end is closed after the one byte, so an error cannot leave the job blocked.
     let (barrier_read, barrier_write) = make_barrier(cmd)?;
+    // Both descriptors are close-on-exec here; only the job this call spawns gets them open.
+    inherit_in_child(cmd, [slot_fd.as_raw_fd(), barrier_read.as_raw_fd()]);
     let _keep_barrier_read = barrier_read;
+    // Test-only hook: lets a test stop this thread between the creation of the descriptors the
+    // job inherits and the spawn (see overlapping_runs_do_not_leak_slot_fds).
+    #[cfg(test)]
+    tests::before_spawn();
     let mut barrier_write = Some(barrier_write);
     let mut on_spawn = |pid: u32| {
         for slot in grant.slots() {
@@ -553,7 +598,7 @@ pub fn run(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunRepo
         cmd,
         supervisor::PERIOD,
         &duty,
-        &supervisor::SIGINT_SEEN,
+        cancel,
         supervisor::TICK,
         &mut on_tick,
         &mut on_spawn,
@@ -561,13 +606,12 @@ pub fn run(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunRepo
     if !heavy {
         let _ = load::record_sample(&cfg.dir);
     }
-    let (user_secs, sys_secs) = reaped_children_cpu_secs();
     Ok(RunReport {
+        user_secs: outcome.user_secs,
+        sys_secs: outcome.sys_secs,
         outcome,
         lane: grant.lane,
         threads: grant.threads(),
-        user_secs,
-        sys_secs,
         final_duty: duty.get(),
     })
 }
@@ -804,5 +848,181 @@ mod tests {
         );
         drop(file);
         let _ = std::fs::remove_file(&path);
+    }
+
+    thread_local! {
+        static BEFORE_SPAWN: std::cell::RefCell<Option<Box<dyn Fn()>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// Called by `run` just before the spawn: runs the hook set by THIS thread, if any.
+    pub(super) fn before_spawn() {
+        BEFORE_SPAWN.with(|h| {
+            if let Some(f) = h.borrow().as_ref() {
+                f();
+            }
+        });
+    }
+
+    fn run_job(cfg: &Config, grant: &Grant, cmd: &mut Command) -> io::Result<RunReport> {
+        run_cancellable(cfg, grant, cmd, &AtomicBool::new(false))
+    }
+
+    fn cpu_secs(r: &RunReport) -> f64 {
+        r.user_secs + r.sys_secs
+    }
+
+    /// Two waits in one process each get their own waiter file, so both are counted.
+    #[test]
+    fn concurrent_waiters_in_one_process_are_all_counted() {
+        let dir = temp_dir("gate-waiters-two");
+        let barrier = std::sync::Barrier::new(3);
+        let mut counted = 0;
+        std::thread::scope(|s| {
+            let handles: Vec<_> = (0..2)
+                .map(|_| {
+                    s.spawn(|| {
+                        let w = register_waiter(&dir).unwrap();
+                        barrier.wait();
+                        barrier.wait();
+                        drop(w);
+                    })
+                })
+                .collect();
+            barrier.wait();
+            counted = queued(&dir);
+            barrier.wait();
+            for h in handles {
+                h.join().unwrap();
+            }
+        });
+        assert_eq!(counted, 2);
+        assert_eq!(queued(&dir), 0);
+    }
+
+    /// The CPU of a report is that job alone: RUSAGE_CHILDREN would add the earlier job to it.
+    #[test]
+    fn per_job_cpu_is_not_cumulative() {
+        let dir = temp_dir("gate-cpu");
+        let cfg = config(&dir, 5000, 1);
+        let grant = acquire(&cfg, Lane::Light).unwrap();
+        let mut busy = Command::new("sh");
+        busy.args(["-c", "i=0; while [ $i -lt 60000 ]; do i=$((i+1)); done"]);
+        let first = cpu_secs(&run_job(&cfg, &grant, &mut busy).unwrap());
+        let mut idle = Command::new("sh");
+        idle.args(["-c", "exit 0"]);
+        let second = cpu_secs(&run_job(&cfg, &grant, &mut idle).unwrap());
+        assert!(first > 0.05, "busy job reported {first} s of CPU");
+        assert!(
+            second < first,
+            "second job reported {second} s, first {first} s: the report is cumulative"
+        );
+    }
+
+    /// Deterministic window: thread B stops after it created the descriptors its job inherits
+    /// and before it spawns; meanwhile job A is spawned. A plain dup would let A inherit the slot
+    /// descriptor and the barrier pipe of B, and B slot would stay locked while A runs.
+    #[test]
+    fn overlapping_runs_do_not_leak_slot_fds() {
+        let dir = temp_dir("gate-leak");
+        let cfg = config(&dir, 5000, 1);
+        let grant_a = acquire(&cfg, Lane::Light).unwrap();
+        let grant_b = acquire(&cfg, Lane::Light).unwrap();
+        let index_b = grant_b.slots()[0].index();
+        let marker = dir.join("a-started");
+        let (window_tx, window_rx) = std::sync::mpsc::channel::<()>();
+        let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+        let (b_free, a_still_running) = std::thread::scope(|s| {
+            let cfg_b = cfg.clone();
+            let b = s.spawn(move || {
+                BEFORE_SPAWN.with(|h| {
+                    *h.borrow_mut() = Some(Box::new(move || {
+                        let _ = window_tx.send(());
+                        let _ = go_rx.recv_timeout(Duration::from_secs(10));
+                    }));
+                });
+                let mut cmd = Command::new("true");
+                let _ = run_job(&cfg_b, &grant_b, &mut cmd);
+                drop(grant_b);
+            });
+            window_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("B reached its spawn window");
+            let cfg_a = cfg.clone();
+            let marker_a = marker.clone();
+            let a = s.spawn(move || {
+                let mut cmd = Command::new("sh");
+                cmd.args(["-c", "touch \"$0\"; sleep 2"]).arg(&marker_a);
+                let _ = run_job(&cfg_a, &grant_a, &mut cmd);
+            });
+            let until = Instant::now() + Duration::from_secs(5);
+            while !marker.exists() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = go_tx.send(());
+            b.join().unwrap();
+            let free = slots::try_acquire_slot(&dir, index_b).unwrap().is_some();
+            (free, !a.is_finished())
+        });
+        assert!(
+            a_still_running,
+            "job A ended before the check: the test proves nothing"
+        );
+        assert!(
+            b_free,
+            "slot of B is still locked by a descriptor that job A inherited"
+        );
+    }
+
+    fn sigint_action() -> usize {
+        // SAFETY: libc::sigaction is integers, a sigset and an Option<fn>, so all-zero is valid.
+        // ubs:ignore - libc::sigaction is integers, a sigset and an Option<fn>, so all-zero is a valid value; sigaction fills it right after.
+        let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: a null new action only reads the current disposition into `old`.
+        unsafe { libc::sigaction(libc::SIGINT, std::ptr::null(), &mut old) };
+        old.sa_sigaction
+    }
+
+    /// `run` installs the process-wide SIGINT handler, `run_cancellable` must not. Starts from
+    /// SIG_DFL so that an earlier test that left the handler installed cannot hide a change.
+    #[test]
+    fn run_cancellable_does_not_touch_sigint() {
+        let dir = temp_dir("gate-sigint");
+        let cfg = config(&dir, 5000, 1);
+        let grant = acquire(&cfg, Lane::Light).unwrap();
+        // SAFETY: signal takes an integer signal and a handler constant and touches no memory.
+        let saved = unsafe { libc::signal(libc::SIGINT, libc::SIG_DFL) };
+        let before = sigint_action();
+        let mut cmd = Command::new("true");
+        let ran = run_job(&cfg, &grant, &mut cmd);
+        let after = sigint_action();
+        // SAFETY: restores the handler that was installed before this test.
+        unsafe { libc::signal(libc::SIGINT, saved) };
+        assert!(ran.is_ok());
+        assert_eq!(before, libc::SIG_DFL);
+        assert_eq!(after, before, "the run replaced the SIGINT handler");
+    }
+
+    /// Raising the cancel flag ends a running job the way Ctrl-C does (SIGINT to its group).
+    #[test]
+    fn run_cancellable_stops_the_job_on_cancel() {
+        let dir = temp_dir("gate-cancel");
+        let cfg = config(&dir, 5000, 1);
+        let grant = acquire(&cfg, Lane::Light).unwrap();
+        let cancel = std::sync::atomic::AtomicBool::new(false);
+        let started = Instant::now();
+        let report = std::thread::scope(|s| {
+            s.spawn(|| {
+                std::thread::sleep(Duration::from_millis(400));
+                cancel.store(true, std::sync::atomic::Ordering::SeqCst);
+            });
+            let mut cmd = Command::new("sleep");
+            cmd.arg("30");
+            run_cancellable(&cfg, &grant, &mut cmd, &cancel).unwrap()
+        });
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert!(report.outcome.interrupted);
+        assert!(report.outcome.signaled);
+        assert_eq!(report.outcome.code, 128 + libc::SIGINT);
     }
 }

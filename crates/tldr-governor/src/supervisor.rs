@@ -110,6 +110,10 @@ pub struct Outcome {
     pub signaled: bool,
     /// Wall time from spawn to exit.
     pub wall: Duration,
+    /// User CPU seconds of the direct child alone (`wait4` rusage, not RUSAGE_CHILDREN).
+    pub user_secs: f64,
+    /// System CPU seconds of the direct child alone.
+    pub sys_secs: f64,
 }
 
 impl Outcome {
@@ -203,14 +207,16 @@ struct Run<'a> {
     tick_every: Duration,
     last_tick: Instant,
     on_tick: &'a mut dyn FnMut(u32),
+    /// User and system CPU seconds of the child, set when it is reaped.
+    cpu: (f64, f64),
 }
 
 impl Run<'_> {
     /// Signal the process group of the child. `Ok(Some(status))` when the signal failed with
     /// EPERM AND the direct child has exited: macOS answers EPERM for a group whose only
-    /// member is a zombie or is just exiting, which means "gone". `try_wait` is polled for up
+    /// member is a zombie or is just exiting, which means "gone". `try_reap` is polled for up
     /// to [`EPERM_EXIT_WAIT`] because an exiting child is not reapable at that instant (seen
-    /// in practice: a bare `try_wait` right after the EPERM still says "running"). The exit
+    /// in practice: a bare `try_reap` right after the EPERM still says "running"). The exit
     /// status is handed back, so a child that exits while it is stopped or about to be
     /// stopped keeps its own exit code. Every other failure, EPERM with a child that stays
     /// alive included, is returned as an error: a job that cannot be signalled cannot be
@@ -221,7 +227,7 @@ impl Run<'_> {
             Err(e) if e.raw_os_error() == Some(libc::EPERM) => {
                 let until = Instant::now() + EPERM_EXIT_WAIT;
                 loop {
-                    if let Some(status) = self.child.try_wait()? {
+                    if let Some(status) = self.try_reap()? {
                         return Ok(Some(status));
                     }
                     if Instant::now() >= until {
@@ -231,6 +237,34 @@ impl Run<'_> {
                 }
             }
             Err(e) => Err(e),
+        }
+    }
+    /// Non-blocking reap of the direct child with `wait4`, which also returns the resource usage
+    /// of that child alone: `RUSAGE_CHILDREN` adds up every child this process ever reaped, which is
+    /// wrong when jobs run one after another or at the same time in one process. `Ok(None)` while
+    /// the child runs. std `Child::try_wait` cannot return the usage, so it is not called once the
+    /// supervisor runs (a second wait on a reaped pid would fail with ECHILD).
+    fn try_reap(&mut self) -> io::Result<Option<ExitStatus>> {
+        let mut status: libc::c_int = 0;
+        // SAFETY: rusage is plain integers, so all-zero is valid; wait4 writes it.
+        // ubs:ignore - libc::rusage is a plain C struct of integers, so all-zero is a valid value; wait4 fills it right after.
+        let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
+        loop {
+            // SAFETY: status and usage are valid writable locations for the call, and pid is the
+            // pid of a child of this process that nothing else waits for.
+            let rc = unsafe { libc::wait4(self.pid, &mut status, libc::WNOHANG, &mut usage) };
+            if rc == self.pid {
+                let secs = |t: libc::timeval| t.tv_sec as f64 + t.tv_usec as f64 / 1e6;
+                self.cpu = (secs(usage.ru_utime), secs(usage.ru_stime));
+                return Ok(Some(ExitStatus::from_raw(status)));
+            }
+            if rc == 0 {
+                return Ok(None);
+            }
+            let err = io::Error::last_os_error();
+            if err.raw_os_error() != Some(libc::EINTR) {
+                return Err(err);
+            }
         }
     }
     /// Wait up to `d`, polling the child, the interrupt flag and the tick timer every
@@ -247,7 +281,7 @@ impl Run<'_> {
                     return Ok(Some(status));
                 }
             }
-            if let Some(status) = self.child.try_wait()? {
+            if let Some(status) = self.try_reap()? {
                 return Ok(Some(status));
             }
             let now = Instant::now();
@@ -380,6 +414,7 @@ pub fn supervise_with_spawn(
         tick_every,
         last_tick: Instant::now(),
         on_tick,
+        cpu: (0.0, 0.0),
     };
     let driven = run.drive(period, duty);
     let (status, cycles) = match driven {
@@ -429,6 +464,8 @@ pub fn supervise_with_spawn(
         interrupted: run.interrupted,
         signaled: status.code().is_none(),
         wall: started.elapsed(),
+        user_secs: run.cpu.0,
+        sys_secs: run.cpu.1,
     })
 }
 
@@ -590,6 +627,7 @@ mod tests {
             tick_every: TICK,
             last_tick: Instant::now(),
             on_tick: &mut tick,
+            cpu: (0.0, 0.0),
         };
         let status = match run
             .signal_group(libc::SIGSTOP)

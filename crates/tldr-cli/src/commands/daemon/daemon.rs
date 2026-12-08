@@ -23,7 +23,7 @@ use dashmap::DashMap;
 use tokio::sync::{watch, RwLock};
 
 use super::error::{DaemonError, DaemonResult};
-use super::ipc::{read_command, send_response, IpcListener, IpcStream};
+use super::ipc::{read_command_with_flags, send_response, IpcListener, IpcStream};
 use super::logging::{
     DaemonLogger, EVENT_ERROR, EVENT_LIFECYCLE, EVENT_REQUEST, EVENT_RESPONSE, EVENT_SLOW,
     SLOW_REQUEST_MS,
@@ -32,7 +32,7 @@ use super::salsa::{QueryCache, QueryKey};
 use super::scoped::{attach_walk_issues, ScopedFuture};
 use super::types::{
     AllSessionsSummary, DaemonCommand, DaemonConfig, DaemonResponse, DaemonStatus, HookStats,
-    SalsaCacheStats, SessionStats, HOOK_FLUSH_THRESHOLD,
+    SalsaCacheStats, SessionStats, CACHE_ONLY_MISS_STATUS, HOOK_FLUSH_THRESHOLD,
 };
 
 #[cfg(test)]
@@ -51,6 +51,16 @@ use tldr_core::{
 // =============================================================================
 // Helper Functions
 // =============================================================================
+
+/// The answer to a `"cache_only": true` request whose heavy command has no cached result
+/// (governor-router-cache-only-v1, TRDD-H5A8IN11). Status `"miss"`: the client falls back to
+/// computing in its own grant. Nothing was computed and nothing was inserted.
+fn cache_only_miss() -> DaemonResponse {
+    DaemonResponse::Error {
+        status: CACHE_ONLY_MISS_STATUS.to_string(),
+        error: "cache miss: a cache_only request is never computed by the daemon".to_string(),
+    }
+}
 
 /// Hash a slice of string arguments into a u64 for cache key generation.
 fn hash_str_args(parts: &[&str]) -> u64 {
@@ -826,10 +836,10 @@ impl TLDRDaemon {
     /// Handle a single client connection.
     async fn handle_connection(self: &Arc<Self>, stream: &mut IpcStream) -> DaemonResult<()> {
         // Read command
-        let cmd = read_command(stream).await?;
+        let (cmd, cache_only) = read_command_with_flags(stream).await?;
 
         // Handle command
-        let response = self.handle_command(cmd).await;
+        let response = self.handle_command_with(cmd, cache_only).await;
 
         // Send response
         send_response(stream, &response).await?;
@@ -846,6 +856,23 @@ impl TLDRDaemon {
     /// request slower than `slow_request_ms` logs a `slow` marker. Logging
     /// is best-effort and never affects the response.
     pub async fn handle_command(&self, cmd: DaemonCommand) -> DaemonResponse {
+        self.handle_command_with(cmd, false).await
+    }
+
+    /// [`Self::handle_command`] for a request that may carry the top-level `"cache_only"` flag
+    /// (governor-router-cache-only-v1, TRDD-H5A8IN11).
+    ///
+    /// WHY: a client inside a governor grant already holds its slot. If this daemon computed
+    /// for it, the work would run on the daemon's own unsized runtime, outside every slot (a
+    /// bypass of the governor), or take a second slot while the client waits (a deadlock on a
+    /// one-heavy-slot machine). With `cache_only` a heavy command is answered from the cache
+    /// or with status `"miss"`, and the client computes in its own grant. Cheap commands
+    /// (ping, status, notify, track, shutdown) are unaffected.
+    pub async fn handle_command_with(
+        &self,
+        cmd: DaemonCommand,
+        cache_only: bool,
+    ) -> DaemonResponse {
         let started = Instant::now();
         let (command, path) = describe_command(&cmd);
         self.logger.emit(
@@ -862,7 +889,8 @@ impl TLDRDaemon {
         // thread at every `.await`), and what it holds goes into THIS answer
         // only, so two concurrent requests never share a list.
         let scope = tldr_core::walker::WalkScope::new();
-        let response = ScopedFuture::new(scope.clone(), self.dispatch_command(cmd)).await;
+        let response =
+            ScopedFuture::new(scope.clone(), self.dispatch_command(cmd, cache_only)).await;
         let walk_issues = scope.take();
         let (response, attached) = attach_walk_issues(response, &walk_issues);
         if !attached {
@@ -886,8 +914,20 @@ impl TLDRDaemon {
         }
 
         let duration_ms = started.elapsed().as_secs_f64() * 1000.0;
-        let is_error = matches!(response, DaemonResponse::Error { .. });
-        let status = if is_error { "error" } else { "ok" };
+        // A cache-only miss is an answer, not a failure: it is logged as `miss`, never as an
+        // `error` event (every governed CLI call on a cold cache would add one).
+        let is_miss = matches!(
+            &response,
+            DaemonResponse::Error { status, .. } if status == CACHE_ONLY_MISS_STATUS
+        );
+        let is_error = matches!(response, DaemonResponse::Error { .. }) && !is_miss;
+        let status = if is_miss {
+            "miss"
+        } else if is_error {
+            "error"
+        } else {
+            "ok"
+        };
         self.logger.emit(
             EVENT_RESPONSE,
             &command,
@@ -930,7 +970,18 @@ impl TLDRDaemon {
 
     /// Dispatch a daemon command to its handler (the pre-#67
     /// `handle_command` body, behaviorally unchanged).
-    async fn dispatch_command(&self, cmd: DaemonCommand) -> DaemonResponse {
+    async fn dispatch_command(&self, cmd: DaemonCommand, cache_only: bool) -> DaemonResponse {
+        // governor-router-cache-only-v1 (TRDD-H5A8IN11): Warm and Semantic never answer from a
+        // cache, they only compute. For a request from inside a grant that is a miss, before
+        // any work: the client computes in its own grant.
+        if cache_only
+            && matches!(
+                cmd,
+                DaemonCommand::Warm { .. } | DaemonCommand::Semantic { .. }
+            )
+        {
+            return cache_only_miss();
+        }
         match cmd {
             DaemonCommand::Ping => DaemonResponse::Status {
                 status: "ok".to_string(),
@@ -1242,6 +1293,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 match tldr_search(&pattern, &self.project, None, 2, max, 1000, None) {
                     Ok(result) => {
                         let val = serde_json::to_value(&result).unwrap_or_default();
@@ -1287,6 +1344,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 let options = EnrichedSearchOptions {
                     top_k: k,
                     include_callgraph: with_callgraph,
@@ -1325,6 +1388,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 // Issue #59: record input hashes for the CANONICAL spelling
                 // (the resolver the notify invalidation walk uses) AND the
                 // raw request spelling — a notify arriving under any
@@ -1351,6 +1420,12 @@ impl TLDRDaemon {
                     QueryKey::new("tree", hash_str_args(&[&root_str]), resolve_language(None));
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 match get_file_tree(&root, None, true, None) {
                     Ok(result) => {
@@ -1391,6 +1466,9 @@ impl TLDRDaemon {
                 // PER REQUEST on the way out, so one slot serves every depth.
                 let mut result = if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     cached
+                } else if cache_only {
+                    // governor-router-cache-only-v1 (TRDD-H5A8IN11): see the other arms.
+                    return cache_only_miss();
                 } else {
                     match get_code_structure(&path, language, 0, None) {
                         Ok(result) => {
@@ -1444,6 +1522,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 match get_relevant_context(&self.project, &entry, d, lang, true, None) {
                     Ok(result) => {
                         let val = serde_json::to_value(&result).unwrap_or_default();
@@ -1475,6 +1559,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 // Issue #59: input hashes for canonical + raw spellings
                 // (see the Extract handler).
                 let file_hash = file_input_hashes(&file);
@@ -1504,6 +1594,12 @@ impl TLDRDaemon {
                 let key = dfg_query_key(&file, &function, language);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 // Issue #59: input hashes for canonical + raw spellings
                 // (see the Extract handler).
@@ -1544,6 +1640,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 // Issue #59: input hashes for canonical + raw spellings
                 // (see the Extract handler).
                 let file_hash = file_input_hashes(&file);
@@ -1578,6 +1680,12 @@ impl TLDRDaemon {
                 let key = calls_query_key(&root, lang, max);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 // daemon-calls-payload-v1: build with the SAME v2 builder and
                 // config the CLI's direct-compute path uses, then cache and
@@ -1635,6 +1743,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 let graph = match build_project_call_graph(&self.project, lang, None, true) {
                     Ok(g) => g,
                     Err(e) => {
@@ -1672,6 +1786,12 @@ impl TLDRDaemon {
                 let key = QueryKey::new("dead", hash_str_args(&[&root_str, &entry_str]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 let graph = match build_project_call_graph(&root, lang, None, true) {
                     Ok(g) => g,
@@ -1728,6 +1848,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 let graph = match build_project_call_graph(&root, lang, None, true) {
                     Ok(g) => g,
                     Err(e) => {
@@ -1767,6 +1893,12 @@ impl TLDRDaemon {
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
                 }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
+                }
                 // Issue #59: input hashes for canonical + raw spellings
                 // (see the Extract handler).
                 let file_hash = file_input_hashes(&file);
@@ -1794,6 +1926,12 @@ impl TLDRDaemon {
                 let key = QueryKey::new("importers", hash_str_args(&[&module, &root_str]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 match find_importers(&root, &module, lang) {
                     Ok(result) => {
@@ -1839,6 +1977,12 @@ impl TLDRDaemon {
                 let key = QueryKey::new("change_impact", hash_str_args(&[&files_str]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
+                }
+                // governor-router-cache-only-v1 (TRDD-H5A8IN11): a request from inside a governor
+                // grant must never make this daemon compute (it would run on the daemon's own
+                // unsized pool, outside any slot): answer from the cache, or report a miss.
+                if cache_only {
+                    return cache_only_miss();
                 }
                 let changed: Option<Vec<PathBuf>> = files;
                 match change_impact(&self.project, changed.as_deref(), lang) {
@@ -2087,6 +2231,9 @@ impl TLDRDaemon {
             // `tldr daemon status` surfaces both as additive fields.
             log_path: Some(self.logger.log_path().to_path_buf()),
             log_size_bytes: self.logger.log_size_bytes(),
+            // governor-router-cache-only-v1 (TRDD-H5A8IN11): the capability probe of a router
+            // inside a grant. An older daemon omits it and is never sent work from a grant.
+            cache_only: Some(true),
         }
     }
 

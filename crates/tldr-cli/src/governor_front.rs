@@ -10,59 +10,18 @@
 //! threads, cycles, wall and CPU milliseconds, duty); the tests read it.
 
 use std::io::{IsTerminal, Write};
-use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 use std::time::Instant;
 
 use serde_json::json;
 use tldr_governor::gate::{self, AcquireError, Config};
+use tldr_governor::job::{busy_message, lane_name, trace, watch_orphan};
 use tldr_governor::slots::Lane;
 
 /// Exit code of a job that waited longer than `TLDR_QUEUE_TIMEOUT` (EX_TEMPFAIL).
 pub const EXIT_BUSY: u8 = 75;
 /// Env var the supervisor sets for its `__job` child: the threads the grant allows.
-pub const ENV_THREADS: &str = "TLDR_GOVERNED_THREADS";
-
-fn lane_name(lane: Lane) -> &'static str {
-    match lane {
-        Lane::Light => "light",
-        Lane::Heavy => "heavy",
-    }
-}
-
-/// Append one line to the file named by `TLDR_GOVERNOR_TRACE` (single write, O_APPEND, so
-/// concurrent fronts do not interleave). Best effort.
-fn trace(line: &str) {
-    let Some(path) = std::env::var_os("TLDR_GOVERNOR_TRACE").map(PathBuf::from) else {
-        return;
-    };
-    if let Ok(mut f) = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)
-    {
-        let _ = f.write_all(format!("{line}\n").as_bytes());
-    }
-}
-
-/// Job side, supervised case only (`TLDR_GOVERNED_THREADS` set):
-///
-/// Exit when the supervisor (the parent at start) is gone, so an orphaned job never keeps
-/// running unthrottled after its front process was killed. Polls every 250 ms; the job is
-/// stopped most of the time, but the kernel resumes an orphaned stopped group anyway.
-fn exit_when_orphaned() {
-    // SAFETY: getppid takes no arguments and touches no memory.
-    let parent = unsafe { libc::getppid() };
-    let _ = std::thread::Builder::new()
-        .name("tldr-orphan-watch".into())
-        .spawn(move || loop {
-            std::thread::sleep(std::time::Duration::from_millis(250));
-            // SAFETY: as above.
-            if unsafe { libc::getppid() } != parent {
-                std::process::exit(1);
-            }
-        });
-}
+pub use tldr_governor::job::ENV_THREADS;
 
 /// True when this process is INSIDE a grant (the `__job` child of a supervisor, or a `tldr` that
 /// descends from it) and therefore takes no slot of its own. The rule is `gate::in_grant`: the
@@ -87,7 +46,7 @@ pub fn size_nested_pool() {
 /// no watchdog runs.
 pub fn size_job_pool() {
     if std::env::var_os(ENV_THREADS).is_some() {
-        exit_when_orphaned();
+        watch_orphan();
     }
     let threads = std::env::var(ENV_THREADS)
         .ok()
@@ -108,7 +67,7 @@ pub fn run_front(lane: Lane, args: &[std::ffi::OsString]) -> ExitCode {
     let grant = match gate::acquire(&cfg, lane) {
         Ok(g) => g,
         Err(AcquireError::Timeout { queued }) => {
-            eprintln!("tldr: busy — {queued} jobs queued, retry");
+            eprintln!("{}", busy_message(queued));
             return ExitCode::from(EXIT_BUSY);
         }
         Err(AcquireError::Io(e)) => {

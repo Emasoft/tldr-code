@@ -523,9 +523,32 @@ where
 /// `DaemonError::InvalidMessage` before this function runs, so no
 /// post-allocation re-check is needed here (#17, #25).
 pub async fn read_command(stream: &mut IpcStream) -> DaemonResult<DaemonCommand> {
+    Ok(read_command_with_flags(stream).await?.0)
+}
+
+/// Like [`read_command`], and also the top-level `"cache_only"` request flag
+/// (governor-router-cache-only-v1, TRDD-H5A8IN11).
+///
+/// WHY a flag beside the command and not a field of [`DaemonCommand`]: the flag
+/// applies to every heavy command, and a client that sends none (warm, query, raw
+/// callers) must keep working unchanged. A client inside a governor grant sets it
+/// so the daemon answers from its cache or reports a miss and NEVER computes:
+/// the daemon computing for it would run on the daemon's own unsized pool, outside
+/// any slot, which is the bypass this flag closes. The command is parsed exactly
+/// as before; the flag is read from the same text by a second, tiny parse.
+pub async fn read_command_with_flags(
+    stream: &mut IpcStream,
+) -> DaemonResult<(DaemonCommand, bool)> {
+    #[derive(serde::Deserialize)]
+    struct Flags {
+        #[serde(default)]
+        cache_only: bool,
+    }
     let json = stream.recv_raw().await?;
     let cmd: DaemonCommand = serde_json::from_str(&json)?;
-    Ok(cmd)
+    // A malformed flag (not a bool) is treated as absent, the old behaviour.
+    let cache_only = serde_json::from_str::<Flags>(&json).is_ok_and(|f| f.cache_only);
+    Ok((cmd, cache_only))
 }
 
 /// Send a response to a client connection.

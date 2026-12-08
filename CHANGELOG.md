@@ -846,6 +846,18 @@
 
 ### Fixed
 
+- **A governed `tldr` no longer makes a running daemon compute for it**
+  (governor-router-cache-only-v1, TRDD-H5A8IN11 phase 3,
+  `crates/tldr-cli/src/commands/daemon_router.rs`, `daemon/{daemon,ipc,types}.rs`, `main.rs`).
+  A `tldr` command inside a governor grant that found a running daemon sent it the request and the
+  daemon computed it inline on its own unsized runtime, outside every slot, which bypassed the
+  governor. Inside a grant the router now sends `"cache_only": true` and only to a daemon whose
+  `status` reply declares `cache_only` (an older daemon ignores the unknown field, so it is not
+  routed to at all). The daemon answers a heavy command from its cache, or with status `miss`
+  without computing or inserting; the command then computes in its own grant. A miss is logged as
+  a `fallback` line `daemon cache miss`, and as a `miss` response, not an `error`. `warm` and
+  `daemon query` send no flag and keep filling the cache. The raw `status` reply gains an additive
+  `cache_only` field; the `tldr daemon status` command output is unchanged.
 - **C++ classes declared with an export macro keep their real name in more commands**
   (cpp-export-macro-class-name-v2, TRDD-Y5QF9M88, `crates/tldr-core/src/inheritance/cpp.rs`,
   `crates/tldr-core/src/callgraph/languages/cpp.rs`, `crates/tldr-core/src/ast/extractor.rs`).

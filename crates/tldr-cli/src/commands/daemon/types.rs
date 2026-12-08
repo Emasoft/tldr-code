@@ -536,6 +536,11 @@ fn default_top_k() -> usize {
     10
 }
 
+/// Status of the `DaemonResponse::Error` a daemon answers a `"cache_only": true` request with
+/// when the heavy command has no cached answer (governor-router-cache-only-v1,
+/// TRDD-H5A8IN11). It is a miss, not a failure: the client computes in its own grant.
+pub const CACHE_ONLY_MISS_STATUS: &str = "miss";
+
 /// Response from daemon
 ///
 /// IMPORTANT: Variant order matters for serde(untagged)!
@@ -581,6 +586,15 @@ pub enum DaemonResponse {
         /// field, same back-compat contract as `log_path`.
         #[serde(skip_serializing_if = "Option::is_none")]
         log_size_bytes: Option<u64>,
+        /// governor-router-cache-only-v1 (TRDD-H5A8IN11): `true` when this daemon
+        /// understands the top-level `"cache_only": true` request flag (a heavy
+        /// command is answered from the cache or with status `"miss"`, never computed).
+        /// A router inside a governor grant probes this before it routes: an older
+        /// daemon silently ignores the unknown flag and would compute on its own
+        /// unsized pool, outside any slot, so the router must not send it work.
+        /// Additive field, same back-compat contract as `log_path`.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        cache_only: Option<bool>,
     },
 
     /// Notify response (4 required fields)

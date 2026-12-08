@@ -105,6 +105,21 @@ Prints JSON: `ncpu`, `ceiling`, `light_slots`, `heavy_slots`, `slots_held` (slot
 The exit code of the command, except: 75 queue timeout, 1 governor failure, 128+N when the
 command was killed by signal N (no stdout is printed then).
 
+## Daemon routing from inside a grant
+
+A governed command that finds a running per-project daemon (`tldr daemon start`) only reads it.
+Inside a grant the router first asks the daemon for its `status` (once per process) and routes only
+if the reply says `"cache_only": true`; an older daemon ignores unknown request fields and would
+compute on its own runtime outside every slot, so it is not used from a grant and the command
+computes in its own grant (the fallback is logged as `daemon does not declare cache-only support`). To a daemon that
+declares the capability the router sends `"cache_only": true`: a heavy command is answered from
+the daemon cache, or with status `miss` without any computation or cache insert, and the command
+then computes in its own grant. A miss is logged in the daemon log as a `fallback` line
+`daemon cache miss`. Clients that hold no slot (`daemon warm`, `daemon query`, raw clients) send no
+flag and keep filling the cache; the daemon still computes for them ungoverned until it is
+governed in a later phase. Restart a daemon started before an upgrade: it keeps running its old
+code and is not routed to from a grant.
+
 ## Not covered yet
 
 Windows (the governor is unix only; there `tldr` runs ungoverned), the daemon, the MCP server and
