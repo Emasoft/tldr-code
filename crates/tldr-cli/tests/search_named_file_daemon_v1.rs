@@ -3,9 +3,9 @@
 //!
 //! The CLI computes the language of a named file itself (extension, else the
 //! shebang through `resolve_target_language`, else Text) and sends it to the
-//! daemon. A client that omits `language` (an older CLI, a raw `daemon query`)
-//! leaves the choice to the daemon, which used `from_directory(file)` then Python:
-//! a bash script got Python parsing, so its cards differed from the cold CLI.
+//! daemon. A served daemon never computes: a client that omits `language` (an
+//! older CLI, a raw `daemon query`) gets a miss answer, never a language guessed
+//! by the daemon (which once parsed a bash script as Python).
 //!
 //! These tests spawn a REAL daemon (30-minute idle timeout): the stop guard
 //! below is mandatory and runs on failure too. The fixture lives in a temp
@@ -36,6 +36,7 @@ const FILES: [(&str, &[u8]); 4] = [
 struct DaemonStopGuard {
     project: PathBuf,
     registry_dir: PathBuf,
+    governor_dir: PathBuf,
 }
 
 impl Drop for DaemonStopGuard {
@@ -44,17 +45,24 @@ impl Drop for DaemonStopGuard {
             .args(["daemon", "stop", "--project"])
             .arg(&self.project)
             .env("TLDR_DAEMON_REGISTRY_DIR", &self.registry_dir)
+            .env("TLDR_GOVERNOR_DIR", &self.governor_dir)
             .output();
     }
 }
 
-fn wait_for_daemon_running(project: &Path, timeout: Duration, registry_dir: &Path) -> bool {
+fn wait_for_daemon_running(
+    project: &Path,
+    timeout: Duration,
+    registry_dir: &Path,
+    governor_dir: &Path,
+) -> bool {
     let start = Instant::now();
     while start.elapsed() < timeout {
         let out = Command::new(env!("CARGO_BIN_EXE_tldr"))
             .args(["daemon", "status", "--project"])
             .arg(project)
             .env("TLDR_DAEMON_REGISTRY_DIR", registry_dir)
+            .env("TLDR_GOVERNOR_DIR", governor_dir)
             .output();
         if let Ok(out) = out {
             let stdout = String::from_utf8_lossy(&out.stdout);
@@ -69,11 +77,13 @@ fn wait_for_daemon_running(project: &Path, timeout: Duration, registry_dir: &Pat
     false
 }
 
-/// Run `tldr` with `args` under `registry_dir`; return (stdout, exit code).
-fn run_tldr(args: &[&str], registry_dir: &Path) -> (String, Option<i32>) {
+/// Run `tldr` with `args` under `registry_dir` and the private governor slot
+/// dir `governor_dir`; return (stdout, exit code).
+fn run_tldr(args: &[&str], registry_dir: &Path, governor_dir: &Path) -> (String, Option<i32>) {
     let out = Command::new(env!("CARGO_BIN_EXE_tldr"))
         .args(args)
         .env("TLDR_DAEMON_REGISTRY_DIR", registry_dir)
+        .env("TLDR_GOVERNOR_DIR", governor_dir)
         .output()
         .expect("spawn tldr");
     (
@@ -83,7 +93,12 @@ fn run_tldr(args: &[&str], registry_dir: &Path) -> (String, Option<i32>) {
 }
 
 /// `tldr search` in `mode` on `file`; the parsed JSON report.
-fn search_json(mode: &str, file: &Path, registry_dir: &Path) -> serde_json::Value {
+fn search_json(
+    mode: &str,
+    file: &Path,
+    registry_dir: &Path,
+    governor_dir: &Path,
+) -> serde_json::Value {
     let file = file.to_str().expect("utf-8 path");
     let mut args = vec!["search"];
     match mode {
@@ -92,7 +107,7 @@ fn search_json(mode: &str, file: &Path, registry_dir: &Path) -> serde_json::Valu
         _ => args.push("NEEDLE"),
     }
     args.extend_from_slice(&[file, "--no-callgraph", "-f", "json"]);
-    let (stdout, code) = run_tldr(&args, registry_dir);
+    let (stdout, code) = run_tldr(&args, registry_dir, governor_dir);
     assert_eq!(code, Some(0), "{mode} {file}: exit code; stdout: {stdout}");
     serde_json::from_str(&stdout).expect("search stdout is a JSON report")
 }
@@ -102,6 +117,10 @@ struct Fixture {
     project: PathBuf,
     cold_registry: tempfile::TempDir,
     daemon_registry: tempfile::TempDir,
+    /// Private governor slot dir (`TLDR_GOVERNOR_DIR`) for every tldr this test
+    /// spawns: in the shared default pool, jobs of other sessions can hold the
+    /// slots, and the cold search then exits 75 ("busy — jobs queued, retry").
+    governor: tempfile::TempDir,
 }
 
 fn fixture() -> Fixture {
@@ -125,17 +144,23 @@ fn fixture() -> Fixture {
             .prefix("search-named-daemon-reg-")
             .tempdir()
             .expect("daemon registry"),
+        governor: tempfile::Builder::new()
+            .prefix("search-named-governor-")
+            .tempdir()
+            .expect("governor dir"),
     }
 }
 
 /// Start the daemon of `fx.project`; the returned guard stops it.
 fn start_daemon(fx: &Fixture) -> DaemonStopGuard {
     let registry = fx.daemon_registry.path().to_path_buf();
+    let governor = fx.governor.path().to_path_buf();
     // The guard exists BEFORE the start is checked, so a failed start or a failed
     // wait still stops whatever came up.
     let guard = DaemonStopGuard {
         project: fx.project.clone(),
         registry_dir: registry.clone(),
+        governor_dir: governor.clone(),
     };
     let (stdout, code) = run_tldr(
         &[
@@ -145,10 +170,11 @@ fn start_daemon(fx: &Fixture) -> DaemonStopGuard {
             fx.project.to_str().expect("utf-8"),
         ],
         &registry,
+        &governor,
     );
     assert_eq!(code, Some(0), "daemon start failed: {stdout}");
     assert!(
-        wait_for_daemon_running(&fx.project, Duration::from_secs(10), &registry),
+        wait_for_daemon_running(&fx.project, Duration::from_secs(10), &registry, &governor),
         "daemon never became reachable within 10 s"
     );
     guard
@@ -186,6 +212,7 @@ fn daemon_routed_search_matches_the_cold_cli_for_a_named_file() {
                 mode,
                 &fx.project.join(name),
                 fx.cold_registry.path(),
+                fx.governor.path(),
             ));
         }
     }
@@ -196,7 +223,7 @@ fn daemon_routed_search_matches_the_cold_cli_for_a_named_file() {
     let mut i = 0;
     for (name, _) in FILES {
         for mode in modes {
-            let warm = search_json(mode, &fx.project.join(name), registry);
+            let warm = search_json(mode, &fx.project.join(name), registry, fx.governor.path());
             assert_eq!(warm, cold[i], "{mode} {name}: daemon vs cold CLI report");
             i += 1;
         }
@@ -225,6 +252,7 @@ fn daemon_routed_search_matches_the_cold_cli_for_a_named_file() {
             "text",
         ],
         registry,
+        fx.governor.path(),
     );
     assert_eq!(code, Some(0), "daemon log: {log}");
     assert!(
@@ -233,23 +261,18 @@ fn daemon_routed_search_matches_the_cold_cli_for_a_named_file() {
     );
 }
 
-/// A client that sends no `language` (an older CLI, a raw `daemon query`) gets
-/// the answer the cold CLI gives for the same file: a Bash shebang script is not
-/// parsed as Python.
+/// A client that sends no `language` (an older CLI, a raw `daemon query`) gets a
+/// miss answer, not cards. Since 3b stage 1 the daemon is served
+/// (ComputeMode::Never): it never computes, and `served_language` has no answer
+/// for a language-less request, so spec H5A8IN11-3b section 8 Q2 (final: strict
+/// miss) makes the daemon reply `status: "miss"` instead of guessing a language.
+/// The CLI path always sends the language it detected, so routed searches still
+/// equal the cold CLI; the test above checks that.
 #[test]
-fn raw_daemon_query_without_language_matches_the_cold_cli() {
+fn raw_daemon_query_without_language_is_answered_with_a_miss() {
     let fx = fixture();
-    let mut cold = Vec::new();
-    for (name, _) in FILES {
-        cold.push(search_json(
-            "bm25",
-            &fx.project.join(name),
-            fx.cold_registry.path(),
-        ));
-    }
-
     let _guard = start_daemon(&fx);
-    for (i, (name, _)) in FILES.iter().enumerate() {
+    for (name, _) in FILES {
         let params = serde_json::json!({
             "query": "NEEDLE",
             "root": fx.project.join(name),
@@ -271,23 +294,20 @@ fn raw_daemon_query_without_language_matches_the_cold_cli() {
                 "json",
             ],
             fx.daemon_registry.path(),
+            fx.governor.path(),
         );
         assert_eq!(code, Some(0), "{name}: daemon query; stdout: {stdout}");
         let raw: serde_json::Value = serde_json::from_str(&stdout).expect("daemon query JSON");
         // The daemon wraps the report in a `result` envelope on some versions.
         let report = raw.get("result").unwrap_or(&raw);
         assert_eq!(
-            card_names(report),
-            card_names(&cold[i]),
-            "{name}: raw daemon query cards vs cold CLI cards; daemon: {report}"
+            report["status"].as_str(),
+            Some("miss"),
+            "{name}: a language-less raw query must get a miss; daemon: {report}"
         );
-        assert_eq!(
-            report["files_skipped"], cold[i]["files_skipped"],
-            "{name}: skip count; daemon: {report}"
-        );
-        assert_eq!(
-            report["warnings"], cold[i]["warnings"],
-            "{name}: warnings; daemon: {report}"
+        assert!(
+            report.get("results").is_none(),
+            "{name}: a miss carries no result cards; daemon: {report}"
         );
     }
 }
