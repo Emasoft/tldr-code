@@ -1,13 +1,17 @@
 ---
 trdd-id: R7QK2M4E
 title: The file-read surface inventory is incomplete so no count over it can be trusted
-column: todo
+column: complete
 created: 2026-09-08T10:49:56+0200
-updated: 2026-09-08T10:49:56+0200
+updated: 2026-12-08T22:00:28+0100
 current-owner: session-claude
 task-type: audit
 min-approval-requirement: none
 labels: [audit, error-handling, inventory]
+status: archived
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-08T22:00:28+0100
 ---
 
 # The file-read surface inventory is incomplete so no count over it can be trusted
@@ -129,11 +133,11 @@ three `read_exact` calls at `salsa.rs:508`, `:516`, `:524`.
 
 - [x] Pass 2 (`File::open` / `read_to_end` / `.read(&mut …)`) is bucketed, and
       every one of the 32 raw hits is classified by someone who read it.
-- [ ] Pass 3 (`fs::read(` / `read_exact`) is bucketed the same way. Count
+- [x] Pass 3 (`fs::read(` / `read_exact`) is bucketed the same way. Count
       AFTER classification. Name the non-calls; do not report raw hits as sites.
-- [ ] Every count in the closing notes names its PATTERN SET. "The read
+- [x] Every count in the closing notes names its PATTERN SET. "The read
       surface" is not a phrase any pass here has earned.
-- [ ] Whichever patterns are still unrun (`File::create`,
+- [x] Whichever patterns are still unrun (`File::create`,
       `OpenOptions::new().open()`, multi-line `.read(\n &mut …)`) are named
       explicitly as unrun, so the next reader does not assume closure again.
 
@@ -145,3 +149,12 @@ become a topic rather than a task: its acceptance criteria had drifted from
 matters because it serves the first. Sibling split: TRDD-B3XN8VP1 (the
 duplicate `is_binary_file`), also found during pass 2 — provenance, not
 membership.
+
+## Pass 3 result 2026-12-08
+
+Delegated to a haiku worker, report reports/R7QK2M4E/20261208_214918+0100-pass3-bucketing.md (read whole by me). Pattern set: fs::read( and read_exact over crates/{tldr-core,tldr-cli,tldr-mcp,tldr-daemon}/src. Result after classification: 26 hit lines (31 calls): PRODUCTION 20 (PROPAGATED 14, SILENT 5, WARNED 1, PANIC 0), TEST 2, NOT-A-CALL 1 (fix/rust_lang.rs:33 string table), UNCLEAR 3 (secrets.rs:520 and :538, diff.rs:3661: the error is returned as data, not as Err, left unassigned). The card's earlier 13 raw hits was NOT reproduced; 8 of its 13 lines had shifted.
+SILENT sites (feed the O66FM8TN decisions): diff.rs 580, 857, 4943 and dead.rs 333, 388. I re-read 6 sites myself with tldr (dead.rs:333, diff.rs:580, secrets.rs:538, rust_lang.rs:33, job.rs:54, parser.rs:570): all match the report. The other 20 are by the worker's report only. LIMIT: the worker searched at card level (one card per function) and pinned lines by reads, so a hit outside every card would be missed; the 26 is not an independent line-level scan. The 3 UNCLEAR need a bucket decision on O66FM8TN. PROPAGATED describes the site, not what a user sees. UNRUN patterns, not searched: File::create, OpenOptions::new().open(), multi-line .read( with &mut on the next line.
+
+## Approval log
+
+- 2026-12-08T22:00:28+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column todo).
