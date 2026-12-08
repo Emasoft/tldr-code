@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T12:35:59+0100
+updated: 2026-12-08T14:08:31+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -43,3 +43,4 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 
 - 2026-12-08 S1b committed (early stop before the whole-project parse) without a measured gain: every 22k-tree run timed out under host load 12-136. Tests prove warning text and kept unreadable-file warnings only. Owed: one clean run at a time on an idle host, narrowed vs --no-callgraph vs FULL, CPU and wall; issues 29, 30, 33 stay open until then. Worker report: reports/search-callgraph-s1/20261208_120911+0100-s1b-early-cap.md (local).
 - 2026-12-08 open questions for the clean measurement: (1) after the stop, parse_files_until_cap read-checks every unparsed file (read_source) so unreadable-file warnings do not depend on the stop point; that is a full read of the rest of the tree and its cost is unmeasured, it may erode the gain (alternative: compute M without reading). (2) a plain files-over-cap pre-check was not shown to be insufficient. (3) no test compares the early-stop verdict with the full selection across languages. The c238bac5 CHANGELOG lines were written by the main agent, not the S1b worker (the worker was told not to edit it).
+- 2026-12-08 S1b state, read from the worker report and m2/m3 logs (reports_dev/s1b, local): S1b (c238bac5, f4e6a43e) is on HEAD with NO measured gain. The tests prove the warning text and the kept IR warnings only, not that parsing stops (no parsed-file counter). The 22k-tree run of the new build hit the 1500 s timeout at 3.4 s user + 10.4 s sys while load fell 126 to 43; the --no-callgraph run, started at load 44 falling to 14, finished in 672.8 s wall with 66.5 s user + 13.2 s sys. Load alone does not explain the new run, so a stall in parse_files_until_cap or in the post-stop read-check of the unparsed files is NOT ruled out. Evidence for the new code: the early stop completed on the 528-file janitor scripts tree at cap 100 in an earlier run, but the last cmp-all.txt re-run shows jscripts-cap100 new exit=75 (governor busy), so that parity check did not complete in the final run; graph-built output was byte-identical on four trees. Next: a CPU-time comparison (user+sys, not wall) of narrowed vs --no-callgraph vs the commit before c238bac5 on the 22k tree, then decide keep, gate or revert; add a parsed-file counter. Issues 29, 30 and 33 stay open.
