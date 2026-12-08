@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-07T20:18:11+0100
+updated: 2026-12-08T21:00:04+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -63,3 +63,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - 2026-12-07: three-shape follow-up: the old code failed 3 of the 4 new tests (arithmetic with a call, string conversion, two len calls). The []byte(out) test passed on the old code too: tree-sitter-go does not give []byte(out) as a call, so the []byte and []rune entries of is_go_builtin_type_name never match (dead, kept). Known limit of the expected-side rule decided by the main agent: a final selector segment starting with want or expect makes the argument expected-side even on the actual result, so reflect.DeepEqual(got.expectedLen, other) after other := Other() would rank other first (not tested).
 - 2026-12-07: verified the []byte claim of 7982984a: in tree-sitter-go 0.23.4 grammar.js:758 a conversion whose type is not an identifier ([]byte, []rune) can only parse as type_conversion_expression, which looks_like_call (specs.rs:2732) does not accept; string(out) parses as call_expression. Probe /tmp/7zb: bytes.Equal([]byte(Name()), want) gives no spec on the old code (falls back to the helper) and Name on the fixed code. The []byte/[]rune entries of is_go_builtin_type_name are dead; the two code comments that claim them need fixing.
 - 2026-12-07: correction to the previous note: 'falls back to the helper' for the old binary on bytes.Equal([]byte(Name()), want) is inferred, not traced; the discriminating evidence for []byte not being a call is that go_byte_slice_conversion_is_a_wrapper_not_the_function_under_test passed on d99b9709 and the call_expression rule (grammar.js:680-690) takes only an _expression as callee. Moved back to todo: no worker is on the remaining boxes now.
+
+## Status 2026-12-08
+
+Doc items landed per worker report (reports/H5A8IN11/20261208_205728+0100-doc-items.md, local): tldr_secrets row in docs/MCP.md and its skill copy, --lang for secure and vuln in the SKILL.md catalog (not the examples at 110-111). Wording from source reading, not a run, unverified against a current binary. Still open: the other boxes (CHANGELOG heading, compact claim, 4673d923 tie-break test, smells -l tests, Go and Kotlin items, two dead comments, six suites + lint + fmt).
