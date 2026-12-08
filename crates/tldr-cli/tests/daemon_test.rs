@@ -1318,10 +1318,11 @@ mod socket_path_tests {
 mod semantic_tests {
     use super::*;
 
+    // 3b stage 1 (TRDD-H5A8IN11): the served daemon (`tldr daemon start`) never computes, so it
+    // builds no semantic index. It refuses the request explicitly, whatever the cargo
+    // features; `tldr semantic` computes directly. (The in-process daemon still answers
+    // semantic: see the daemon.rs unit tests.)
     #[test]
-    #[ignore = "requires the feature-gated `semantic` build (cargo test \
-                --features semantic) and a local embedding model; without \
-                the feature the daemon returns a clear feature-gate error"]
     fn test_daemon_semantic_query() {
         let temp = TempDir::new().unwrap();
         let project_path = temp.path().to_str().unwrap();
@@ -1338,17 +1339,16 @@ mod semantic_tests {
         )
         .unwrap();
 
-        // Start daemon
         let mut start_cmd = tldr_cmd();
         start_cmd
             .args(["daemon", "start", "--project", project_path])
             .assert()
             .success();
 
-        // Wait for indexing
+        // Wait for the daemon to accept connections
         std::thread::sleep(Duration::from_secs(2));
 
-        // Semantic search for authentication-related code
+        // The served daemon refuses semantic search, in the reply and not by feature gate.
         let mut query_cmd = tldr_cmd();
         query_cmd
             .args([
@@ -1362,7 +1362,7 @@ mod semantic_tests {
             ])
             .assert()
             .success()
-            .stdout(predicate::str::contains("auth")); // Should find auth.py
+            .stdout(predicate::str::contains("never-computing daemon"));
 
         // Cleanup
         cleanup_daemon(project_path);

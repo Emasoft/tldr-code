@@ -25,7 +25,7 @@ use super::daemon_registry::{add_entry, remove_entry};
 use super::error::DaemonError;
 use super::ipc::{check_socket_alive, cleanup_socket, compute_socket_path, IpcListener};
 use super::pid::{compute_pid_path, try_acquire_lock};
-use super::types::DaemonConfig;
+use super::types::{ComputeMode, DaemonConfig};
 
 // =============================================================================
 // CLI Arguments
@@ -181,7 +181,14 @@ impl DaemonStartArgs {
         }
 
         // Create and run daemon
-        let config = DaemonConfig::default();
+        // 3b stage 1 (TRDD-H5A8IN11): the served daemon never computes. A client inside a
+        // governor grant already holds its slot; a daemon that computed for it would run the
+        // work on its own unsized runtime, outside every slot. It answers from the cache or
+        // with `miss`, and the client computes in its own grant.
+        let config = DaemonConfig {
+            compute: ComputeMode::Never,
+            ..DaemonConfig::default()
+        };
         let daemon = Arc::new(TLDRDaemon::new(project.to_path_buf(), config));
         daemon.run(listener).await?;
 

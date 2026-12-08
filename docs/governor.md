@@ -121,10 +121,12 @@ computes in its own grant (the fallback is logged as `daemon does not declare ca
 declares the capability the router sends `"cache_only": true`: a heavy command is answered from
 the daemon cache, or with status `miss` without any computation or cache insert, and the command
 then computes in its own grant. A miss is logged in the daemon log as a `fallback` line
-`daemon cache miss`. Clients that hold no slot (`daemon warm`, `daemon query`, raw clients) send no
-flag and keep filling the cache; the daemon still computes for them ungoverned until it is
-governed in a later phase. Restart a daemon started before an upgrade: it keeps running its old
-code and is not routed to from a grant.
+`daemon cache miss`. The daemon that `tldr daemon start` runs never computes at all (3b stage 1):
+it behaves as if every request carried the flag, so a client that holds no slot (`daemon query`,
+raw clients) also gets the cache or a `miss`, never a computation, and `semantic` is refused with
+an error. `tldr warm` therefore reports the daemon `miss` on stderr and exits non-zero until
+stage 2 computes the warm in the caller's own grant. Restart a daemon started before an upgrade:
+it keeps running its old code (it computes, and is not routed to from a grant).
 
 ## Not covered yet
 

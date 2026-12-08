@@ -31,8 +31,8 @@ use super::logging::{
 use super::salsa::{QueryCache, QueryKey};
 use super::scoped::{attach_walk_issues, ScopedFuture};
 use super::types::{
-    AllSessionsSummary, DaemonCommand, DaemonConfig, DaemonResponse, DaemonStatus, HookStats,
-    SalsaCacheStats, SessionStats, CACHE_ONLY_MISS_STATUS, HOOK_FLUSH_THRESHOLD,
+    AllSessionsSummary, ComputeMode, DaemonCommand, DaemonConfig, DaemonResponse, DaemonStatus,
+    HookStats, SalsaCacheStats, SessionStats, CACHE_ONLY_MISS_STATUS, HOOK_FLUSH_THRESHOLD,
 };
 
 #[cfg(test)]
@@ -52,13 +52,15 @@ use tldr_core::{
 // Helper Functions
 // =============================================================================
 
-/// The answer to a `"cache_only": true` request whose heavy command has no cached result
-/// (governor-router-cache-only-v1, TRDD-H5A8IN11). Status `"miss"`: the client falls back to
-/// computing in its own grant. Nothing was computed and nothing was inserted.
+/// The answer to a heavy request that has no cached result and that this daemon must not
+/// compute: a `"cache_only": true` request (governor-router-cache-only-v1, TRDD-H5A8IN11), or
+/// any request to a `ComputeMode::Never` daemon (3b stage 1). Status `"miss"`: the client falls
+/// back to computing in its own grant. Nothing was computed and nothing was inserted. The text
+/// fits both causes: the flag and the mode answer the same way.
 fn cache_only_miss() -> DaemonResponse {
     DaemonResponse::Error {
         status: CACHE_ONLY_MISS_STATUS.to_string(),
-        error: "cache miss: a cache_only request is never computed by the daemon".to_string(),
+        error: "cache miss: this daemon never computes; the client computes".to_string(),
     }
 }
 
@@ -558,6 +560,34 @@ impl TLDRDaemon {
         self
     }
 
+    /// The language a served request resolves to, or `None` when it must be answered `"miss"`
+    /// without resolving (3b stage 1, TRDD-H5A8IN11).
+    ///
+    /// WHY: a request with no `language` resolves it by walking the whole project
+    /// (`Language::from_directory`), BEFORE the cache lookup. A `ComputeMode::Never` daemon
+    /// computes nothing, so that walk would be work done only to answer `"miss"`, outside
+    /// every governor slot, and it records walk issues the answer then has no room for. With
+    /// no memo of the project language (stage 2), a language-less request on a served daemon
+    /// misses at once: the client resolves the language in its own grant and computes.
+    /// `Inline` resolves as it always did.
+    fn served_language(&self, language: Option<Language>, root: &Path) -> Option<Language> {
+        match (language, self.config.compute) {
+            (Some(lang), _) => Some(lang),
+            (None, ComputeMode::Never) => None,
+            (None, ComputeMode::Inline) => Some(resolve_language_from_root(None, root)),
+        }
+    }
+
+    /// [`Self::served_language`] for `EnrichedSearch`. Only the DIRECTORY branch walks; a file
+    /// named as the root keeps its one bounded read (extension, else content), which is no
+    /// walk, so it resolves the same under both modes.
+    fn served_search_language(&self, language: Option<Language>, root: &Path) -> Option<Language> {
+        if language.is_none() && self.config.compute == ComputeMode::Never && !root.is_file() {
+            return None;
+        }
+        Some(resolve_search_language(language, root))
+    }
+
     /// Get the daemon's current status.
     pub async fn status(&self) -> DaemonStatus {
         *self.status.read().await
@@ -868,11 +898,16 @@ impl TLDRDaemon {
     /// one-heavy-slot machine). With `cache_only` a heavy command is answered from the cache
     /// or with status `"miss"`, and the client computes in its own grant. Cheap commands
     /// (ping, status, notify, track, shutdown) are unaffected.
+    ///
+    /// A daemon built with `ComputeMode::Never` (the served daemon, 3b stage 1) behaves as if
+    /// EVERY request carried the flag: hits are served, a miss is answered `"miss"`, and nothing
+    /// is computed or inserted.
     pub async fn handle_command_with(
         &self,
         cmd: DaemonCommand,
         cache_only: bool,
     ) -> DaemonResponse {
+        let cache_only = cache_only || self.config.compute == ComputeMode::Never;
         let started = Instant::now();
         let (command, path) = describe_command(&cmd);
         self.logger.emit(
@@ -971,6 +1006,20 @@ impl TLDRDaemon {
     /// Dispatch a daemon command to its handler (the pre-#67
     /// `handle_command` body, behaviorally unchanged).
     async fn dispatch_command(&self, cmd: DaemonCommand, cache_only: bool) -> DaemonResponse {
+        // 3b stage 1 (TRDD-H5A8IN11): a served daemon (`ComputeMode::Never`) builds no semantic
+        // index and never will. Refuse it explicitly, BEFORE the `cache_only` guard below (the
+        // per-request flag is forced on under Never, which would turn this into a plain miss
+        // and send the caller to compute a thing the CLI never routes here), and before the
+        // `match`, so the answer does not depend on the `semantic` cargo feature.
+        if self.config.compute == ComputeMode::Never
+            && matches!(cmd, DaemonCommand::Semantic { .. })
+        {
+            return DaemonResponse::Error {
+                status: "error".to_string(),
+                error: "semantic search is not served by a never-computing daemon: run `tldr semantic` directly"
+                    .to_string(),
+            };
+        }
         // governor-router-cache-only-v1 (TRDD-H5A8IN11): Warm and Semantic never answer from a
         // cache, they only compute. For a request from inside a grant that is a miss, before
         // any work: the client computes in its own grant.
@@ -1329,7 +1378,9 @@ impl TLDRDaemon {
                 search_mode,
             } => {
                 let search_root = root.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_search_language(language, &search_root);
+                let Some(lang) = self.served_search_language(language, &search_root) else {
+                    return cache_only_miss();
+                };
                 let k = top_k.unwrap_or(10);
                 let with_callgraph = include_callgraph.unwrap_or(true);
 
@@ -1517,7 +1568,9 @@ impl TLDRDaemon {
                 language,
             } => {
                 let d = depth.unwrap_or(2);
-                let lang = resolve_language_from_root(language, &self.project);
+                let Some(lang) = self.served_language(language, &self.project) else {
+                    return cache_only_miss();
+                };
                 let key = QueryKey::new("context", hash_str_args(&[&entry, &d.to_string()]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
@@ -1675,7 +1728,9 @@ impl TLDRDaemon {
                 max_items,
             } => {
                 let root = path.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_language_from_root(language, &root);
+                let Some(lang) = self.served_language(language, &root) else {
+                    return cache_only_miss();
+                };
                 let max = max_items.unwrap_or(crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS);
                 let key = calls_query_key(&root, lang, max);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
@@ -1738,7 +1793,9 @@ impl TLDRDaemon {
                 language,
             } => {
                 let d = depth.unwrap_or(3);
-                let lang = resolve_language_from_root(language, &self.project);
+                let Some(lang) = self.served_language(language, &self.project) else {
+                    return cache_only_miss();
+                };
                 let key = QueryKey::new("impact", hash_str_args(&[&func, &d.to_string()]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
                     return DaemonResponse::Result(cached);
@@ -1780,7 +1837,9 @@ impl TLDRDaemon {
                 language,
             } => {
                 let root = path.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_language_from_root(language, &root);
+                let Some(lang) = self.served_language(language, &root) else {
+                    return cache_only_miss();
+                };
                 let root_str = root.to_string_lossy().to_string();
                 let entry_str = entry.as_ref().map(|v| v.join(",")).unwrap_or_default();
                 let key = QueryKey::new("dead", hash_str_args(&[&root_str, &entry_str]), lang);
@@ -1842,7 +1901,9 @@ impl TLDRDaemon {
 
             DaemonCommand::Arch { path, language } => {
                 let root = path.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_language_from_root(language, &root);
+                let Some(lang) = self.served_language(language, &root) else {
+                    return cache_only_miss();
+                };
                 let root_str = root.to_string_lossy().to_string();
                 let key = QueryKey::new("arch", hash_str_args(&[&root_str]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
@@ -1921,7 +1982,9 @@ impl TLDRDaemon {
                 language,
             } => {
                 let root = path.unwrap_or_else(|| self.project.clone());
-                let lang = resolve_language_from_root(language, &root);
+                let Some(lang) = self.served_language(language, &root) else {
+                    return cache_only_miss();
+                };
                 let root_str = root.to_string_lossy().to_string();
                 let key = QueryKey::new("importers", hash_str_args(&[&module, &root_str]), lang);
                 if let Some(cached) = self.cache.get::<serde_json::Value>(&key) {
@@ -1964,7 +2027,9 @@ impl TLDRDaemon {
                 git: _,
                 language,
             } => {
-                let lang = resolve_language_from_root(language, &self.project);
+                let Some(lang) = self.served_language(language, &self.project) else {
+                    return cache_only_miss();
+                };
                 let files_str = files
                     .as_ref()
                     .map(|v| {
@@ -3009,6 +3074,42 @@ mod tests {
                 panic!("Structure returned error: {}", error);
             }
             other => panic!("Expected Result response, got {:?}", other),
+        }
+    }
+
+    /// 3b stage 1 (TRDD-H5A8IN11): a `ComputeMode::Never` daemon still SERVES a hit, answers
+    /// a miss for a slot that is empty (without filling it), and treats an `Inline` daemon
+    /// as before. The slot is filled directly through the cache, as stage 2's put will.
+    #[tokio::test]
+    async fn test_never_daemon_serves_a_hit_and_misses_an_empty_slot() {
+        let temp = create_test_project();
+        let project = temp.path().to_path_buf();
+        let config = DaemonConfig {
+            compute: ComputeMode::Never,
+            ..DaemonConfig::default()
+        };
+        let daemon = TLDRDaemon::new(project.clone(), config);
+        let request = || DaemonCommand::Structure {
+            path: project.clone(),
+            lang: Some("python".to_string()),
+            max_depth: None,
+        };
+
+        // Empty slot: a miss, and the miss fills nothing.
+        for _ in 0..2 {
+            match daemon.handle_command(request()).await {
+                DaemonResponse::Error { status, .. } => assert_eq!(status, CACHE_ONLY_MISS_STATUS),
+                other => panic!("expected a miss, got {other:?}"),
+            }
+        }
+
+        // Filled slot: served as a hit.
+        let key = structure_query_key(&project, "python", Language::Python);
+        let planted = serde_json::json!({"planted": true});
+        assert!(daemon.cache.insert(key, &planted, vec![]));
+        match daemon.handle_command(request()).await {
+            DaemonResponse::Result(val) => assert_eq!(val, planted),
+            other => panic!("expected the planted hit, got {other:?}"),
         }
     }
 

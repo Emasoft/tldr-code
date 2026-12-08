@@ -31,6 +31,22 @@ pub const HOOK_FLUSH_THRESHOLD: usize = 5;
 // Configuration Types
 // =============================================================================
 
+/// Whether a daemon computes the answers it serves (3b stage 1, TRDD-H5A8IN11).
+///
+/// WHY: a process inside a governor grant already holds its slot. A daemon that computed for
+/// it would run the work on its own unsized runtime, outside every slot. `Never` makes the
+/// served daemon (the one `tldr daemon start` runs) answer every request from the cache or
+/// with status `"miss"`, flagged `cache_only` or not, and refuse semantic search. `Inline`
+/// is the in-process daemon of the unit tests, which computes and caches as it always did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ComputeMode {
+    /// Compute a missing answer and cache it (the in-process daemon of the tests).
+    #[default]
+    Inline,
+    /// Answer from the cache or with `"miss"`; never compute (the served daemon).
+    Never,
+}
+
 /// Daemon configuration loaded from .tldr/config.json or .claude/settings.json
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct DaemonConfig {
@@ -58,6 +74,11 @@ pub struct DaemonConfig {
     /// KB-sized fixtures instead of multi-gigabyte ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_file_size: Option<u64>,
+
+    /// Whether this daemon computes what it serves. Never read from or written to JSON: only
+    /// `tldr daemon start` sets it (to `Never`); every other constructor keeps `Inline`.
+    #[serde(skip)]
+    pub compute: ComputeMode,
 }
 
 impl Default for DaemonConfig {
@@ -68,6 +89,7 @@ impl Default for DaemonConfig {
             semantic_model: "bge-large-en-v1.5".to_string(),
             idle_timeout_secs: IDLE_TIMEOUT_SECS,
             max_file_size: None,
+            compute: ComputeMode::Inline,
         }
     }
 }
@@ -536,9 +558,11 @@ fn default_top_k() -> usize {
     10
 }
 
-/// Status of the `DaemonResponse::Error` a daemon answers a `"cache_only": true` request with
-/// when the heavy command has no cached answer (governor-router-cache-only-v1,
-/// TRDD-H5A8IN11). It is a miss, not a failure: the client computes in its own grant.
+/// Status of the `DaemonResponse::Error` a daemon answers with when the heavy command has no
+/// cached answer and it must not compute: a `"cache_only": true` request
+/// (governor-router-cache-only-v1), or ANY request to a served daemon (`ComputeMode::Never`,
+/// 3b stage 1; TRDD-H5A8IN11). It is a miss, not a failure: the client computes in its own
+/// grant.
 pub const CACHE_ONLY_MISS_STATUS: &str = "miss";
 
 /// Response from daemon

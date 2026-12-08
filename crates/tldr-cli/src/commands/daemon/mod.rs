@@ -93,9 +93,10 @@ pub use types::{
     // Statistics
     AllSessionsSummary,
     CacheFileInfo,
+    // Configuration
+    ComputeMode,
     // IPC Messages
     DaemonCommand,
-    // Configuration
     DaemonConfig,
     DaemonResponse,
     // Status

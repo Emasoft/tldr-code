@@ -55,7 +55,9 @@ Send raw query to daemon.
 tldr daemon query '{"cmd":"stats"}'
 ```
 
-When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
+When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached.
+
+A served daemon (`tldr daemon start`) never computes (3b stage 1, TRDD-H5A8IN11): every heavy request, flagged `cache_only` or not, is answered from the cache or with `{"status":"miss","error":"cache miss: this daemon never computes; the client computes"}`, and `tldr daemon query` prints that reply and exits 0. A request with no `language` for a project-wide command (`context`, `calls`, `impact`, `dead`, `arch`, `importers`, `change_impact`, `enriched_search` on a directory) is a miss without walking the tree. `semantic` is refused with an error (run `tldr semantic` directly). The tldr command line falls back to computing in its own grant.
 
 ### daemon notify
 
@@ -137,9 +139,10 @@ tldr warm src/ -b
 ```
 
 **How it works:**
-1. Builds call graph in background
-2. Caches results in daemon memory
-3. Subsequent IPC-served queries can reuse the warm index
+1. Sends a `warm` command to the per-project daemon over IPC.
+2. A served daemon (`tldr daemon start`) never computes: it answers `warm` with status `miss`, so `tldr warm` prints the daemon message on stderr and exits non-zero. It no longer reports success for a warm that did not happen.
+3. Warming the daemon query caches from the caller's own governor slot is planned (3b stage 2, TRDD-H5A8IN11).
+4. `tldr warm` with no daemon running still writes the call-graph cache file (`.tldr/cache/call_graph.json`).
 
 **Measured reality (re-verified on this checkout, 0.4.1-fork.1):** warming gave **no measurable speedup** — `tldr structure` over the same tree took ~10 s cold and 11–13 s warm, many queries (`structure`, `search`, `semantic`) never route through the daemon, and it did not help `explain` either (the cost there is the graph computation, not a cold cache). The daemon is an index-reuse optimization whose payoff depends on repo size and query volume: it can pay off for repeated IPC-served queries, so **measure before assuming it helps** rather than starting it reflexively. It never hurts correctness — it just may not pay off.
 

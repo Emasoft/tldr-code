@@ -6,19 +6,21 @@
 //! - Without a daemon: writes the call-graph cache file
 //!   (`.tldr/cache/call_graph.json`).
 //! - With a daemon (or with `--background`, which starts one): sends a Warm
-//!   command over IPC so the daemon precomputes its Salsa query caches
-//!   (call graph, structure, file tree, plus per-file extract/imports/
-//!   structure/cfg/dfg slots). Query-result warming lives in the daemon —
-//!   the CLI cannot fill the daemon's in-memory cache from outside.
+//!   command over IPC. STAGE 1 LIMIT (TRDD-H5A8IN11, 3b): the served daemon
+//!   never computes (`ComputeMode::Never`), so it answers Warm with a `miss`;
+//!   the command then prints the daemon message on stderr and exits non-zero.
+//!   It no longer reports success for a warm that did not happen. Warming the
+//!   daemon query caches from the caller grant comes in stage 2.
 //!
 //! # Behavior
 //!
 //! 1. If `--background`: ensure a daemon is running for the project (start
-//!    one detached when none is), then send Warm via IPC
-//! 2. Foreground mode with a running daemon: send Warm via IPC
+//!    one detached when none is), then send Warm via IPC (stage 1: fails with
+//!    the daemon `miss`)
+//! 2. Foreground mode with a running daemon: send Warm via IPC (same)
 //! 3. Foreground mode without a daemon: build the call-graph cache file
-//!    synchronously (query caches are NOT warmed in this mode — the daemon
-//!    does that; see the stderr hint printed in this path)
+//!    synchronously (query caches are NOT warmed in this mode; see the stderr
+//!    hint printed in this path)
 //!
 //! # Output
 //!
@@ -102,6 +104,18 @@ pub struct CallGraphCache {
     pub timestamp: i64,
 }
 
+/// 3b stage 1 stopgap (TRDD-H5A8IN11): a served daemon never computes, so it answers `Warm`
+/// with a `miss` (or another `Error`). Report that as a failure: without this check the
+/// command printed "sent" or the raw reply and exited 0, a silent no-op that looked like
+/// success. `main` prints the returned error on stderr and exits non-zero. Stage 2 replaces
+/// the send by a computation in the caller grant.
+fn reject_daemon_error(response: &DaemonResponse) -> anyhow::Result<()> {
+    if let DaemonResponse::Error { status, error } = response {
+        anyhow::bail!("the daemon did not warm its caches (status {status}): {error}");
+    }
+    Ok(())
+}
+
 // =============================================================================
 // Implementation
 // =============================================================================
@@ -145,8 +159,8 @@ impl WarmArgs {
     /// and warmed nothing). Instead it:
     /// 1. starts the daemon detached when none is running for the project
     ///    (reusing `start_daemon_background` + `wait_for_daemon`), and
-    /// 2. sends `DaemonCommand::Warm` over IPC so the daemon precomputes its
-    ///    query caches while this command returns.
+    /// 2. sends `DaemonCommand::Warm` over IPC. Stage 1 (TRDD-H5A8IN11): the served daemon never
+    ///    computes, so it answers `miss` and this command fails with that message.
     async fn run_background(
         &self,
         project: &Path,
@@ -172,6 +186,7 @@ impl WarmArgs {
         let response = send_command(project, &cmd)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to send warm command to daemon: {}", e))?;
+        reject_daemon_error(&response)?;
 
         // Output background message
         if !quiet {
@@ -217,6 +232,7 @@ impl WarmArgs {
         let response = send_command(project, &cmd)
             .await
             .map_err(|e| anyhow::anyhow!("Failed to send warm command to daemon: {}", e))?;
+        reject_daemon_error(&response)?;
 
         if !quiet {
             match format {

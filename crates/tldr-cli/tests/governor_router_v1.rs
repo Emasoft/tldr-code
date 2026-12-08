@@ -206,23 +206,36 @@ fn a_cache_only_request_on_a_cold_daemon_misses_and_never_fills_the_cache() {
     }
 }
 
-// Control, GREEN on HEAD and after: the probe keys of (a) are the keys a normal request fills.
-// A request without the flag computes and caches; the same request with the flag then hits.
+// Control, changed by 3b stage 1 (TRDD-H5A8IN11): the daemon this harness serves never computes,
+// so a request WITHOUT the flag no longer fills the cache. It answers a miss, the flagged
+// request for the same key still misses, and the cache never served a hit. (The old control,
+// "a plain request fills what a cache_only request reads", has a stage 2 twin: the front fills
+// the cache through `put_entries`. Until then a hit is covered by a unit test in daemon.rs.)
 #[test]
-fn control_a_request_without_the_flag_fills_the_cache_that_a_cache_only_request_reads() {
+fn control_a_request_without_the_flag_no_longer_fills_the_cache() {
     let d = Daemon::start();
     let p = d.project();
     let plain = format!(r#"{{"cmd":"structure","path":"{p}","language":"python"}}"#);
     let flagged =
         format!(r#"{{"cmd":"structure","path":"{p}","language":"python","cache_only":true}}"#);
-    let computed = d.raw(&plain);
-    assert!(!is_miss(&computed), "a plain request must compute");
-    let hit = d.raw(&flagged);
+    let first = d.raw(&plain);
     assert!(
-        !is_miss(&hit),
-        "the filled slot must answer a cache_only request"
+        is_miss(&first),
+        "a served daemon must not compute a plain request: {}",
+        first.to_string().chars().take(200).collect::<String>()
     );
-    assert_eq!(computed, hit, "cache hit differs from the computed answer");
+    let second = d.raw(&flagged);
+    assert!(
+        is_miss(&second),
+        "the plain request must not have filled the slot: {}",
+        second.to_string().chars().take(200).collect::<String>()
+    );
+    let status = d.raw(r#"{"cmd":"status"}"#);
+    assert_eq!(
+        status["salsa_stats"]["hits"].as_u64(),
+        Some(0),
+        "the daemon served a cache hit, so something filled it: {status}"
+    );
 }
 
 // (b) EXPECTED RED on HEAD (runtime): a governed `tldr structure` inside its grant routes to
