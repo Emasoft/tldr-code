@@ -248,10 +248,11 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 
 **Security**
 - `secure` `[sec]` — security dashboard (taint, resources, bounds, contracts,
-  behavioral, mutability) (`--detail`, `--quick`, `--include-tests`,
-  `--no-default-ignore`)
+  behavioral, mutability) (`--lang` — scans one language: this one, else the
+  detected one; `--detail`, `--quick`, `--include-tests`, `--no-default-ignore`)
 - `vuln` — vulnerability scan (SQL injection, XSS, command injection, SSRF,
-  path traversal, …) (`--severity`, `--vuln-type`, `--include-informational`,
+  path traversal, …) (`--lang` — scans one language: this one, else the
+  detected one; `--severity`, `--vuln-type`, `--include-informational`,
   `--include-smells`, `--include-tests`, `--no-default-ignore`; JS/TS
   test-file findings suppressed by default)
 - `api-check` `[ac]` — API misuse (missing timeouts, bare except, weak crypto,
