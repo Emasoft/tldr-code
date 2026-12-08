@@ -26,4 +26,4 @@ approval-datetime: 2026-12-08T13:39:44+0100
 
 ## Context
 
-Found by the CUGF3G0B clean-copy verify: tests/search_named_file_daemon_v1.rs raw_daemon_query_without_language_matches_the_cold_cli panics at line 161 (results array) on HEAD and on 7d71515e alike, so it is not caused by the 3b work. The raw daemon query without language is now answered with a miss by a served daemon, which may be the new cause or a pre-existing one; the card owner must read the test and decide.
+Found by the CUGF3G0B clean-copy verify: tests/search_named_file_daemon_v1.rs raw_daemon_query_without_language_matches_the_cold_cli panics at line 161 (results array) on HEAD (before CUGF3G0B) and on 7d71515e alike. Line 161 is the results-array expect in card_names; a served daemon answers a language-less enriched_search with a miss envelope (daemon.rs served_language: (None, ComputeMode::Never) => None), so the likely cause is the 3b served daemon (Q2 strict miss), not a pre-existing failure. Not yet bisected on a pre-3b commit. Planned fix: rewrite the test to assert the miss answer for a raw query, keep the routed-vs-cold parity test, and add the change to the owner list.
