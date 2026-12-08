@@ -4,7 +4,7 @@ title: extract and imports hit through a symlink whose name and target languages
 column: todo
 status: tasked
 created: 2026-12-08T18:57:08+0100
-updated: 2026-12-08T18:57:23+0100
+updated: 2026-12-08T19:13:36+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-08T18:57:08+0100
+implementation-commits: [4d198728]
 ---
 
 # extract and imports hit through a symlink whose name and target languages differ
@@ -31,3 +32,7 @@ Found by the ELUYW3MN probe, reports/H5A8IN11/20261208_184800+0100-eluy-probe.md
 ## Acceptance conditions
 
 - [ ] extract and imports on a symlink with a different-language name print what a cold run prints, test red before the fix
+
+## Phase 3 decisions
+
+2026-12-08 committed 4d198728, per worker report (reports/H5A8IN11/20261208_191249+0100-fv5w-q1hg.md): new tests red for the stated reason first, then green; contract_coverage 23, hit_flags 7, never_computes 9, clippy and fmt pass. NOT verified on a clean copy; do not close before. The no-unknown-variant-error part is inferred.
