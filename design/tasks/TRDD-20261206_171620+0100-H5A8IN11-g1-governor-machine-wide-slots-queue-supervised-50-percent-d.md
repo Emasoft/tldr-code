@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T01:20:03+0100
+updated: 2026-12-08T01:29:51+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -16,7 +16,7 @@ approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-06T17:16:20+0100
 parent-trdd: 20BE6NQT
-implementation-commits: [bf439042, 1675ca0b]
+implementation-commits: [bf439042, 1675ca0b, 86673a6d]
 ---
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
