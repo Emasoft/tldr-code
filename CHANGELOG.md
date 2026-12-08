@@ -30,8 +30,9 @@
   `structure --max-results`, `tree --ext` and `-H`, `extract --lang` (and the `.h`-to-C++ sibling widening
   for a path with a parent directory) and `imports --lang` now compute directly unless the flag is at its
   default. The `Skipped <path>` warnings of a structure hit are spelled under the path as typed, like a
-  cold run. 7 tests, each red before the fix on a byte comparison. Not changed: `calls` warnings still
-  carry the canonical path on a hit; `calls --respect-ignore false` is not reachable from the CLI.
+  cold run. 7 tests, each red before the fix on a byte comparison. The `calls` warnings of a hit were
+  fixed later (daemon-calls-warning-v1, TRDD-WHGNOJ7M); `calls --respect-ignore false` is not reachable
+  from the CLI.
 - **`tldr-mcp` runs every cache-missing tool call as a governed job** (governor-mcp-v1, TRDD-H5A8IN11
   phase 3c, `crates/tldr-mcp/src/job.rs`, `crates/tldr-cli/src/bin/tldr_mcp.rs`,
   `crates/tldr-cli/tests/governor_mcp_v1.rs`, `docs/governor.md`, `docs/MCP.md`). On unix a `tools/call`
