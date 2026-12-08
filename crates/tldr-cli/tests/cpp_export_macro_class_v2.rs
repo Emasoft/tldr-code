@@ -364,8 +364,8 @@ public:
 };
 "#,
     );
-    // `interface` reports no bases for plain classes (pre-existing, out of scope here),
-    // so the control checks bases through `extract` / `inheritance` only.
+    // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): `interface` reported no bases for
+    // plain C++ classes while it did for macro classes; all three commands must agree.
     let want = expected(&[
         ("B", &[]),
         ("C", &[]),
@@ -388,13 +388,9 @@ public:
         inh["nodes"]
     );
     let it = run_json(&["interface", &file]);
-    let names: Vec<String> = class_bases(&it["classes"])
-        .into_iter()
-        .map(|(n, _)| n)
-        .collect();
     assert_eq!(
-        names,
-        vec!["A", "B", "C", "M", "TA"],
+        class_bases(&it["classes"]),
+        want,
         "interface: {}",
         it["classes"]
     );
@@ -414,5 +410,197 @@ public:
             ("M", "class"),
             ("TA", "class")
         ]
+    );
+}
+
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA), defect 1: every inline member of an
+/// export-macro class lands under the class in `calls`, not only the first one after
+/// `public:`; a free function after the class stays a free function.
+#[test]
+fn test_calls_every_inline_member_of_macro_class() {
+    let d = TempDir::new().expect("tempdir");
+    put(
+        d.path(),
+        "e.cpp",
+        r#"class Base {};
+class API Widget : public Base {
+public:
+    void Run() { Helper(); }
+    void Stop() { Util(); }
+};
+int Helper() { return 1; }
+int Util() { return 2; }
+void free_fn() { Helper(); }
+"#,
+    );
+    let (nodes, edges) = call_edges(&d.path().display().to_string());
+    assert_eq!(
+        edges,
+        vec![
+            ("Widget.Run".to_string(), "Helper".to_string()),
+            ("Widget.Stop".to_string(), "Util".to_string()),
+            ("free_fn".to_string(), "Helper".to_string()),
+        ],
+        "nodes: {:?}",
+        nodes
+    );
+}
+
+/// `(name, kind)` rows of `structure` `definitions[]`.
+fn definition_kinds(file: &str) -> Vec<(String, String)> {
+    let v = run_json(&["structure", file]);
+    v["files"][0]["definitions"]
+        .as_array()
+        .expect("definitions")
+        .iter()
+        .map(|x| {
+            (
+                x["name"].as_str().unwrap().to_string(),
+                x["kind"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect()
+}
+
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA), defect 2: `structure` labels an inline
+/// method of a macro class `method`, as it does for a plain class (the control).
+///
+/// Not pinned here, still open: the FIRST member with a body right after `public:`
+/// (`W2::Go`) is misparsed as a `declaration` and gets no definition at all, and an
+/// inline method of a plain C++ `struct` (`PS::Do`) is labelled `function` because
+/// `struct_specifier` is not a class scope in `is_inside_class_or_impl`.
+#[test]
+fn test_structure_labels_inline_methods_of_macro_class_method() {
+    let d = TempDir::new().expect("tempdir");
+    let file = put(
+        d.path(),
+        "s.cpp",
+        r#"class Base {};
+class API W1 : public Base {
+public:
+    void Stub();
+    void Run() { Helper(); }
+};
+class API W2 : public Base {
+public:
+    void Go() { Helper(); }
+};
+class Plain {
+public:
+    void Tick() { Helper(); }
+};
+struct PS {
+    void Do() { Helper(); }
+};
+int Helper() { return 1; }
+"#,
+    );
+    let defs = definition_kinds(&file);
+    let kind_of = |m: &str| -> Option<String> {
+        defs.iter()
+            .find(|(n, _)| {
+                n == m || n.ends_with(&format!(".{m}")) || n.ends_with(&format!("::{m}"))
+            })
+            .map(|(_, k)| k.clone())
+    };
+    let got: Vec<(&str, Option<String>)> =
+        ["Run", "Tick"].iter().map(|m| (*m, kind_of(m))).collect();
+    let want: Vec<(&str, Option<String>)> = ["Run", "Tick"]
+        .iter()
+        .map(|m| (*m, Some("method".to_string())))
+        .collect();
+    assert_eq!(got, want, "definitions: {defs:?}");
+    // The `method` label must not turn a macro-class member into an exported function.
+    let it = run_json(&["interface", &file]);
+    let funcs: Vec<&str> = it["functions"]
+        .as_array()
+        .expect("functions")
+        .iter()
+        .filter_map(|f| f["name"].as_str())
+        .collect();
+    assert!(!funcs.contains(&"Run"), "interface functions: {funcs:?}");
+}
+
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA), defect 5: the bodyless type of a variable
+/// declaration (`struct timeval tv;`, at file scope or in a function) is not a class in
+/// `extract` or `inheritance`; a forward declaration (`struct Fwd;`) stays a class.
+#[test]
+fn test_variable_declaration_types_are_not_classes() {
+    let d = TempDir::new().expect("tempdir");
+    let file = put(
+        d.path(),
+        "v.cpp",
+        r#"struct stat st;
+class Foo f;
+struct P { int x; } p;
+struct Fwd;
+void fn() {
+    struct timeval tv;
+}
+"#,
+    );
+    let want = expected(&[("P", &[]), ("Fwd", &[])]);
+    let ex = run_json(&["extract", &file]);
+    assert_eq!(
+        class_bases(&ex["classes"]),
+        want,
+        "extract: {}",
+        ex["classes"]
+    );
+    let inh = run_json(&["inheritance", &file]);
+    assert_eq!(
+        class_bases(&inh["nodes"]),
+        want,
+        "inheritance: {}",
+        inh["nodes"]
+    );
+}
+
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA), defect 4 (negative): a plain class with
+/// inline methods and a function-local `struct timeval tv;` produce no class, method or
+/// function for the locals in any command.
+#[test]
+fn test_plain_class_and_function_locals_stay_silent() {
+    let d = TempDir::new().expect("tempdir");
+    let file = put(
+        d.path(),
+        "n.cpp",
+        r#"class Widget {
+public:
+    void Run() { struct timeval tv; Helper(); }
+    void Stop() { int n = 0; Util(); }
+};
+void g() { struct timeval tv; Helper(); }
+int Helper() { return 1; }
+int Util() { return 2; }
+"#,
+    );
+    let want = expected(&[("Widget", &[])]);
+    let ex = run_json(&["extract", &file]);
+    assert_eq!(
+        class_bases(&ex["classes"]),
+        want,
+        "extract: {}",
+        ex["classes"]
+    );
+    let inh = run_json(&["inheritance", &file]);
+    assert_eq!(
+        class_bases(&inh["nodes"]),
+        want,
+        "inheritance: {}",
+        inh["nodes"]
+    );
+    let defs = definition_kinds(&file);
+    assert!(
+        defs.iter()
+            .all(|(n, _)| !n.contains("timeval") && n != "tv" && n != "n"),
+        "a local became a definition: {defs:?}"
+    );
+    let (nodes, _) = call_edges(&d.path().display().to_string());
+    assert!(
+        nodes
+            .iter()
+            .all(|n| !n.contains("timeval") && !n.ends_with("tv")),
+        "a local became a call-graph node: {nodes:?}"
     );
 }

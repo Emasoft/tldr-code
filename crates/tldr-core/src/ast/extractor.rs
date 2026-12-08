@@ -2563,7 +2563,7 @@ fn collect_definition_entries<'tree>(
                 }
             } else {
                 // Check if inside a class/impl => method
-                if is_inside_class_or_impl(&node, language) {
+                if is_inside_class_or_impl(&node, source, language) {
                     "method"
                 } else if is_go_method_with_receiver(&node, language) {
                     // cross-language-extraction-v2 P2.BUG-1: Go methods are
@@ -4055,7 +4055,7 @@ fn is_go_method_with_receiver(node: &Node, language: Language) -> bool {
 /// across tree-sitter grammars but have different semantics. For example,
 /// `"module"` is the root node in tree-sitter-python (not a class scope) but
 /// represents a Ruby module definition (a class scope) in tree-sitter-ruby.
-fn is_inside_class_or_impl(node: &Node, language: Language) -> bool {
+fn is_inside_class_or_impl(node: &Node, source: &str, language: Language) -> bool {
     let mut current = node.parent();
     while let Some(parent) = current {
         let kind = parent.kind();
@@ -4079,6 +4079,17 @@ fn is_inside_class_or_impl(node: &Node, language: Language) -> bool {
                 | "object_declaration" // Kotlin
         ) || (kind == "module" && module_is_class)
         // Ruby module
+        {
+            return true;
+        }
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: a misparsed
+        // `class MACRO Name {..};` is a `function_definition` / `declaration` whose
+        // body holds the inline methods; its `class_specifier` is the bodyless
+        // `class MACRO` child, never an ancestor, so those methods were labelled
+        // `function` where the same plain class gives `method`.
+        if language == Language::Cpp
+            && matches!(kind, "function_definition" | "declaration")
+            && extract_cpp_macro_misparse_class_name(&parent, source).is_some()
         {
             return true;
         }

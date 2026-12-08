@@ -1574,6 +1574,15 @@ fn extract_base_classes(class_node: Node, source: &[u8], lang: Language) -> Vec<
                 bases.push(node_text(extends, source).to_string());
             }
         }
+        Language::Cpp => {
+            // cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: there was no C++ arm, so
+            // plain C++ classes always listed no bases here while export-macro classes
+            // (via `extract_macro_error_base_clause`) and `inheritance` did. Same
+            // `base_class_clause` reader as `inheritance`.
+            if let Ok(text) = std::str::from_utf8(source) {
+                bases = tldr_core::inheritance::cpp::extract_base_class_clause(&class_node, text);
+            }
+        }
         _ => {}
     }
 
@@ -1753,6 +1762,11 @@ fn collect_top_level_definitions(
                     }
                     continue;
                 }
+                // cpp-export-macro-members-v1: a member of a misparsed export-macro
+                // class is not a top-level function (see the helper).
+                if has_cpp_macro_misparse_ancestor(node, source, lang) {
+                    continue;
+                }
                 match nearest_class_ancestor(node, class_kinds) {
                     // Method of an enriched class — or of a Rust `impl`
                     // block, which is not itself a unified definition and
@@ -1852,6 +1866,27 @@ fn cpp_macro_misparse_node<'a>(
     }
     let name = tldr_core::inheritance::cpp::macro_prefixed_class_name(&node, source)?;
     Some((node, name))
+}
+
+/// True when `node` sits inside a misparsed C++ export-macro class
+/// (`class MACRO Name {..};`, see `cpp_macro_misparse_node`).
+///
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: `structure` now labels the
+/// inline methods of such a class `method`; with no class-kind ancestor the
+/// `method` arm would export them as top-level functions (the Go-receiver path),
+/// which they never were before. They stay out, as before.
+fn has_cpp_macro_misparse_ancestor(node: Node, source: &str, lang: Language) -> bool {
+    if lang != Language::Cpp {
+        return false;
+    }
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if cpp_macro_misparse_node(parent, source, lang).is_some() {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
 }
 
 fn ensure_cpp_macro_class_entry(

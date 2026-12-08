@@ -356,6 +356,11 @@ fn extract_class_specifier(
     lang: Language,
     is_struct: bool,
 ) -> Option<InheritanceNode> {
+    // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): `struct timeval tv;` names a type
+    // for a variable; it declares no class (see `is_variable_type_specifier`).
+    if is_variable_type_specifier(node) {
+        return None;
+    }
     let name_node = node.child_by_field_name("name")?;
     let name = name_node.utf8_text(source.as_bytes()).ok()?.to_string();
 
@@ -376,9 +381,34 @@ fn extract_class_specifier(
     Some(class_node)
 }
 
+/// True when `node` is the bodyless `class` / `struct` specifier that is the `type`
+/// of a variable `declaration` (`struct timeval tv;`, `class Foo f;`), at file scope
+/// or inside a function body.
+///
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: `inheritance` and `extract` took
+/// every named specifier for a class declared there, so each variable of a struct
+/// type became a zero-base class node named after the type. A specifier with a body
+/// (`struct P { .. } p;`) does declare the class and stays; a forward declaration
+/// (`struct Foo;`) has no `declaration` parent with a `declarator` and stays too.
+/// Fields and parameters (`field_declaration`, `parameter_declaration`) are not
+/// covered here.
+pub fn is_variable_type_specifier(node: &Node) -> bool {
+    matches!(node.kind(), "class_specifier" | "struct_specifier")
+        && node.child_by_field_name("body").is_none()
+        && node.parent().is_some_and(|p| {
+            p.kind() == "declaration"
+                && p.child_by_field_name("declarator").is_some()
+                && p.child_by_field_name("type")
+                    .is_some_and(|t| t.id() == node.id())
+        })
+}
+
 /// Walk a `class_specifier`'s children for a `base_class_clause` and
 /// extract every base type name.
-fn extract_base_class_clause(node: &Node, source: &str) -> Vec<String> {
+///
+/// cpp-export-macro-members-v1 (TRDD-EVR9DZBA): public so `interface` reads plain
+/// C++ bases with the same rule as `inheritance`.
+pub fn extract_base_class_clause(node: &Node, source: &str) -> Vec<String> {
     let mut bases = Vec::new();
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
@@ -544,6 +574,63 @@ mod tests {
                 "variable {var} became a class: {names:?}"
             );
         }
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): the bodyless type of a variable
+        // declaration only names a type; it is not a class declared here. A type with a
+        // body (`struct P { .. } p;`) is.
+        for ty in ["stat", "Foo"] {
+            assert!(
+                !names.contains(&ty),
+                "variable type {ty} became a class: {names:?}"
+            );
+        }
+        assert!(names.contains(&"P"), "struct P with a body lost: {names:?}");
+    }
+
+    #[test]
+    fn test_function_local_variable_types_are_not_classes() {
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): `struct timeval tv;` inside a
+        // function body declares a local variable, not a class.
+        let source = "void f() {\n    struct timeval tv;\n    class Foo g;\n    int n = 0;\n}\n";
+        let nodes = parse_and_extract(source);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert!(names.is_empty(), "locals became classes: {names:?}");
+    }
+
+    #[test]
+    fn test_attribute_macro_variable_types_are_not_classes() {
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): probe for the ERROR-shaped
+        // initialised variables; their types are not classes either.
+        let source = "struct Cfg ATTR cfg = { 1 };\nstatic struct Drv drv ATTR = { 0 };\n";
+        let nodes = parse_and_extract(source);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        for ty in ["Cfg", "Drv"] {
+            assert!(
+                !names.contains(&ty),
+                "variable type {ty} became a class: {names:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn test_forward_declarations_stay_nodes() {
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): a forward declaration with no
+        // declarator (`struct Foo;`, `class Bar;`) keeps its zero-base node, as before.
+        let source = "struct Foo;\nclass Bar;\n";
+        let nodes = parse_and_extract(source);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Foo", "Bar"]);
+        assert!(nodes.iter().all(|n| n.bases.is_empty()));
+    }
+
+    #[test]
+    fn test_plain_class_methods_with_locals_emit_only_the_class() {
+        // cpp-export-macro-members-v1 (TRDD-EVR9DZBA), negative: a plain class whose
+        // inline methods declare locals yields the class only; the misparse recovery
+        // stays silent.
+        let source = "class Widget {\npublic:\n    void Run() { struct timeval tv; Helper(); }\n    void Stop() { int n = 0; Util(); }\n};\n";
+        let nodes = parse_and_extract(source);
+        let names: Vec<&str> = nodes.iter().map(|n| n.name.as_str()).collect();
+        assert_eq!(names, vec!["Widget"]);
     }
 
     #[test]

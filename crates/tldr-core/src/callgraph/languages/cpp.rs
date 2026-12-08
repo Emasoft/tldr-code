@@ -180,8 +180,8 @@ impl CppHandler {
     ///
     /// cpp-export-macro-class-name-v2 (WHY): the data is in the tree, only misshapen; without
     /// this the first inline method of an export-macro class had no call-graph node. Later
-    /// members escape the misparse body entirely (the first `}` closes it) and stay
-    /// top-level functions: that part is not recoverable.
+    /// members escape the misparse body entirely (the first `}` closes it) and become
+    /// top-level siblings; `macro_class_later_members` recovers them.
     fn misparse_inline_method<'a>(node: &Node<'a>, source: &[u8]) -> Option<(String, Node<'a>)> {
         if node.kind() != "declaration" {
             return None;
@@ -208,6 +208,34 @@ impl CppHandler {
         Some((get_node_text(&name_node, source).to_string(), value))
     }
 
+    /// Inline members of a misparsed macro class that tree-sitter cut out of the misparse
+    /// body. When the FIRST member with a body follows an access label
+    /// (`public: void Run() { .. } void Stop() { .. } };`), its `}` closes the misparse
+    /// node and every later member becomes a top-level `function_definition` sibling, up
+    /// to an `ERROR` node holding the class `}`. Returns those siblings, or nothing when
+    /// the run of `function_definition` (and `comment`) siblings is not closed by that
+    /// `}` `ERROR`, so a free function after a complete class (whose `};` leaves an
+    /// `expression_statement` first) is never taken in.
+    ///
+    /// cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: only the first such member was
+    /// recovered (`misparse_inline_method`); `Stop` came out as a free function.
+    fn macro_class_later_members<'a>(node: &Node<'a>, source: &[u8]) -> Vec<Node<'a>> {
+        let mut members = Vec::new();
+        let mut next = node.next_sibling();
+        while let Some(sib) = next {
+            match sib.kind() {
+                "function_definition" => members.push(sib),
+                "comment" => {}
+                "ERROR" if get_node_text(&sib, source).trim_start().starts_with('}') => {
+                    return members;
+                }
+                _ => break,
+            }
+            next = sib.next_sibling();
+        }
+        Vec::new()
+    }
+
     /// Collect all function, method, and class definitions.
     fn collect_definitions(
         &self,
@@ -222,9 +250,16 @@ impl CppHandler {
             classes: &'a mut HashSet<String>,
             current_class: Option<String>,
             current_namespace: Option<String>,
+            // cpp-export-macro-members-v1: ids of later members already walked.
+            claimed: HashSet<usize>,
         }
 
         fn walk_node(walker: &mut Walker, node: Node, source: &[u8], handler: &CppHandler) {
+            // cpp-export-macro-members-v1: already walked as a member of the macro class
+            // before it (see `CppHandler::macro_class_later_members`).
+            if !walker.claimed.is_empty() && walker.claimed.contains(&node.id()) {
+                return;
+            }
             // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
             // class (see `misparse_inline_method`).
             if walker.current_class.is_some() {
@@ -253,6 +288,11 @@ impl CppHandler {
                             walk_node(walker, child, source, handler);
                         }
                     }
+                }
+                // cpp-export-macro-members-v1: members cut out of the misparse body.
+                for member in CppHandler::macro_class_later_members(&node, source) {
+                    walk_node(walker, member, source, handler);
+                    walker.claimed.insert(member.id());
                 }
                 walker.current_class = old_class;
                 return;
@@ -356,6 +396,7 @@ impl CppHandler {
             classes: &mut classes,
             current_class: None,
             current_namespace: None,
+            claimed: HashSet::new(),
         };
 
         walk_node(&mut walker, tree.root_node(), source, self);
@@ -571,9 +612,16 @@ impl CallGraphLanguageSupport for CppHandler {
             defined_classes: &'a HashSet<String>,
             calls_by_func: &'a mut HashMap<String, Vec<CallSite>>,
             current_class: Option<String>,
+            // cpp-export-macro-members-v1: ids of later members already walked.
+            claimed: HashSet<usize>,
         }
 
         fn walk_for_calls(walker: &mut FuncWalker, node: Node) {
+            // cpp-export-macro-members-v1: already walked as a member of the macro class
+            // before it (see `CppHandler::macro_class_later_members`).
+            if !walker.claimed.is_empty() && walker.claimed.contains(&node.id()) {
+                return;
+            }
             // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
             // class (see `misparse_inline_method`): its calls live in the initializer list.
             if walker.current_class.is_some() {
@@ -614,6 +662,11 @@ impl CallGraphLanguageSupport for CppHandler {
                             walk_for_calls(walker, child);
                         }
                     }
+                }
+                // cpp-export-macro-members-v1: members cut out of the misparse body.
+                for member in CppHandler::macro_class_later_members(&node, walker.source) {
+                    walk_for_calls(walker, member);
+                    walker.claimed.insert(member.id());
                 }
                 walker.current_class = old_class;
                 return;
@@ -826,6 +879,7 @@ impl CallGraphLanguageSupport for CppHandler {
             defined_classes: &defined_classes,
             calls_by_func: &mut calls_by_func,
             current_class: None,
+            claimed: HashSet::new(),
         };
 
         walk_for_calls(&mut walker, tree.root_node());
@@ -848,9 +902,16 @@ impl CallGraphLanguageSupport for CppHandler {
             funcs: &'a mut Vec<FuncDef>,
             classes: &'a mut Vec<ClassDef>,
             current_class: Option<String>,
+            // cpp-export-macro-members-v1: ids of later members already walked.
+            claimed: HashSet<usize>,
         }
 
         fn walk_for_defs(walker: &mut DefWalker, node: Node, source: &[u8], handler: &CppHandler) {
+            // cpp-export-macro-members-v1: already walked as a member of the macro class
+            // before it (see `CppHandler::macro_class_later_members`).
+            if !walker.claimed.is_empty() && walker.claimed.contains(&node.id()) {
+                return;
+            }
             // cpp-export-macro-class-name-v2: first inline method of a misparsed macro
             // class (see `misparse_inline_method`).
             if let Some(ref class_name) = walker.current_class {
@@ -887,6 +948,13 @@ impl CallGraphLanguageSupport for CppHandler {
                         }
                     }
                 }
+                // cpp-export-macro-members-v1: members cut out of the misparse body.
+                let later = CppHandler::macro_class_later_members(&node, source);
+                for member in &later {
+                    if let Some(fn_name) = handler.get_function_name(member, source) {
+                        methods.push(fn_name);
+                    }
+                }
                 let bases = match std::str::from_utf8(source) {
                     Ok(text) => {
                         crate::inheritance::cpp::extract_macro_error_base_clause(&node, text)
@@ -908,6 +976,10 @@ impl CallGraphLanguageSupport for CppHandler {
                             walk_for_defs(walker, child, source, handler);
                         }
                     }
+                }
+                for member in later {
+                    walk_for_defs(walker, member, source, handler);
+                    walker.claimed.insert(member.id());
                 }
                 walker.current_class = old_class;
                 return;
@@ -1015,6 +1087,7 @@ impl CallGraphLanguageSupport for CppHandler {
             funcs: &mut funcs,
             classes: &mut classes,
             current_class: None,
+            claimed: HashSet::new(),
         };
 
         walk_for_defs(&mut walker, tree.root_node(), source_bytes, self);
@@ -1278,6 +1351,47 @@ public:
                 .get("Widget2::Go")
                 .expect("Widget2::Go should have calls");
             assert!(go.iter().any(|c| c.target == "Helper"));
+        }
+
+        #[test]
+        fn test_extract_calls_every_inline_member_of_macro_class() {
+            // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): every inline member of an
+            // export-macro class is keyed under the class, not only the first one after
+            // `public:`; a free function after the class stays bare.
+            let source = "class Base {};\nclass API Widget : public Base {\npublic:\n    void Run() { Helper(); }\n    void Stop() { Util(); }\n};\nvoid Helper() {}\nvoid Util() {}\nvoid free_fn() { Helper(); }\n";
+            let calls = extract_calls(source);
+            let mut keys: Vec<&String> = calls.keys().collect();
+            keys.sort();
+            let run = calls.get("Widget::Run").expect("Widget::Run has calls");
+            assert!(run.iter().any(|c| c.target == "Helper"), "keys: {keys:?}");
+            let stop = calls
+                .get("Widget::Stop")
+                .unwrap_or_else(|| panic!("Widget::Stop has no calls; keys: {keys:?}"));
+            assert!(stop.iter().any(|c| c.target == "Util"), "keys: {keys:?}");
+            // The bare `Stop` key is the alias every class method also gets (as `Run`).
+            assert!(calls.contains_key("free_fn"), "free_fn lost: {keys:?}");
+            assert!(
+                keys.iter().all(|k| !k.contains("Widget::free_fn")),
+                "free function taken into the class: {keys:?}"
+            );
+        }
+
+        #[test]
+        fn test_extract_calls_plain_class_locals_stay_silent() {
+            // cpp-export-macro-members-v1 (TRDD-EVR9DZBA), negative: a plain class and a
+            // function with local declarations produce no key for the locals.
+            let source = "class Widget {\npublic:\n    void Run() { struct timeval tv; Helper(); }\n    void Stop() { int n = 0; Util(); }\n};\nvoid g() { struct timeval tv; Helper(); }\n";
+            let calls = extract_calls(source);
+            let mut keys: Vec<&String> = calls.keys().collect();
+            keys.sort();
+            assert!(calls.contains_key("Widget::Run"), "keys: {keys:?}");
+            assert!(calls.contains_key("Widget::Stop"), "keys: {keys:?}");
+            assert!(calls.contains_key("g"), "keys: {keys:?}");
+            assert!(
+                keys.iter()
+                    .all(|k| !k.contains("timeval") && !k.ends_with("tv") && !k.ends_with("::n")),
+                "a local became a key: {keys:?}"
+            );
         }
 
         #[test]

@@ -5093,6 +5093,12 @@ fn extract_cpp_classes_detailed(node: &Node, source: &str, classes: &mut Vec<Cla
 
     for child in node.children(&mut cursor) {
         if child.kind() == "class_specifier" || child.kind() == "struct_specifier" {
+            // cpp-export-macro-members-v1 (TRDD-EVR9DZBA): the bodyless type of a
+            // variable declaration (`struct timeval tv;`) declares no class; its
+            // children hold nothing to walk either.
+            if crate::inheritance::cpp::is_variable_type_specifier(&child) {
+                continue;
+            }
             let info = extract_cpp_class_info(&child, source);
             // Only add named classes/structs (skip anonymous)
             if !info.name.is_empty() {

@@ -4,6 +4,22 @@
 
 ### Fixed
 
+- **C++ export-macro classes keep every inline member; variable types are not classes**
+  (TRDD-EVR9DZBA, slug `cpp-export-macro-members-v1`,
+  `crates/tldr-core/src/callgraph/languages/cpp.rs`, `crates/tldr-core/src/inheritance/cpp.rs`,
+  `crates/tldr-core/src/ast/{extract,extractor}.rs`,
+  `crates/tldr-cli/src/commands/patterns/interface.rs`). In
+  `class API Widget : public Base { public: void Run() {..} void Stop() {..} };` tree-sitter
+  closes the misparse at the first member body, so `calls` keyed `Stop` as a free function; the
+  later members up to the class `}` are now walked as methods of `Widget` (only when that `}`
+  closes the run, so a free function after a class stays free). `structure` labels the inline
+  methods of a macro class `method` when they sit in the misparse body (the first member with a
+  body right after an access label still has no definition, and plain C++ `struct` methods are
+  still labelled `function`). `interface` lists the bases of plain C++ classes, with the reader
+  `inheritance` uses. `inheritance` and `extract` no longer report the bodyless type of a variable
+  declaration (`struct timeval tv;`, `class Foo f;`, at file scope or in a function) as a class;
+  forward declarations (`struct Foo;`) stay. Tests: `crates/tldr-cli/tests/cpp_export_macro_class_v2.rs`
+  and the unit tests in the two `cpp.rs` files.
 - **`slice` and `reaching-defs` print the same bytes on every run** (TRDD-H7JTXRIL, slug
   `slice-reaching-order-v1`, `crates/tldr-core/src/pdg/slice.rs`,
   `crates/tldr-core/src/dfg/reaching.rs`). The DFG data edges reach `get_slice_rich` in hash order;
