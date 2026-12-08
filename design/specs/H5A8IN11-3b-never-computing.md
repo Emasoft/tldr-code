@@ -1,6 +1,6 @@
-# H5A8IN11 phase 3b: the served daemon never computes (DRAFT, not a TRDD edit)
+# H5A8IN11 phase 3b: the served daemon never computes (spec of record)
 
-Status: draft for the main agent. Read-only research, 2026-12-08. Anchors: V = read in this pass, I = inferred or not read, ~ = the text was read but the line number was derived by counting from a chunk start (+-3 lines). All paths relative to R = /Volumes/EmaUITEK4TBSSD/Code/tldr-code/crates/tldr-cli (CLI) unless stated.
+Status: spec of record since 2026-12-08 (e128db2c), built from a read-only research draft; main-agent decisions in section 8 supersede the body. Anchors: V = read in this pass, I = inferred or not read, ~ = the text was read but the line number was derived by counting from a chunk start (+-3 lines); section 7 gives exact anchors. All paths relative to R = /Volumes/EmaUITEK4TBSSD/Code/tldr-code/crates/tldr-cli (CLI) unless stated.
 
 ## 0. Corrections to the brief (read first)
 
@@ -159,11 +159,11 @@ Status: draft for the main agent. Read-only research, 2026-12-08. Anchors: V = r
 
 ## 8. Main-agent decisions (2026-12-08, recorded on TRDD-H5A8IN11)
 
-This file is the copy of record (moved from design_dev). Anchors were checked by the research worker (section 7); the implementing worker re-reads each one before editing.
+This file is the copy of record (moved from design_dev). Anchors were checked by the research worker (section 7) except the items section 7 marks as not re-read or I; the implementing worker re-reads each anchor before editing.
 
 - Stage 1 and Stage 2 land as separate commits; Stage 1 includes `served_language` (4.8) and the warm stopgap (2.5), so `tldr warm` never reports success on a miss.
 - Q1: keep `tldr warm`; no `tldr daemon warm` alias.
-- Q2: strict: a served request with no language misses (no memo).
+- Q2 (revised): memo. The router sends `language` only when the caller passed `--lang` (daemon_router.rs `params_with_*` 329-533 insert the key only for `Some`), so most CLI requests carry none and a strict miss would make every warmed root-projected slot unreachable. The served daemon keeps the project language that `put_entries` carries (new field `project_language`, resolved by the front with `resolve_language_from_root`) and uses it when a request has none. One clearing rule: a Notify for a file whose extension maps to a language other than the memo clears it (the majority language may have changed); the next warm sets it again. With no memo set, a language-less request misses with no walk.
 - Q3: an older daemon without `cache_guard` is an error naming the restart command; no silent fallback.
 - Q4: `--background` keeps only "start the daemon when none"; the compute runs in the front grant.
 - Q5: `daemon query` unchanged (raw passthrough, exit 0); docs state that a served daemon answers miss.

@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T02:26:39+0100
+updated: 2026-12-08T02:49:16+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -67,3 +67,4 @@ Prototype paused at owner order. Review of its results: spawn gate NOT settled (
 - 2026-12-08 record corrections for 00e076fe: its commit body says 'E17 measured +258-262 ms on cold heavy commands'; the measured cold overhead was +297-396 ms, of which about 258-262 ms was attributed to the synchronous sample (CHANGELOG reworded in the follow-up commit). The body also cites the ubs:ignore marker at gate.rs:245; whether ubs honoured it for the unsafe call at :246 is not confirmed (ubs prints only 3 of 18 unsafe-block sites); ubs reported critical 0 and the pre-commit hook passed either way. Verify report: reports/H5A8IN11/20261208_015728+0100-sync-clean-verify.md (local), read whole by the main agent: 84 + 16 + 4 passed, the 5 new gate tests passed by name, run once under load.
 - 2026-12-08 limit of d0ab842c: heavy_acquire_with_a_slot_held_still_measures proves the T = 0 fast path is not taken with a slot held; it does not by itself prove the synchronous settling wait, because the slow path calls load::measure on every admission poll (gate.rs:301) and a rejected poll plus a later one can also leave two samples 250 ms apart within the 700 ms timeout. The 'green before' half of its commit body is inferred from the diff, not run.
 - 2026-12-08 3b shape decided: never-computing served daemon, spec of record design/specs/H5A8IN11-3b-never-computing.md (e128db2c), decisions Q1-Q8 in its section 8. Writer dispatch waits for the S1 worker (shared tldr-cli files).
+- 2026-12-08 shipped-behaviour changes 3b will make, main-agent decisions for the owner list (owner can reverse): a served daemon answers miss on any uncached compute request, including raw `tldr daemon query` (exit 0, Q5); semantic through a served daemon is refused with an explicit error; `tldr warm` computes in its own governed grant and exits non-zero when every computed entry was dropped as stale (Q8); warm cache keys use the project language from resolve_language_from_root instead of the Python default (Q7); a language-less request is answered from a project-language memo set by warm (Q2 revised from strict after reading the router: it sends language only with --lang).
