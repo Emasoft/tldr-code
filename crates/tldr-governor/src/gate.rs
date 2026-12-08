@@ -906,8 +906,9 @@ mod tests {
     }
 
     /// With a slot held (T > 0) and no baseline the synchronous sample still runs. Evidence:
-    /// `thread::sleep` never returns early, so the acquire (admitted or timed out, either
-    /// way) lasts at least the 250 ms settling time. No hook, no dependence on machine load.
+    /// the stored ring then holds two samples taken at least 250 ms apart (the fresh one and
+    /// the one after the settling wait); the T = 0 fast path stores one only. Holds whether
+    /// the acquire is admitted or times out, and does not depend on machine load.
     #[test]
     fn heavy_acquire_with_a_slot_held_still_measures() {
         // (temp_dir below holds the serial lock)
@@ -917,11 +918,19 @@ mod tests {
             .unwrap();
         assert!(load::read_snap(&dir).is_empty());
         let cfg = config(&dir, 700, 1);
-        let started = Instant::now();
         let _ = acquire(&cfg, Lane::Heavy);
+        let ring = load::read_snap(&dir);
         assert!(
-            started.elapsed() >= Duration::from_millis(250),
-            "no synchronous sample with a slot held"
+            ring.len() >= 2,
+            "no synchronous sample: {} stored",
+            ring.len()
+        );
+        // Order-independent: newest minus oldest stored sample (no indexing, no underflow).
+        let newest = ring.iter().map(|s| s.t_ns).max().unwrap_or(0);
+        let oldest = ring.iter().map(|s| s.t_ns).min().unwrap_or(0);
+        assert!(
+            newest.saturating_sub(oldest) >= 250_000_000,
+            "samples closer than the 250 ms settling time"
         );
         drop(first);
         let _ = std::fs::remove_dir_all(&dir);
