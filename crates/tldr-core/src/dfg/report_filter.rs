@@ -99,6 +99,10 @@ fn supported(language: Language) -> bool {
             | Language::Lua
             | Language::Luau
             | Language::Scala
+            // reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): without these two the filter never
+            // ran, and called names and pattern bindings were reported as uninitialized.
+            | Language::Elixir
+            | Language::Ocaml
     )
 }
 
@@ -189,7 +193,11 @@ impl<'t, 'r> Ctx<'t, 'r> {
         };
         let mut node = self.root.descendant_for_point_range(start, end)?;
         for _ in 0..3 {
-            if self.text(node) == row.var && is_name_kind(node.kind()) {
+            // reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): an OCaml name is a `value_name`
+            // leaf; it is accepted for OCaml only, so no other grammar is affected.
+            let ocaml_name =
+                matches!(self.language, Language::Ocaml) && node.kind() == "value_name";
+            if self.text(node) == row.var && (is_name_kind(node.kind()) || ocaml_name) {
                 return Some(node);
             }
             node = node.parent()?;
@@ -330,6 +338,9 @@ impl<'t, 'r> Ctx<'t, 'r> {
             Language::Swift => self.swift_scope(anc, kind),
             Language::Lua | Language::Luau => self.lua_scope(anc, kind),
             Language::Scala => self.scala_scope(anc, kind),
+            // reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7)
+            Language::Elixir => self.elixir_scope(anc, kind),
+            Language::Ocaml => self.ocaml_scope(anc, child, kind),
             _ => Vec::new(),
         }
     }
@@ -784,6 +795,97 @@ impl<'t, 'r> Ctx<'t, 'r> {
         }
     }
 
+    /// reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): a `stab_clause` (`fn x -> ..`, a `case`
+    /// arm `[h | _] -> ..`) binds the variables of its pattern for the pattern itself, its
+    /// guard and its body. The guard after `when` binds nothing, and a `cond` clause binds
+    /// nothing: its left side is a condition, not a pattern.
+    fn elixir_scope(&self, anc: Node<'t>, kind: &str) -> Vec<String> {
+        if kind != "stab_clause" || self.elixir_in_cond(anc) {
+            return Vec::new();
+        }
+        let Some(mut pattern) = anc.child_by_field_name("left") else {
+            return Vec::new();
+        };
+        if pattern.kind() == "binary_operator" && self.elixir_operator(pattern) == "when" {
+            match pattern.child_by_field_name("left") {
+                Some(left) => pattern = left,
+                None => return Vec::new(),
+            }
+        }
+        let mut out = Vec::new();
+        self.elixir_pattern_names(pattern, &mut out);
+        out
+    }
+
+    /// True when the `stab_clause` is a clause of `cond do .. end`.
+    fn elixir_in_cond(&self, clause: Node<'t>) -> bool {
+        clause
+            .parent()
+            .filter(|p| p.kind() == "do_block")
+            .and_then(|block| block.parent())
+            .filter(|call| call.kind() == "call")
+            .and_then(|call| call.child_by_field_name("target"))
+            .is_some_and(|target| self.text(target) == "cond")
+    }
+
+    /// The operator token of an Elixir `binary_operator` / `unary_operator`.
+    fn elixir_operator(&self, node: Node<'t>) -> &'t str {
+        node.child_by_field_name("operator")
+            .map(|op| self.text(op))
+            .unwrap_or("")
+    }
+
+    /// The variables an Elixir pattern binds. A pinned `^x` is a read of an existing
+    /// variable, so it binds nothing.
+    fn elixir_pattern_names(&self, node: Node<'t>, out: &mut Vec<String>) {
+        if node.kind() == "unary_operator" && self.elixir_operator(node) == "^" {
+            return;
+        }
+        if node.kind() == "identifier" {
+            out.push(self.text(node).to_string());
+            return;
+        }
+        for child in children(node) {
+            self.elixir_pattern_names(child, out);
+        }
+    }
+
+    /// reaching-defs-elixir-ocaml-v1: a `match_case` binds the variables of its pattern for
+    /// its guard and body; a `fun` binds its parameters; `let .. in` binds the variables of
+    /// its patterns for its body only (`let (a, b) = .. in body`).
+    fn ocaml_scope(&self, anc: Node<'t>, child: Node<'t>, kind: &str) -> Vec<String> {
+        let mut patterns = Vec::new();
+        match kind {
+            "match_case" => patterns.extend(anc.child_by_field_name("pattern")),
+            "fun_expression" => {
+                let body = anc.child_by_field_name("body");
+                patterns.extend(
+                    named_children(anc)
+                        .into_iter()
+                        .filter(|c| body.is_none_or(|b| b.id() != c.id())),
+                );
+            }
+            "let_expression" if self.is_field_child(anc, "body", child) => {
+                for definition in named_children(anc) {
+                    if definition.kind() != "value_definition" {
+                        continue;
+                    }
+                    for binding in named_children(definition) {
+                        if binding.kind() == "let_binding" {
+                            patterns.extend(binding.child_by_field_name("pattern"));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        patterns
+            .into_iter()
+            .flat_map(free_names::ocaml_pattern_names)
+            .map(|n| self.text(n).to_string())
+            .collect()
+    }
+
     // -------------------------------------------------------------------------------------
     // destructuring statements
     // -------------------------------------------------------------------------------------
@@ -883,6 +985,20 @@ impl<'t, 'r> Ctx<'t, 'r> {
                 .filter(|p| p.kind() == "tuple_pattern")
                 .map(|p| self.leaves(p))
                 .unwrap_or_default(),
+            // reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): `{a, b} = {n, m}`: a match whose
+            // left side is a pattern, not a plain name, binds the pattern variables.
+            Language::Elixir
+                if kind == "binary_operator" && self.elixir_operator(statement) == "=" =>
+            {
+                let mut out = Vec::new();
+                if let Some(left) = statement
+                    .child_by_field_name("left")
+                    .filter(|l| l.kind() != "identifier")
+                {
+                    self.elixir_pattern_names(left, &mut out);
+                }
+                out
+            }
             _ => Vec::new(),
         }
     }

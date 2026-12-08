@@ -61,6 +61,24 @@ pub(super) fn never_a_variable(node: Node, language: Language) -> bool {
             (kind == "dot_index_expression" && is_field(parent, "field", node))
                 || (kind == "method_index_expression" && is_field(parent, "method", node))
         }
+        // reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): `Enum.map`, `x.field`: the name after
+        // the dot is a function or field name. `helper(n)`, `case x do`: an Elixir call target
+        // is never a variable, because a function held in a variable is called as `f.(x)`,
+        // where `f` is the LEFT side of the dot and stays a variable read.
+        Language::Elixir => {
+            (kind == "dot" && is_field(parent, "right", node))
+                || (kind == "call" && is_field(parent, "target", node))
+        }
+        // reaching-defs-elixir-ocaml-v1: `List.length`, `Printf.printf`: a module-qualified
+        // value is a module member, never a local (a local cannot be qualified). A bare
+        // `value_path` with no `module_path` (`nothere`) is kept.
+        Language::Ocaml => {
+            let mut cursor = parent.walk();
+            kind == "value_path"
+                && parent
+                    .children(&mut cursor)
+                    .any(|c| c.kind() == "module_path")
+        }
         _ => false,
     }
 }
@@ -97,10 +115,49 @@ pub(super) fn file_bindings(root: Node, source: &str, language: Language) -> Has
         Language::Lua | Language::Luau => lua_bindings(root, source, &mut names),
         Language::Kotlin => kotlin_bindings(root, source, &mut names),
         Language::Swift => swift_bindings(root, source, &mut names),
+        Language::Ocaml => ocaml_bindings(root, source, &mut names),
         _ => {}
     }
     names.remove("");
     names
+}
+
+/// reaching-defs-elixir-ocaml-v1 (TRDD-3B555AX7): the names of the top-level `let`
+/// definitions (`let helper v = v`): a call `helper n` in another function reads no local.
+fn ocaml_bindings(root: Node, source: &str, names: &mut HashSet<String>) {
+    let mut cursor = root.walk();
+    for item in root.named_children(&mut cursor) {
+        if item.kind() != "value_definition" {
+            continue;
+        }
+        let mut inner = item.walk();
+        for binding in item.named_children(&mut inner) {
+            if binding.kind() != "let_binding" {
+                continue;
+            }
+            if let Some(pattern) = binding.child_by_field_name("pattern") {
+                for name in ocaml_pattern_names(pattern) {
+                    push(names, name, source);
+                }
+            }
+        }
+    }
+}
+
+/// reaching-defs-elixir-ocaml-v1: the variables an OCaml pattern binds (`value_name` for a
+/// plain `let x`, `value_pattern` inside a tuple, cons or constructor pattern).
+pub(super) fn ocaml_pattern_names(node: Node) -> Vec<Node> {
+    let mut out = Vec::new();
+    let mut stack = vec![node];
+    while let Some(current) = stack.pop() {
+        if matches!(current.kind(), "value_name" | "value_pattern") {
+            out.push(current);
+            continue;
+        }
+        let mut cursor = current.walk();
+        stack.extend(current.children(&mut cursor));
+    }
+    out
 }
 
 fn push(names: &mut HashSet<String>, node: Node, source: &str) {

@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- **`reaching-defs` on Elixir and OCaml no longer reports called names and pattern bindings as
+  uninitialized** (TRDD-3B555AX7, slug `reaching-defs-elixir-ocaml-v1`,
+  `crates/tldr-core/src/dfg/{report_filter,free_names}.rs`). The report-time filter did not run
+  for either language. It now drops Elixir call targets and names after a dot (`Enum.map`,
+  `helper(n)`), OCaml module-qualified values (`List.length`, `Printf.printf`), top-level OCaml
+  `let` names, and the variables bound by `case`/`fn` clauses, `match` cases, `fun` parameters,
+  `let (a, b) = .. in` and `{a, b} = ..`. Guard operands, `cond` conditions and bare undefined
+  names are still reported (tested); a pinned `^x` is too (scratch probe only, not a test).
+  Unqualified OCaml stdlib calls (`print_endline`) stay reported, as in the other languages.
+  Not handled, likely still false alarms: Elixir `for`/`with` generator bindings and `&helper/1`,
+  OCaml `let rec` self-calls and names inside `module .. struct`. 4 tests
+  (`reaching_defs_elixir_ocaml_v1`), 2 red before the fix.
 - **`extract` and `imports` on a symlink whose name and target disagree on language print what a cold
   run prints** (TRDD-FV5W0QNB, `crates/tldr-cli/src/commands/{daemon_router,extract,imports}.rs`). The
   client sends the file in its canonical spelling, so a served daemon parsed `notes.txt -> real.py` or
