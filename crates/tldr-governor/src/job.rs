@@ -48,6 +48,19 @@ pub fn busy_message(queued: usize) -> String {
 /// Exit when the supervisor (the parent at start) is gone, so an orphaned job never keeps
 /// running unthrottled after its front process was killed. Polls every 250 ms; the job is
 /// stopped most of the time, but the kernel resumes an orphaned stopped group anyway.
+///
+/// The job itself (the leader of the job process group, see `process_group(0)` in the
+/// supervisor) ends the WHOLE group, not only itself (governor-kill-v1): when the front dies
+/// while the group runs, the kernel signals nobody, so a nested in-grant `tldr` or a linter the
+/// job started kept running unthrottled after the job exited, and a nested `tldr` kept the slot
+/// locked through its dup of the slot descriptor. SIGKILL, because no front is left to read the
+/// output or to wait out a SIGTERM grace. A process that is not the group leader (a hand-run
+/// nested `__job` that inherited the env var) only exits itself, as before: ending the group
+/// from there would kill a job whose front is still alive. Being the leader is not the whole
+/// guard: both callers start the watchdog only inside a grant (`gate::adopt_grant`), which needs
+/// this process group to equal the pgid the supervisor recorded in a held slot, so a leader that
+/// gets here leads a governor job group (a hand-run `__job` in its own shell job group fails that
+/// check and queues instead).
 pub fn watch_orphan() {
     // SAFETY: getppid takes no arguments and touches no memory.
     let parent = unsafe { libc::getppid() };
@@ -57,6 +70,14 @@ pub fn watch_orphan() {
             std::thread::sleep(std::time::Duration::from_millis(250));
             // SAFETY: as above.
             if unsafe { libc::getppid() } != parent {
+                // SAFETY: getpid and getpgrp take no arguments and touch no memory; kill with
+                // pid 0 signals the process group of this process, which (as leader) is the job
+                // group the supervisor created, nothing outside it.
+                unsafe {
+                    if libc::getpid() == libc::getpgrp() {
+                        libc::kill(0, libc::SIGKILL);
+                    }
+                }
                 std::process::exit(1);
             }
         });
