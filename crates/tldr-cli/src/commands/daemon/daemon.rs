@@ -91,6 +91,30 @@ fn structure_query_key(path: &Path, lang_str: &str, language: Language) -> Query
     )
 }
 
+/// The cache value of a structure result: its JSON form plus, per file, the `functions` and
+/// `methods` name lists (TRDD-ZBAZ6LMM).
+///
+/// WHY: `FileStructure.functions` / `.methods` are `#[serde(skip_serializing)]` in tldr-core, so
+/// the plain JSON form drops them, and the text listing (`tldr structure -f text`) reads
+/// `functions`. They cannot be rebuilt from `definitions`: `functions` comes from the
+/// `extract_from_tree` enumerator, `definitions` from `extract_definitions`, two different walks.
+/// Serde still READS the keys (`#[serde(default)]`), so a client that deserializes this value
+/// gets the exact lists, and the JSON output (which re-serializes `CodeStructure`) is unchanged.
+/// Every producer of a structure slot (the handler, warm, the per-file warm) and the per-request
+/// `--max-depth` re-serialization go through here, so every slot carries the keys.
+fn structure_cache_value(structure: &CodeStructure) -> serde_json::Result<serde_json::Value> {
+    let mut val = serde_json::to_value(structure)?;
+    if let Some(files) = val.get_mut("files").and_then(|f| f.as_array_mut()) {
+        for (file_val, file) in files.iter_mut().zip(&structure.files) {
+            if let Some(obj) = file_val.as_object_mut() {
+                obj.insert("functions".to_string(), serde_json::json!(file.functions));
+                obj.insert("methods".to_string(), serde_json::json!(file.methods));
+            }
+        }
+    }
+    Ok(val)
+}
+
 /// Build the `QueryKey` the `Extract` handler constructs for a request on
 /// `file`.
 fn extract_query_key(file: &Path, language: Language) -> QueryKey {
@@ -609,7 +633,7 @@ impl TLDRDaemon {
         } else {
             match get_code_structure(&self.project, lang, 0, None) {
                 Ok(result) => {
-                    let val = serde_json::to_value(&result).unwrap_or_default();
+                    let val = structure_cache_value(&result).unwrap_or_default();
                     // Issue #51: same project-wide invalidation
                     // contract as the call-graph slot above.
                     let deps = project_input_hashes(&self.project, &self.project);
@@ -1775,7 +1799,7 @@ impl TLDRDaemon {
                 } else {
                     match get_code_structure(&path, language, 0, None) {
                         Ok(result) => {
-                            let val = serde_json::to_value(&result).unwrap_or_default();
+                            let val = structure_cache_value(&result).unwrap_or_default();
                             // FIX-1b (F5): get_code_structure accepts DIRECTORIES
                             // too — the Structure arm used to register the path's
                             // FILE input hashes, so a slot over a SUBDIR was
@@ -1805,7 +1829,7 @@ impl TLDRDaemon {
                         serde_json::from_value::<CodeStructure>(result.clone())
                     {
                         filter_structure_max_depth(&mut structure, max_depth.unwrap_or(0));
-                        result = serde_json::to_value(&structure).unwrap_or(result);
+                        result = structure_cache_value(&structure).unwrap_or(result);
                     }
                     // A deserialize failure is unreachable for values this
                     // daemon serialized itself; serving the full structure
@@ -2420,7 +2444,7 @@ impl TLDRDaemon {
             {
                 match get_code_structure(path, lang, 0, None) {
                     Ok(result) => {
-                        let val = serde_json::to_value(&result).unwrap_or_default();
+                        let val = structure_cache_value(&result).unwrap_or_default();
                         self.cache.insert(file_struct_key, &val, file_hash.clone());
                         stats.entries += 1;
                     }

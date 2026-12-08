@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`tldr structure -f text` is served from a warmed daemon again** (daemon-structure-text-v1, TRDD-ZBAZ6LMM,
+  `crates/tldr-cli/src/commands/{structure,daemon/daemon}.rs`,
+  `crates/tldr-cli/tests/daemon_structure_text_v1.rs`). The cached structure now carries the per-file
+  `functions` and `methods` lists that the text listing reads, so a hit prints what a cold run prints
+  (checked byte for byte on Python and TypeScript). A cached value without the lists falls back to a cold
+  run. Raw daemon `structure` replies gain `files[].functions` / `files[].methods`; CLI JSON output is
+  unchanged.
 - **A daemon cache hit no longer ignores some command-line flags** (daemon-hit-flags-v1, TRDD-85SG1M1M,
   `crates/tldr-cli/src/commands/{structure,tree,extract,imports,daemon_router}.rs`,
   `crates/tldr-cli/tests/daemon_hit_flags_v1.rs`). The cached slot is computed with default flags, so

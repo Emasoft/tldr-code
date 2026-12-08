@@ -3,7 +3,7 @@
 //! Extracts and displays functions, classes, and imports from source files.
 //! Auto-routes through daemon when available for ~35x speedup.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use clap::Args;
@@ -11,6 +11,7 @@ use clap::Args;
 use tldr_core::types::CodeStructure;
 use tldr_core::{get_code_structure, resolve_target_language, IgnoreSpec, Language};
 
+use crate::commands::daemon::logging::log_client_fallback;
 use crate::commands::daemon_router::{
     params_with_path_lang, respell_hit_path, respell_skipped_warning, try_daemon_route,
 };
@@ -112,16 +113,20 @@ impl StructureArgs {
                 map.insert("max_depth".to_string(), serde_json::json!(depth));
             }
         }
-        // TRDD-CUGF3G0B: the text format is never served from the daemon. The cached payload is
-        // JSON, and `FileStructure.functions` / `.methods` are `#[serde(skip_serializing)]` in
-        // tldr-core, so a hit comes back without them and the text listing would lose every
-        // function (a cold run lists them). JSON output carries `definitions` and is served.
-        //
         // TRDD-85SG1M1M: the daemon slot is computed with `max_results` 0 (warm and the handler
         // both call `get_code_structure(.., 0, ..)`) and `--max-results` is neither sent nor part
         // of the cache key, so a hit would print every file. Route only at the default.
-        let routed = if writer.is_text() || self.max_results != 0 {
+        //
+        // TRDD-ZBAZ6LMM: the text listing reads `FileStructure.functions`, which is
+        // `#[serde(skip_serializing)]` in tldr-core. The daemon stores it (and `methods`) as extra
+        // per-file keys (`structure_cache_value` in daemon.rs); a text hit is served only when
+        // every file carries them, so a value without them (another build) falls back to a cold
+        // run instead of printing a listing with no functions.
+        let routed = if self.max_results != 0 {
             None
+        } else if writer.is_text() {
+            try_daemon_route::<serde_json::Value>(&self.path, "structure", params)
+                .and_then(|value| text_hit_structure(value, &self.path))
         } else {
             try_daemon_route::<CodeStructure>(&self.path, "structure", params)
         };
@@ -181,5 +186,67 @@ impl StructureArgs {
         }
 
         Ok(())
+    }
+}
+
+/// A structure cache hit fit for the text listing, or `None` (TRDD-ZBAZ6LMM).
+///
+/// WHY: `FileStructure.functions` / `.methods` carry `#[serde(default)]`, so a value without the
+/// keys (written by a daemon build that did not store them) would deserialize into EMPTY lists
+/// and print a listing with no functions. The keys are checked on the raw value first; a value
+/// that lacks them on any file, or does not deserialize, is a client-side fallback (logged, as
+/// every fallback of the daemon route is) and the caller computes cold.
+fn text_hit_structure(value: serde_json::Value, path: &Path) -> Option<CodeStructure> {
+    let complete = value
+        .get("files")
+        .and_then(|files| files.as_array())
+        .is_some_and(|files| {
+            files.iter().all(|file| {
+                file.get("functions").is_some_and(|v| v.is_array())
+                    && file.get("methods").is_some_and(|v| v.is_array())
+            })
+        });
+    let reason = if complete {
+        match serde_json::from_value::<CodeStructure>(value) {
+            Ok(structure) => return Some(structure),
+            Err(e) => format!("daemon response did not deserialize: {}", e),
+        }
+    } else {
+        "structure hit lacks the per-file functions / methods lists the text listing needs"
+            .to_string()
+    };
+    let project = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    log_client_fallback(&project, "structure", &reason);
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn value(with_lists: bool) -> serde_json::Value {
+        let mut file = serde_json::json!({
+            "path": "m0.py",
+            "classes": [],
+            "method_infos": [],
+            "imports": [],
+            "definitions": []
+        });
+        if with_lists {
+            file["functions"] = serde_json::json!(["f"]);
+            file["methods"] = serde_json::json!(["m"]);
+        }
+        serde_json::json!({"root": "/p", "language": "python", "files": [file]})
+    }
+
+    // TRDD-ZBAZ6LMM: a hit without the lists must not be served as text (it would list no
+    // function); with them, the lists arrive intact.
+    #[test]
+    fn text_hit_requires_the_per_file_lists() {
+        let missing = Path::new("/nonexistent-tldr-structure-text-hit");
+        assert!(text_hit_structure(value(false), missing).is_none());
+        let structure = text_hit_structure(value(true), missing).expect("complete value");
+        assert_eq!(structure.files[0].functions, vec!["f".to_string()]);
+        assert_eq!(structure.files[0].methods, vec!["m".to_string()]);
     }
 }

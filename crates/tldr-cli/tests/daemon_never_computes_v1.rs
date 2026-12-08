@@ -470,7 +470,8 @@ fn fallbacks(d: &Daemon, command: &str) -> usize {
 // (`.` / `m0.py`, cwd = the project). Each hit is checked to be a hit (hits rose, no new
 // `fallback` line), so the comparison is not two cold runs. EXPECTED RED before the client fix:
 // the hit carries the canonical root (`/private/var/...`) the warm keyed on; `structure -f text`
-// also lost every function (now never served); a bare `tldr extract m0.py` never reached the
+// also lost every function (TRDD-ZBAZ6LMM: it is served again, the cached structure now carries
+// the per-file `functions` / `methods` lists); a bare `tldr extract m0.py` never reached the
 // daemon (empty parent).
 #[test]
 fn a_warm_hit_prints_what_a_cold_run_prints() {
@@ -543,22 +544,17 @@ fn a_warm_hit_prints_what_a_cold_run_prints() {
             "hit tldr {command} failed: {}",
             String::from_utf8_lossy(&out.stderr)
         );
-        // `structure -f text` is never served from the daemon (structure.rs: the JSON payload
-        // cannot carry `functions` / `methods`), so it must not touch the cache at all.
-        let served = !(*command == "structure" && args.contains(&"text"));
-        if served {
-            assert_eq!(
-                fallbacks(&d, command),
-                fallbacks_before,
-                "tldr {args:?} (in project: {in_project}) did not hit"
-            );
-            assert!(
-                hits(&d) > hits_before,
-                "tldr {args:?} (in project: {in_project}) did not hit"
-            );
-        } else {
-            assert_eq!(hits(&d), hits_before, "tldr {args:?} was served");
-        }
+        // TRDD-ZBAZ6LMM: every run is served, `structure -f text` included (the cached structure
+        // carries the per-file `functions` / `methods` lists the text listing reads).
+        assert_eq!(
+            fallbacks(&d, command),
+            fallbacks_before,
+            "tldr {args:?} (in project: {in_project}) did not hit"
+        );
+        assert!(
+            hits(&d) > hits_before,
+            "tldr {args:?} (in project: {in_project}) did not hit"
+        );
         let hit_stdout = String::from_utf8_lossy(&out.stdout).to_string();
         assert_eq!(
             hit_stdout, *cold_stdout,
