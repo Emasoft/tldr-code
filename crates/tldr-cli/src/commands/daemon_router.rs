@@ -127,6 +127,39 @@ pub fn respell_hit_path(path: &Path, canonical: &Path, typed: &Path) -> PathBuf 
     }
 }
 
+/// Spell a `Skipped <path>: <reason>` warning, taken from a daemon cache hit, the way a cold run
+/// spells it (TRDD-85SG1M1M).
+///
+/// WHY: the walk that filled the slot joined the canonical root (`tldr warm` and the served
+/// daemon use it), so a skipped file is named under `canonical`; a cold run joins the path as
+/// typed (`./bad.py`, `/var/...` rather than `/private/var/...` on macOS). The path is followed by
+/// a separator or by the `:` that ends it; any other warning is returned unchanged (a root that is
+/// only a string prefix, such as `/a/b` of `/a/bc/x.py`, is not under it).
+pub fn respell_skipped_warning(warning: &str, canonical: &Path, typed: &Path) -> String {
+    const PREFIX: &str = "Skipped ";
+    let canonical_str = canonical.to_string_lossy();
+    let after = match warning
+        .strip_prefix(PREFIX)
+        .and_then(|rest| rest.strip_prefix(canonical_str.as_ref()))
+    {
+        Some(after) => after,
+        None => return warning.to_string(),
+    };
+    if after.starts_with(":") {
+        return format!("{PREFIX}{}{after}", typed.display());
+    }
+    let tail = match after.strip_prefix(std::path::MAIN_SEPARATOR) {
+        Some(tail) => tail,
+        None => return warning.to_string(),
+    };
+    // `typed` plus the separator exactly as `Path::join` writes it (none added after a trailing
+    // one), so the result equals `typed.join(<relative path>)` as a cold walk prints it.
+    let joined = typed.join("x");
+    let joined = joined.to_string_lossy();
+    let base = &joined[..joined.len() - 1];
+    format!("{PREFIX}{base}{tail}")
+}
+
 // =============================================================================
 // Core Router Function
 // =============================================================================

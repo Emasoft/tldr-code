@@ -4,6 +4,14 @@
 
 ### Added
 
+- **A daemon cache hit no longer ignores some command-line flags** (daemon-hit-flags-v1, TRDD-85SG1M1M,
+  `crates/tldr-cli/src/commands/{structure,tree,extract,imports,daemon_router}.rs`,
+  `crates/tldr-cli/tests/daemon_hit_flags_v1.rs`). The cached slot is computed with default flags, so
+  `structure --max-results`, `tree --ext` and `-H`, `extract --lang` (and the `.h`-to-C++ sibling widening
+  for a path with a parent directory) and `imports --lang` now compute directly unless the flag is at its
+  default. The `Skipped <path>` warnings of a structure hit are spelled under the path as typed, like a
+  cold run. 7 tests, each red before the fix on a byte comparison. Not changed: `calls` warnings still
+  carry the canonical path on a hit; `calls --respect-ignore false` is not reachable from the CLI.
 - **`tldr-mcp` runs every cache-missing tool call as a governed job** (governor-mcp-v1, TRDD-H5A8IN11
   phase 3c, `crates/tldr-mcp/src/job.rs`, `crates/tldr-cli/src/bin/tldr_mcp.rs`,
   `crates/tldr-cli/tests/governor_mcp_v1.rs`, `docs/governor.md`, `docs/MCP.md`). On unix a `tools/call`

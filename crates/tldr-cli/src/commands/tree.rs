@@ -36,10 +36,17 @@ impl TreeArgs {
     pub fn run(&self, format: OutputFormat, quiet: bool) -> Result<()> {
         let writer = OutputWriter::new(format, quiet);
 
-        // Try daemon first for cached result
-        if let Some(tree) =
+        // Try daemon first for cached result.
+        //
+        // TRDD-85SG1M1M: the daemon slot holds the unfiltered, hidden-excluded tree (the handler
+        // and warm call `get_file_tree(root, None, true, None)`), and `--ext` / `-H` are neither
+        // sent nor part of the cache key, so a hit would ignore them. Route only at the defaults.
+        let routed = if self.extensions.is_empty() && !self.include_hidden {
             try_daemon_route::<FileTree>(&self.path, "tree", params_with_path(Some(&self.path)))
-        {
+        } else {
+            None
+        };
+        if let Some(tree) = routed {
             // Output based on format
             if writer.is_text() {
                 let text = format_file_tree_text(&tree, 0);

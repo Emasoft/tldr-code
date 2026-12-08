@@ -49,11 +49,21 @@ impl ExtractArgs {
             .parent()
             .filter(|p| !p.as_os_str().is_empty())
             .unwrap_or_else(|| Path::new("."));
-        if let Some(mut result) = try_daemon_route::<ModuleInfo>(
-            project,
-            "extract",
-            params_with_file_lang(&self.file, resolved_lang.as_ref().map(|l| l.as_str())),
-        ) {
+        // TRDD-85SG1M1M: the daemon `Extract` request carries no language; the handler and warm
+        // key and parse the file by its extension (`detect_or_parse_language(None, ..)`,
+        // `extract_file(..)`). A hit is the cold result only when the cold run would parse by
+        // the extension too: no `--lang`, and no `.h` widened to C++ by a C++ sibling.
+        let routable = self.lang.is_none() && resolved_lang == Language::from_path(&self.file);
+        let routed = if routable {
+            try_daemon_route::<ModuleInfo>(
+                project,
+                "extract",
+                params_with_file_lang(&self.file, resolved_lang.as_ref().map(|l| l.as_str())),
+            )
+        } else {
+            None
+        };
+        if let Some(mut result) = routed {
             // TRDD-CUGF3G0B: the daemon extracts with the project as base path, so a hit
             // carries a project-relative `file_path`; a cold run (no base path) prints the
             // file as typed. Print what the cold run prints.

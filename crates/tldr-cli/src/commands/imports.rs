@@ -57,13 +57,22 @@ impl ImportsArgs {
     pub fn run(&self, format: OutputFormat, quiet: bool) -> Result<()> {
         let writer = OutputWriter::new(format, quiet);
 
-        // Try daemon first for cached result (use file's parent as project root)
+        // Try daemon first for cached result (use file's parent as project root).
+        //
+        // TRDD-85SG1M1M: the daemon `Imports` request carries no language; the handler and warm
+        // key and parse the file by its extension (`detect_or_parse_language(None, ..)`), so a
+        // hit would ignore `--lang`. Route only without it.
         let project = self.file.parent().unwrap_or(&self.file);
-        if let Some(result) = try_daemon_route::<Vec<ImportInfo>>(
-            project,
-            "imports",
-            params_with_file_lang(&self.file, self.lang.as_ref().map(|l| l.as_str())),
-        ) {
+        let routed = if self.lang.is_none() {
+            try_daemon_route::<Vec<ImportInfo>>(
+                project,
+                "imports",
+                params_with_file_lang(&self.file, None),
+            )
+        } else {
+            None
+        };
+        if let Some(result) = routed {
             if writer.is_text() {
                 writer.write_text(&format!(
                     "{} ({} imports)\n\n{}",

@@ -11,7 +11,9 @@ use clap::Args;
 use tldr_core::types::CodeStructure;
 use tldr_core::{get_code_structure, resolve_target_language, IgnoreSpec, Language};
 
-use crate::commands::daemon_router::{params_with_path_lang, respell_hit_path, try_daemon_route};
+use crate::commands::daemon_router::{
+    params_with_path_lang, respell_hit_path, respell_skipped_warning, try_daemon_route,
+};
 use crate::output::{format_structure_text, OutputFormat, OutputWriter};
 
 /// Extract code structure (functions, classes, imports)
@@ -114,7 +116,11 @@ impl StructureArgs {
         // JSON, and `FileStructure.functions` / `.methods` are `#[serde(skip_serializing)]` in
         // tldr-core, so a hit comes back without them and the text listing would lose every
         // function (a cold run lists them). JSON output carries `definitions` and is served.
-        let routed = if writer.is_text() {
+        //
+        // TRDD-85SG1M1M: the daemon slot is computed with `max_results` 0 (warm and the handler
+        // both call `get_code_structure(.., 0, ..)`) and `--max-results` is neither sent nor part
+        // of the cache key, so a hit would print every file. Route only at the default.
+        let routed = if writer.is_text() || self.max_results != 0 {
             None
         } else {
             try_daemon_route::<CodeStructure>(&self.path, "structure", params)
@@ -126,6 +132,12 @@ impl StructureArgs {
                 structure.root = respell_hit_path(&structure.root, &canonical, &self.path);
                 for file in &mut structure.files {
                     file.path = respell_hit_path(&file.path, &canonical, &self.path);
+                }
+                // TRDD-85SG1M1M: the walk that filled the slot joined the canonical root, so a
+                // `Skipped <path>: <reason>` warning names the file under it; a cold run names
+                // it under the path as typed.
+                for warning in &mut structure.warnings {
+                    *warning = respell_skipped_warning(warning, &canonical, &self.path);
                 }
             }
             // Output based on format
