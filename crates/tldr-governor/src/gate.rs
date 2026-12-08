@@ -236,6 +236,18 @@ fn acquire_light(cfg: &Config) -> Result<Grant, AcquireError> {
     }
 }
 
+/// Kernel 1-minute load average (runnable tasks, a coarse stand-in for busy cores), `None`
+/// when the platform does not report it. Never waits.
+fn loadavg1() -> Option<f64> {
+    let mut avg = [0.0_f64; 3];
+    // SAFETY: `avg` is a valid, writable buffer of 3 doubles and we pass 1 as the count, so
+    // getloadavg writes at most one element and touches no other memory of this process.
+    // ubs:ignore - FFI call to getloadavg with a valid buffer and count 1; no safe wrapper exists in libc.
+    let n = unsafe { libc::getloadavg(avg.as_mut_ptr(), 1) };
+    let first = avg.first().copied()?;
+    (n >= 1 && first.is_finite()).then_some(first)
+}
+
 fn acquire_heavy(cfg: &Config) -> Result<Grant, AcquireError> {
     let range = slots::slot_range(cfg.ncpu, Lane::Heavy);
     let mut wait = Wait::new(cfg);
@@ -246,28 +258,60 @@ fn acquire_heavy(cfg: &Config) -> Result<Grant, AcquireError> {
         };
         // Turnstile holder: admit one thread per decision, re-measuring every tick.
         loop {
+            let totals = slots::read_totals(&cfg.dir, cfg.ncpu)?;
+            if totals.held.total == 0 {
+                // (A light job may take a slot between this read and the acquire below: the
+                // progress rule has already admitted one job, the heavy slot partition and the
+                // ceiling still bound the heavy lane, and the slow path has the same gap
+                // between `admit_heavy` and `try_acquire_in`.)
+                // Nothing is held (T = 0): the progress rule of `admission::admit_heavy` admits
+                // one job whatever the load, so the load reading cannot change the decision.
+                // WHY no synchronous sample here: `load::measure(.., true)` sleeps 252 ms to
+                // take a second sample when no stored one is 250 ms-5 s old, and every isolated
+                // agent command (no tldr command in the last 5 s) paid that for nothing (E17,
+                // TRDD-H5A8IN11). Take the slot at once and only leave a fresh sample behind
+                // (`measure(.., false)` never waits) so the next caller and the job's back-off
+                // ticks have a baseline.
+                if let Some(first) = slots::try_acquire_in(&cfg.dir, range.clone())? {
+                    let load = load::measure(&cfg.dir, false)?;
+                    let mut taken = vec![first];
+                    // Extra slots of the grant still need a load reading. With a baseline use
+                    // it (aggregate and per-core rules, as in the slow path). With none, do
+                    // not sleep for one: estimate the busy cores from the kernel 1-minute load
+                    // average instead (E = max(0, loadavg1 - R) in the same `admit_heavy`
+                    // checks), so an isolated command is not forced to a single thread. That
+                    // fallback has no 1 s window, so the per-core free-core check is skipped
+                    // (`per_core = None`, only the aggregate rule decides).
+                    let (busy, per_core) = match load.busy_cores {
+                        Some(busy) => (Some(busy), load.per_core.as_deref()),
+                        None => (loadavg1(), None),
+                    };
+                    if let Some(busy) = busy {
+                        let e = admission::external_load(busy, totals.rate);
+                        let held = admission::Held { total: 1, heavy: 1 };
+                        take_extras(cfg, &range, &mut taken, held, e, per_core)?;
+                    }
+                    drop(turnstile);
+                    return Ok(Grant {
+                        slots: taken,
+                        lane: Lane::Heavy,
+                    });
+                }
+            }
             let load = load::measure(&cfg.dir, true)?;
+            // Read again: the 252 ms sample wait may have changed who holds slots.
             let totals = slots::read_totals(&cfg.dir, cfg.ncpu)?;
             let e = admission::external_load(load.busy_cores.unwrap_or(0.0), totals.rate);
             let per_core = load.per_core.as_deref();
-            let mut held = totals.held;
+            let held = totals.held;
             if admission::admit_heavy(cfg.ncpu, e, held, per_core).is_admit() {
                 if let Some(first) = slots::try_acquire_in(&cfg.dir, range.clone())? {
                     let mut taken = vec![first];
-                    held.total += 1;
-                    held.heavy += 1;
-                    while taken.len() < cfg.max_threads_per_job
-                        && admission::admit_heavy(cfg.ncpu, e, held, per_core).is_admit()
-                    {
-                        match slots::try_acquire_in(&cfg.dir, range.clone())? {
-                            Some(more) => {
-                                taken.push(more);
-                                held.total += 1;
-                                held.heavy += 1;
-                            }
-                            None => break,
-                        }
-                    }
+                    let held = admission::Held {
+                        total: held.total + 1,
+                        heavy: held.heavy + 1,
+                    };
+                    take_extras(cfg, &range, &mut taken, held, e, per_core)?;
                     drop(turnstile);
                     return Ok(Grant {
                         slots: taken,
@@ -278,6 +322,31 @@ fn acquire_heavy(cfg: &Config) -> Result<Grant, AcquireError> {
             wait.pause(Some(ADMISSION_TICK))?;
         }
     }
+}
+
+/// Take up to `max_threads_per_job - 1` more heavy slots while the admission rules keep
+/// admitting; `held` already counts the slots in `taken`.
+fn take_extras(
+    cfg: &Config,
+    range: &std::ops::Range<usize>,
+    taken: &mut Vec<SlotGuard>,
+    mut held: admission::Held,
+    e: f64,
+    per_core: Option<&[f64]>,
+) -> Result<(), AcquireError> {
+    while taken.len() < cfg.max_threads_per_job
+        && admission::admit_heavy(cfg.ncpu, e, held, per_core).is_admit()
+    {
+        match slots::try_acquire_in(&cfg.dir, range.clone())? {
+            Some(more) => {
+                taken.push(more);
+                held.total += 1;
+                held.heavy += 1;
+            }
+            None => break,
+        }
+    }
+    Ok(())
 }
 
 /// CPU time (user + system, seconds) used so far by process `pid`, `None` when unknown.
@@ -788,6 +857,102 @@ mod tests {
         // The light lane is independent of a full heavy lane.
         assert!(acquire(&cfg, Lane::Light).is_ok());
         drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// E17 / TRDD-H5A8IN11: with nothing held the progress rule admits whatever the load, so
+    /// admission must not sleep 252 ms for a synchronous load sample.
+    #[test]
+    fn isolated_heavy_acquire_does_not_wait_for_a_load_sample() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-isolated-fast");
+        // threads = 4 and no baseline yet: the extras come from the load average, not a wait.
+        let cfg = config(&dir, 5000, 4);
+        let started = Instant::now();
+        let grant = acquire(&cfg, Lane::Heavy).unwrap();
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed < Duration::from_millis(100),
+            "isolated heavy acquire took {elapsed:?}"
+        );
+        // How many extras depends on the machine load; the count is not asserted exactly.
+        assert!(grant.threads() >= 1 && grant.threads() <= 4);
+        drop(grant);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// No baseline and nothing held: extra slots are decided from the kernel load average
+    /// (no 252 ms wait), so the grant is not forced to a single thread. The count depends on
+    /// the machine load, so only the bounds and the absence of a wait are asserted; the
+    /// load average itself must be readable on a supported platform.
+    #[test]
+    fn isolated_acquire_without_baseline_uses_the_load_average_for_extras() {
+        // (temp_dir below holds the serial lock)
+        let la = loadavg1().expect("getloadavg is available on macOS and Linux");
+        assert!(la >= 0.0);
+        let dir = temp_dir("gate-isolated-loadavg");
+        assert!(load::read_snap(&dir).is_empty());
+        let cfg = config(&dir, 5000, 4);
+        let started = Instant::now();
+        let grant = acquire(&cfg, Lane::Heavy).unwrap();
+        assert!(started.elapsed() < Duration::from_millis(100));
+        assert!(grant.threads() >= 1 && grant.threads() <= 4);
+        assert_eq!(
+            slots::read_totals(&dir, NCPU).unwrap().held.total,
+            grant.threads()
+        );
+        drop(grant);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With a slot held (T > 0) and no baseline the synchronous sample still runs. Evidence:
+    /// `thread::sleep` never returns early, so the acquire (admitted or timed out, either
+    /// way) lasts at least the 250 ms settling time. No hook, no dependence on machine load.
+    #[test]
+    fn heavy_acquire_with_a_slot_held_still_measures() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-held-measures");
+        let first = slots::try_acquire_in(&dir, slots::slot_range(NCPU, Lane::Heavy))
+            .unwrap()
+            .unwrap();
+        assert!(load::read_snap(&dir).is_empty());
+        let cfg = config(&dir, 700, 1);
+        let started = Instant::now();
+        let _ = acquire(&cfg, Lane::Heavy);
+        assert!(
+            started.elapsed() >= Duration::from_millis(250),
+            "no synchronous sample with a slot held"
+        );
+        drop(first);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The fast path still leaves a sample for the next caller and the job's back-off ticks.
+    #[test]
+    fn isolated_acquire_leaves_a_sample() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-isolated-sample");
+        assert!(load::read_snap(&dir).is_empty());
+        let grant = acquire(&config(&dir, 5000, 1), Lane::Heavy).unwrap();
+        assert!(!load::read_snap(&dir).is_empty());
+        drop(grant);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Pins the extras policy of the T = 0 fast path: with the estimated external load at 0
+    /// `take_extras` grants up to `max_threads_per_job`; with a saturated machine it adds none.
+    #[test]
+    fn extras_follow_the_estimated_load() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-extras");
+        let cfg = config(&dir, 5000, 4);
+        let range = slots::slot_range(NCPU, Lane::Heavy);
+        let held = admission::Held { total: 1, heavy: 1 };
+        for (e, want) in [(0.0, 4), (100.0, 1)] {
+            let mut taken = vec![slots::try_acquire_in(&dir, range.clone()).unwrap().unwrap()];
+            take_extras(&cfg, &range, &mut taken, held, e, None).unwrap();
+            assert_eq!(taken.len(), want, "e = {e}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

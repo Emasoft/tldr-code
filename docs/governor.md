@@ -67,7 +67,13 @@ governed in a later phase).
 - Heavy lane: every other command. A heavy job takes one slot, plus more while the rules keep
   admitting, up to `TLDR_MAX_THREADS_PER_JOB`. It is admitted while
   `E + 0.5*(T+1) <= 0.5*ncpu - 0.5` and at least one core is under 45% busy over the last
-  second. With nothing held, one heavy job is always admitted.
+  second. With nothing held, one heavy job is always admitted, and it does not wait for a load
+  sample: it takes the slot at once and leaves a fresh sample for the next caller (otherwise an
+  isolated command would sleep 252 ms to take a second sample). Extra threads of that grant
+  use the stored load baseline when there is one; with none they are decided from the kernel
+  1-minute load average (`E = max(0, loadavg1 - R)`, aggregate rule only, no per-core check).
+  With a slot held, admission still takes a synchronous sample when no stored one is
+  250 ms-5 s old.
 - Hard ceiling on threads, light slots included: `floor(ncpu/2)` (never below 1).
   `TLDR_MAX_WORKERS` can only lower it, never raise it above `floor(ncpu/2)`.
 - `E` is the external load in cores (all busy cores minus tldr own rate `R`), `T` the threads

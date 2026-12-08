@@ -846,6 +846,16 @@
 
 ### Fixed
 
+- **An isolated governed `tldr` no longer waits 252 ms for a load sample**
+  (governor-sync-wait-v1, TRDD-H5A8IN11 E17, `crates/tldr-governor/src/gate.rs`,
+  `docs/governor.md`). Heavy admission took a synchronous load sample before every decision and
+  slept 252 ms for a second one whenever no stored sample was 250 ms-5 s old, so a heavy command
+  run first, or (by the 5 s window, not timed) more than 5 s after the last one, paid +252 ms
+  (E17 cold runs: +258-262 ms). With nothing held the progress rule admits one job
+  whatever the load, so that case now takes the slot at once and only leaves a fresh sample
+  behind; extra slots of the grant use the stored load baseline when there is one, else the
+  kernel 1-minute load average (`E = max(0, loadavg1 - R)`, aggregate rule only), so the job
+  is not forced to one thread. With a slot held the behaviour is unchanged.
 - **A governed `tldr` no longer makes a running daemon compute for it**
   (governor-router-cache-only-v1, TRDD-H5A8IN11 phase 3,
   `crates/tldr-cli/src/commands/daemon_router.rs`, `daemon/{daemon,ipc,types}.rs`, `main.rs`).
