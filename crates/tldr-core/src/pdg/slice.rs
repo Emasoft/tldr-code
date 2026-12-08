@@ -250,22 +250,23 @@ pub fn get_slice_rich(
                     dep_type: dep_str.to_string(),
                     label: edge.label.clone(),
                 });
-
-                // Annotate the target node with dep info (how it connects)
-                if let Some(node) = line_map.get_mut(&to) {
-                    if node.dep_type.is_none() {
-                        node.dep_type = Some(dep_str.to_string());
-                        if !edge.label.is_empty() {
-                            node.dep_label = Some(edge.label.clone());
-                        }
-                    }
-                }
             }
         }
     }
 
-    // Sort edges by from_line, then to_line
-    edges.sort_by_key(|e| (e.from_line, e.to_line));
+    // slice-reaching-order-v1 (TRDD-H7JTXRIL): sort on the WHOLE edge, not
+    // only (from_line, to_line). The DFG data edges reach `pdg.edges` in
+    // HashMap order (dfg finalize), so the order of edges tied on both lines
+    // depended on that order, and `dedup_by` (adjacent only) could keep a
+    // duplicate apart from its twin.
+    edges.sort_by(|a, b| {
+        (a.from_line, a.to_line, &a.dep_type, &a.label).cmp(&(
+            b.from_line,
+            b.to_line,
+            &b.dep_type,
+            &b.label,
+        ))
+    });
     // Deduplicate edges (same from/to/type/label)
     edges.dedup_by(|a, b| {
         a.from_line == b.from_line
@@ -273,6 +274,33 @@ pub fn get_slice_rich(
             && a.dep_type == b.dep_type
             && a.label == b.label
     });
+
+    // Annotate each target node with dep info (how it connects), from the
+    // FIRST edge in this order: control edges before data edges, then
+    // (from_line, to_line, label). slice-reaching-order-v1: this ran inside
+    // the collection loop before, so the first-wins dep_type/dep_label
+    // followed `pdg.edges` order, where build_pdg pushes every control edge
+    // before the data edges (the data edges in DFG hash order). Control first
+    // keeps `control` for lines with a control edge, as the old output had
+    // (if two control edges with different labels target one line, the label
+    // is now the lowest one, not the first in build_pdg order); the sorted
+    // order inside each kind makes the data-only pick stable. Same
+    // first-wins rule as before: dep_label only from that first edge, and only
+    // when its label is set. `edges` is already sorted by (from_line, to_line,
+    // dep_type, label), so each kind filtered from it is in (from_line,
+    // to_line, label) order.
+    for kind in ["control", "data"] {
+        for edge in edges.iter().filter(|e| e.dep_type == kind) {
+            if let Some(node) = line_map.get_mut(&edge.to_line) {
+                if node.dep_type.is_none() {
+                    node.dep_type = Some(edge.dep_type.clone());
+                    if !edge.label.is_empty() {
+                        node.dep_label = Some(edge.label.clone());
+                    }
+                }
+            }
+        }
+    }
 
     // Collect and sort nodes by line number
     let mut nodes: Vec<SliceNode> = line_map.into_values().collect();

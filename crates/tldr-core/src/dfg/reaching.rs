@@ -432,7 +432,21 @@ pub fn build_def_use_chains(
         }
     }
 
-    def_chains.into_values().collect()
+    // slice-reaching-order-v1 (TRDD-H7JTXRIL): `def_chains` is a HashMap, so
+    // `def_use_chains` printed in hash order. Sort by the definition site;
+    // `ref_index` breaks the last tie so the key is total.
+    let mut chains: Vec<(DefId, DefUseChain)> = def_chains.into_iter().collect();
+    chains.sort_by(|(ia, a), (ib, b)| {
+        let da = &a.definition;
+        let db = &b.definition;
+        (da.line, da.column, &da.var, ia.ref_index).cmp(&(
+            db.line,
+            db.column,
+            &db.var,
+            ib.ref_index,
+        ))
+    });
+    chains.into_iter().map(|(_, chain)| chain).collect()
 }
 
 // =============================================================================
@@ -748,7 +762,7 @@ fn def_ids_to_definitions(
     refs: &[VarRef],
     cfg: &CfgInfo,
 ) -> Vec<Definition> {
-    def_ids
+    let mut defs: Vec<Definition> = def_ids
         .iter()
         .filter_map(|def_id| {
             let var_ref = refs.get(def_id.ref_index)?;
@@ -767,7 +781,14 @@ fn def_ids_to_definitions(
                 source_text: None,
             })
         })
-        .collect()
+        .collect();
+    // slice-reaching-order-v1 (TRDD-H7JTXRIL): `def_ids` is a HashSet, so the
+    // block IN/OUT arrays printed in hash order. Rows equal on this key are
+    // identical in the output.
+    defs.sort_by(|a, b| {
+        (a.line, a.column, &a.var, a.block).cmp(&(b.line, b.column, &b.var, b.block))
+    });
+    defs
 }
 
 /// Compute GEN set for a block (last definition of each variable)
@@ -797,7 +818,7 @@ fn compute_block_gen(
         }
     }
 
-    last_def_for_var
+    let mut gen: Vec<Definition> = last_def_for_var
         .values()
         .map(|(_, var_ref)| Definition {
             var: var_ref.name.clone(),
@@ -806,7 +827,12 @@ fn compute_block_gen(
             block: block.id,
             source_text: None,
         })
-        .collect()
+        .collect();
+    // slice-reaching-order-v1 (TRDD-H7JTXRIL): `last_def_for_var` is a
+    // HashMap, so the block GEN arrays printed in hash order. At most one row
+    // per variable, so (line, column, var) is total.
+    gen.sort_by(|a, b| (a.line, a.column, &a.var).cmp(&(b.line, b.column, &b.var)));
+    gen
 }
 
 /// Compute KILL set for a block (definitions of variables that are also defined in this block)

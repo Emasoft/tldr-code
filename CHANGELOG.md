@@ -4,6 +4,21 @@
 
 ### Fixed
 
+- **`slice` and `reaching-defs` print the same bytes on every run** (TRDD-H7JTXRIL, slug
+  `slice-reaching-order-v1`, `crates/tldr-core/src/pdg/slice.rs`,
+  `crates/tldr-core/src/dfg/reaching.rs`). The DFG data edges reach `get_slice_rich` in hash order;
+  it sorted the edges by `(from_line, to_line)` only and took each line's `dep_type`/`dep_label`
+  from the first edge in `pdg.edges` order, so the order of tied edges and a line's `dep_label`
+  depended on that order. On the test fixture only a `dep_label` difference was seen. It now sorts
+  the edges by `(from_line, to_line, dep_type, label)` and takes the first-wins
+  `dep_type`/`dep_label` from control edges before data edges, then `(from_line, to_line, label)`;
+  so a line with a control edge keeps `dep_type` `control`, as before; on the fixture, slice from
+  line 18 printed the same bytes as one of the old outputs (unchanged in the runs sampled; if two
+  control edges with different labels reach one line, the lowest label now wins).
+  `reaching-defs` printed `def_use_chains`, the block `gen` sets (`compute_block_gen`)
+  and the block IN/OUT sets in hash order; each is now sorted by definition line, column and
+  variable (with `ref_index` or `block` as the last tie-break). Test:
+  `crates/tldr-cli/tests/stable_slice_reaching_output_v1.rs` (12 separate processes per command).
 - **`reaching-defs` on Elixir and OCaml no longer reports called names and pattern bindings as
   uninitialized** (TRDD-3B555AX7, slug `reaching-defs-elixir-ocaml-v1`,
   `crates/tldr-core/src/dfg/{report_filter,free_names}.rs`). The report-time filter did not run
