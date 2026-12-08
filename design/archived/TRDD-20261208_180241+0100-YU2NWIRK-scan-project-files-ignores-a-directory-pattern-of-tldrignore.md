@@ -1,10 +1,10 @@
 ---
 trdd-id: YU2NWIRK
 title: scan_project_files ignores a directory pattern of tldrignore
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-08T18:02:41+0100
-updated: 2026-12-08T18:23:39+0100
+updated: 2026-12-08T18:31:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,6 +24,7 @@ implementation-commits: [1910f7aa]
 
 - 2026-12-08T18:02:41+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-08T18:02:50+0100 — column → todo by main-agent@tldr-code.
+- 2026-12-08T18:31:24+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column todo).
 
 ## Problem
 
@@ -32,7 +33,8 @@ Found by the WHGNOJ7M worker (reports/H5A8IN11/20261208_180126+0100-whgnoj7m.md)
 ## Phase 3 decisions
 
 2026-12-08 committed per worker report (reports/H5A8IN11/20261208_182242+0100-yu2nwirk.md): both new tests red before and green after; scanner 22 and builder 5 tests, clippy and fmt pass. NOT verified on a clean copy and no CLI run on the fixed build; do not close before. Open leads: module_index.rs seems to ignore .tldrignore (inferred); crates/tldr-core/tests and tldr-mcp/tldr-daemon not searched for the same pattern.
+2026-12-08 independent clean-copy verify of 1910f7aa (reports/H5A8IN11/20261208_182926+0100-verify-whg-yu.md; result lines of the 23, 9 and 4 suites re-read by me in the log): 46 passed in 6 daemon and governor suites, 27 callgraph scanner and builder tests, clippy and fmt exit 0, CLI end-to-end drops ign/y.py with a directory pattern and keeps it without the ignore file. Open leads stay open: module_index.rs seems to ignore tldrignore (inferred); tldr-core tests, tldr-mcp and tldr-daemon not searched for the same pattern.
 
 ## Acceptance conditions
 
-- [ ] a .tldrignore directory pattern drops files under it from calls, verified on a clean copy and through the CLI
+- [x] a .tldrignore directory pattern drops files under it from calls, verified on a clean copy and through the CLI
