@@ -3,7 +3,7 @@ trdd-id: O66FM8TN
 title: A file the analysis skips must be announced, not silently dropped from the result
 column: backburner
 created: 2026-09-06T04:58:43+0200
-updated: 2026-12-08T22:03:20+0100
+updated: 2026-12-08T22:20:49+0100
 current-owner: session-claude
 task-type: bugfix
 min-approval-requirement: user
@@ -599,3 +599,4 @@ before one actually discriminated.
 ## Pass 3 inputs from R7QK2M4E 2026-12-08
 
 R7QK2M4E (archived) inventoried fs::read( and read_exact over the four crates src dirs: 26 hit lines, card-level search, so not proven complete. I read all 5 SILENT sites myself: dead.rs:333 and :388 (a failed read only skips the directive tag, the function stays listed), diff.rs:580, :857 and :4943 (a failed read ends a refinement step and returns the report or false). The 3 UNCLEAR sites, read by me: secrets.rs:520 maps a read error to a bool (non-EOF error makes the file a scan candidate), secrets.rs:538 returns Skipped with the error text (announced as data), diff.rs:3661 pushes an unreadable_pair_change row (announced as data). Proposed buckets, not decided: 538 and 3661 are surfaced, 520 is silent. R7QK2M4E was closed with its box 2 ticked while those 3 were unassigned; that was an overreach, recorded here because archived cards are frozen.
+Correction after reading dead.rs 300-420 (V): in collect_module_infos the file is pushed to module_infos whenever extract_file succeeds, and an extract failure is announced through skipped_file_warning, so the two silent std::fs::read calls (dead.rs:333, :388) only lose the directive tag; the function stays listed. Also: secrets.rs:520 is UNSETTLED, not silent: a non-EOF read error makes the file a scan candidate, and the read then fails again in scan_file_outcome, which returns Skipped with the error text. The five SILENT labels are site-level; callers were read only for dead.rs.
