@@ -4,7 +4,7 @@ title: slice and reaching-defs still print a different order between runs
 column: todo
 status: tasked
 created: 2026-12-07T15:35:49+0100
-updated: 2026-12-07T15:35:49+0100
+updated: 2026-12-08T22:10:57+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ Left by TRDD-YOUSV7MR (7d3fd472). Per the reaching-defs worker's acceptance runs
 ## Approval log
 
 - 2026-12-07T15:35:49+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Locator findings 2026-12-08
+
+From the locator report reports/H5A8IN11/20261208_212234+0100-bugcards-locate.md (partly read by the worker) plus my own read of pdg/extractor.rs build_pdg L141-369. Unordered OUTPUT sources, reaching-defs: dfg/reaching.rs build_def_use_chains ends with def_chains.into_values().collect() (a HashMap, about L435) and def_ids_to_definitions (about L746) iterates a HashSet with no sort; both feed the printed arrays. Slice side: the unordered INPUT is DfgInfo.edges, pushed in HashMap order at dfg/extractor.rs finalize L2576-2597; build_pdg appends the data edges in that order, and get_slice_rich (pdg/slice.rs 159-282) stable-sorts edges by (from_line, to_line) only, so edges tied on both lines and the first-wins dep_label depend on that order. I read build_pdg: node definitions and uses are sorted before use, and the node maps are deterministic, so they are not a source. Not read: the CLI slice and reaching_defs run bodies, the type of DfgBuilder.variables, the rest of the dfg HashMap and HashSet users. Run-to-run effect not run. Fix direction: sort at the source (finalize edges by def_line, use_line, var; sort def_use_chains and the def_ids output by a total key) and a test that runs the command in two processes and compares bytes.
