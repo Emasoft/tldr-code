@@ -1,10 +1,10 @@
 ---
 trdd-id: 85SG1M1M
-title: Daemon cache hits ignore structure max-results tree ext and hidden calls respect-ignore and extract imports lang
+title: Daemon cache hits may ignore structure max-results tree ext and hidden calls respect-ignore and extract imports lang
 column: todo
 status: tasked
 created: 2026-12-08T14:24:58+0100
-updated: 2026-12-08T14:25:10+0100
+updated: 2026-12-08T14:26:59+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -17,7 +17,7 @@ approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-08T14:24:58+0100
 ---
 
-# Daemon cache hits ignore structure max-results tree ext and hidden calls respect-ignore and extract imports lang
+# Daemon cache hits may ignore structure max-results tree ext and hidden calls respect-ignore and extract imports lang
 
 Found by the hit audit (reports/H5A8IN11/20261208_141249+0100-hit-audit.md, local; marked VERIFIED by the audit worker, the main agent has not re-read the code). On a hit the CLI prints what the daemon stored, but these flags are neither sent nor part of the cache key: structure --max-results, tree --ext and -H, calls --respect-ignore false, extract and imports --lang (and extract .h sibling widening). Also structure Skipped-path warnings are not respelled on a hit. Fix direction: send the flags and put them in the key, or route to the daemon only when every flag is at its default. Acceptance: for each flag a test where a hit equals a cold run with the flag set; red before the fix.
 
@@ -25,3 +25,7 @@ Found by the hit audit (reports/H5A8IN11/20261208_141249+0100-hit-audit.md, loca
 
 - 2026-12-08T14:24:58+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-08T14:25:10+0100 — column → todo by main-agent@tldr-code.
+
+## Evidence marks
+
+Per the audit worker: VERIFIED (code read by the worker) for structure max-results, tree ext and -H, calls respect-ignore false, extract and imports lang being absent from params and key; INFERRED for the structure Skipped-path warnings spelling, the extract cold-path spelling baseline and the calls edge paths. The main agent has not re-read this code. Treat each item as a hypothesis until a red test shows the divergence.
