@@ -5,19 +5,21 @@
 //! Pre-builds caches for faster subsequent queries:
 //! - Without a daemon: writes the call-graph cache file
 //!   (`.tldr/cache/call_graph.json`).
-//! - With a daemon (or with `--background`, which starts one): sends a Warm
-//!   command over IPC. STAGE 1 LIMIT (TRDD-H5A8IN11, 3b): the served daemon
-//!   never computes (`ComputeMode::Never`), so it answers Warm with a `miss`;
-//!   the command then prints the daemon message on stderr and exits non-zero.
-//!   It no longer reports success for a warm that did not happen. Warming the
-//!   daemon query caches from the caller grant comes in stage 2.
+//! - With a daemon (or with `--background`, which starts one when none runs):
+//!   3b stage 2 (TRDD-H5A8IN11). The served daemon never computes
+//!   (`ComputeMode::Never`), so this command computes the warm itself, inside
+//!   its own governor grant, on a compute-only daemon instance
+//!   (`TLDRDaemon::new_compute`), and hands the entries to the served daemon
+//!   with `put_entries` (see `warm_into_daemon`).
 //!
 //! # Behavior
 //!
 //! 1. If `--background`: ensure a daemon is running for the project (start
-//!    one detached when none is), then send Warm via IPC (stage 1: fails with
-//!    the daemon `miss`)
-//! 2. Foreground mode with a running daemon: send Warm via IPC (same)
+//!    one detached when none is), then warm it as in 2.
+//! 2. Foreground mode with a running daemon: read its `cache_guard`, compute
+//!    in this process, send the entries in `put_entries` chunks; exit non-zero
+//!    when entries were computed but none was stored, or when the daemon is an
+//!    older binary with no `cache_guard`.
 //! 3. Foreground mode without a daemon: build the call-graph cache file
 //!    synchronously (query caches are NOT warmed in this mode; see the stderr
 //!    hint printed in this path)
@@ -46,10 +48,11 @@ use tldr_core::walker::walk_project;
 
 use crate::output::{OutputFormat, OutputWriter};
 
-use super::daemon::{start_daemon_background, wait_for_daemon};
+use super::daemon::{build_id, start_daemon_background, wait_for_daemon, TLDRDaemon};
 use super::error::{DaemonError, DaemonResult};
-use super::ipc::{check_socket_alive, send_command};
-use super::types::{DaemonCommand, DaemonResponse};
+use super::ipc::{check_socket_alive, send_command, MAX_MESSAGE_SIZE};
+use super::salsa::{TransferEntry, CACHE_SCHEMA_VERSION};
+use super::types::{CacheGuard, DaemonCommand, DaemonConfig, DaemonResponse};
 
 // =============================================================================
 // CLI Arguments
@@ -62,7 +65,8 @@ pub struct WarmArgs {
     #[arg(default_value = ".")]
     pub path: PathBuf,
 
-    /// Run warming in background process
+    /// Start the project daemon (detached) when none is running, then warm it. The warm itself
+    /// runs in this process, in its own governor slot, as without the flag (3b stage 2, Q4).
     #[arg(long, short = 'b')]
     pub background: bool,
     // Note: Use global --lang to specify language, or auto-detect if not specified
@@ -104,14 +108,234 @@ pub struct CallGraphCache {
     pub timestamp: i64,
 }
 
-/// 3b stage 1 stopgap (TRDD-H5A8IN11): a served daemon never computes, so it answers `Warm`
-/// with a `miss` (or another `Error`). Report that as a failure: without this check the
-/// command printed "sent" or the raw reply and exited 0, a silent no-op that looked like
-/// success. `main` prints the returned error on stderr and exits non-zero. Stage 2 replaces
-/// the send by a computation in the caller grant.
-fn reject_daemon_error(response: &DaemonResponse) -> anyhow::Result<()> {
-    if let DaemonResponse::Error { status, error } = response {
-        anyhow::bail!("the daemon did not warm its caches (status {status}): {error}");
+/// Largest serialized size of one `put_entries` chunk (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY: one request must stay under `MAX_MESSAGE_SIZE` (64 MiB), and the daemon deserializes a
+/// chunk on its runtime and answers within the 30 s read timeout of the client; 8 MiB keeps
+/// both far away.
+const PUT_CHUNK_BYTES: usize = 8 * 1024 * 1024;
+
+/// An entry larger than this cannot travel even alone (the JSON line around it adds bytes):
+/// it is skipped and counted.
+const PUT_ENTRY_MAX_BYTES: usize = MAX_MESSAGE_SIZE - 1024 * 1024;
+
+/// Query name of the warmed project call-graph slot, which is not handed over (3b stage 2, R1).
+///
+/// WHY: the Warm step stores the compat `ProjectCallGraph` (`{"edges": [...]}`) under the key
+/// of the default `tldr calls` request, while the Calls handler and the CLI read that key as a
+/// `CallGraphOutput`, whose `root`, `nodes`, `total_edges` and `shown_edges` it lacks. A served
+/// daemon would answer a hit the CLI cannot deserialize, so the client falls back and computes
+/// anyway. The slot stays computed inside the warm (its walk still counts), it is just not sent.
+const UNSERVABLE_WARM_SLOT: &str = "calls";
+
+/// Message for a daemon that has no `cache_guard` (Q3: an error, never a silent fallback).
+const OLDER_DAEMON: &str = "the daemon does not accept warmed entries (older binary): restart it with `tldr daemon stop` then `tldr daemon start`";
+
+/// Split `entries` into chunks of at most [`PUT_CHUNK_BYTES`] serialized bytes. Returns the
+/// chunks and the number of entries too large to send ([`PUT_ENTRY_MAX_BYTES`]).
+fn chunk_entries(entries: Vec<TransferEntry>) -> (Vec<Vec<TransferEntry>>, usize) {
+    let mut chunks = Vec::new();
+    let mut current = Vec::new();
+    let mut current_bytes = 0usize;
+    let mut oversize = 0usize;
+    for entry in entries {
+        let size = serde_json::to_vec(&entry).map_or(usize::MAX, |v| v.len());
+        if size > PUT_ENTRY_MAX_BYTES {
+            oversize += 1;
+            continue;
+        }
+        if !current.is_empty() && current_bytes + size > PUT_CHUNK_BYTES {
+            chunks.push(std::mem::take(&mut current));
+            current_bytes = 0;
+        }
+        current_bytes += size;
+        current.push(entry);
+    }
+    if !current.is_empty() {
+        chunks.push(current);
+    }
+    (chunks, oversize)
+}
+
+/// A daemon that runs another binary or another cache schema than this front cannot take its
+/// entries (3b stage 2, TRDD-H5A8IN11): the input hashes come from `DefaultHasher`, stable only
+/// within one build, and the keys may differ across schemas. Checked right after the status
+/// read, so the warm fails before any compute, with the restart command.
+fn check_guard_build(guard: &CacheGuard) -> Result<(), String> {
+    if guard.build_id != build_id() || guard.schema_version != CACHE_SCHEMA_VERSION {
+        return Err(format!(
+            "the daemon runs another tldr build (daemon {} schema {}, this binary {} schema {}): restart it with `tldr daemon stop` then `tldr daemon start`",
+            guard.build_id,
+            guard.schema_version,
+            build_id(),
+            CACHE_SCHEMA_VERSION
+        ));
+    }
+    Ok(())
+}
+
+/// Q8 (3b stage 2, TRDD-H5A8IN11): a warm that computed entries of which the daemon stored
+/// none failed (every chunk stale, or every send failed), and says so with the counts; `main`
+/// prints it on stderr and exits non-zero. Nothing computed is not a failure (an empty project).
+fn nothing_stored_error(
+    computed: usize,
+    stored: usize,
+    dropped: usize,
+    oversize_skipped: usize,
+    stop_reason: Option<&str>,
+) -> Option<String> {
+    if computed == 0 || stored > 0 {
+        return None;
+    }
+    Some(format!(
+        "warm computed {computed} entries but the daemon stored none ({dropped} dropped{}{})",
+        if oversize_skipped > 0 {
+            format!(", {oversize_skipped} too large")
+        } else {
+            String::new()
+        },
+        stop_reason.map_or_else(String::new, |r| format!("; {r}"))
+    ))
+}
+
+/// Warm the query caches of the served daemon from this process (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY: the served daemon never computes (`ComputeMode::Never`), and `tldr warm` is already a
+/// governed heavy front job. So the work runs here, inside the grant, and only the results
+/// travel:
+/// 1. read the `cache_guard` of the daemon (identity + revision); none = an older daemon, an
+///    error naming the restart (Q3);
+/// 2. compute on a compute-only daemon instance (`TLDRDaemon::new_compute`, which never touches
+///    the persisted cache file) for the project path the daemon serves, so the keys are the
+///    ones its handlers build; the warm language is the detected project language (Q7); the
+///    folders the walks could not open go into this command report;
+/// 3. send the entries the compute cache accepted (Q6 reading A) in chunks of at most
+///    [`PUT_CHUNK_BYTES`], one `put_entries` at a time, each with the revision read in step 1,
+///    and stop at the first `stale` reply or transport error: a Notify moved the revision, so
+///    everything computed before it is suspect, not just that chunk;
+/// 4. print the counts. Entries computed but none stored is a failure (Q8).
+async fn warm_into_daemon(
+    project: &Path,
+    format: OutputFormat,
+    quiet: bool,
+    daemon_started: bool,
+) -> anyhow::Result<()> {
+    let status = send_command(project, &DaemonCommand::Status { session: None })
+        .await
+        .map_err(|e| anyhow::anyhow!("could not read the daemon status: {e}"))?;
+    let (served_project, guard) = match status {
+        DaemonResponse::FullStatus {
+            project: served,
+            cache_guard: Some(guard),
+            ..
+        } => (served, guard),
+        _ => anyhow::bail!(OLDER_DAEMON),
+    };
+    check_guard_build(&guard).map_err(anyhow::Error::msg)?;
+
+    let compute = TLDRDaemon::new_compute(served_project, DaemonConfig::default());
+    let outcome = compute.warm_compute(None).await;
+    for issue in &outcome.walk_issues {
+        tldr_core::walker::record_walk_issue(issue.clone());
+    }
+    if let Some(error) = outcome.error {
+        anyhow::bail!("warm failed: {error}");
+    }
+    let indexed_files = compute.indexed_files().await;
+    let (entries, unservable): (Vec<TransferEntry>, Vec<TransferEntry>) = compute
+        .compute_entries()
+        .into_iter()
+        .partition(|e| e.key.query_name != UNSERVABLE_WARM_SLOT);
+    let (chunks, oversize_skipped) = chunk_entries(entries);
+    // Q8 counts what could be sent: after the R1 and the oversize filters.
+    let computed: usize = chunks.iter().map(Vec::len).sum();
+
+    let mut stored = 0usize;
+    let mut dropped = 0usize;
+    let mut stop_reason: Option<String> = None;
+    for (sent, chunk) in chunks.into_iter().enumerate() {
+        if stop_reason.is_some() {
+            dropped += chunk.len();
+            continue;
+        }
+        let len = chunk.len();
+        let cmd = DaemonCommand::PutEntries {
+            daemon_id: guard.daemon_id,
+            // This binary own identity, never the guard echoed back: the daemon compares it
+            // with its own, which is the whole point of the check.
+            build_id: build_id().to_string(),
+            schema_version: CACHE_SCHEMA_VERSION,
+            expected_revision: guard.revision,
+            entries: chunk,
+            indexed_files: Some(indexed_files),
+        };
+        match send_command(project, &cmd).await {
+            Ok(DaemonResponse::PutEntriesResponse {
+                status,
+                stored: s,
+                dropped: d,
+                ..
+            }) => {
+                stored += s;
+                dropped += d;
+                if status == "stale" {
+                    stop_reason = Some(format!(
+                        "the daemon refused chunk {} as stale (its project changed or it restarted since the warm started)",
+                        sent + 1
+                    ));
+                }
+            }
+            Ok(other) => {
+                dropped += len;
+                stop_reason = Some(format!(
+                    "unexpected daemon reply to put_entries: {}",
+                    serde_json::to_string(&other).unwrap_or_default()
+                ));
+            }
+            Err(e) => {
+                dropped += len;
+                stop_reason = Some(format!("put_entries failed: {e}"));
+            }
+        }
+    }
+
+    if let Some(error) = nothing_stored_error(
+        computed,
+        stored,
+        dropped,
+        oversize_skipped,
+        stop_reason.as_deref(),
+    ) {
+        anyhow::bail!(error);
+    }
+
+    if !quiet {
+        match format {
+            OutputFormat::Json | OutputFormat::Compact => {
+                let output = serde_json::json!({
+                    "status": "ok",
+                    "message": outcome.message,
+                    "entries_warmed": outcome.entries,
+                    "entries_computed": computed,
+                    "entries_stored": stored,
+                    "entries_dropped": dropped,
+                    "oversize_skipped": oversize_skipped,
+                    "unservable_skipped": unservable.len(),
+                    "daemon_started": daemon_started,
+                    "stopped": stop_reason,
+                });
+                println!("{}", crate::output::json_string(format, &output)?);
+            }
+            OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
+                if daemon_started {
+                    println!("Daemon started for {}", project.display());
+                }
+                println!("{}; {stored} stored, {dropped} dropped", outcome.message);
+                if let Some(reason) = &stop_reason {
+                    eprintln!("tldr warm: {reason}");
+                }
+            }
+        }
     }
     Ok(())
 }
@@ -151,23 +375,18 @@ impl WarmArgs {
         }
     }
 
-    /// Run warming in background (daemon-backed).
+    /// Run warming with `--background` (daemon-backed).
     ///
-    /// daemon-warm-v2 (issue #7): implements the documented promise. Query
-    /// caches live inside the daemon process, so `--background` no longer
-    /// re-spawns a detached `tldr warm` (which only rewrote call_graph.json
-    /// and warmed nothing). Instead it:
-    /// 1. starts the daemon detached when none is running for the project
-    ///    (reusing `start_daemon_background` + `wait_for_daemon`), and
-    /// 2. sends `DaemonCommand::Warm` over IPC. Stage 1 (TRDD-H5A8IN11): the served daemon never
-    ///    computes, so it answers `miss` and this command fails with that message.
+    /// 3b stage 2 (TRDD-H5A8IN11, Q4): `-b` keeps one meaning, "start the daemon when none is
+    /// running for the project". The warm itself is the same as without `-b`
+    /// ([`warm_into_daemon`]): it runs in this process, inside its governor grant, and the
+    /// command returns after the entries were handed to the daemon.
     async fn run_background(
         &self,
         project: &Path,
         format: OutputFormat,
         quiet: bool,
     ) -> anyhow::Result<()> {
-        // Start the daemon if it is not already running for this project.
         let daemon_started = if check_socket_alive(project).await {
             false
         } else {
@@ -177,75 +396,17 @@ impl WarmArgs {
                 .map_err(|_| anyhow::anyhow!("Daemon failed to start within timeout"))?;
             true
         };
-
-        // Ask the daemon to warm its query caches.
-        let cmd = DaemonCommand::Warm {
-            language: None, // Auto-detect / daemon default
-        };
-
-        let response = send_command(project, &cmd)
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to send warm command to daemon: {}", e))?;
-        reject_daemon_error(&response)?;
-
-        // Output background message
-        if !quiet {
-            match format {
-                OutputFormat::Json | OutputFormat::Compact => {
-                    let output = serde_json::json!({
-                        "status": "ok",
-                        "message": "Warming daemon query caches in background...",
-                        "daemon_started": daemon_started,
-                        "daemon_response": response,
-                    });
-                    println!("{}", crate::output::json_string(format, &output)?);
-                }
-                OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
-                    println!("Warming daemon query caches in background...");
-                    if daemon_started {
-                        println!("Daemon started for {}", project.display());
-                    }
-                    if let DaemonResponse::Status {
-                        message: Some(msg), ..
-                    } = &response
-                    {
-                        println!("{}", msg);
-                    }
-                }
-            }
-        }
-
-        Ok(())
+        warm_into_daemon(project, format, quiet, daemon_started).await
     }
 
-    /// Run warming via IPC to running daemon.
+    /// Run warming for a running daemon: [`warm_into_daemon`].
     async fn run_via_daemon(
         &self,
         project: &Path,
         format: OutputFormat,
         quiet: bool,
     ) -> anyhow::Result<()> {
-        let cmd = DaemonCommand::Warm {
-            language: None, // Auto-detect
-        };
-
-        let response = send_command(project, &cmd)
-            .await
-            .map_err(|e| anyhow::anyhow!("Failed to send warm command to daemon: {}", e))?;
-        reject_daemon_error(&response)?;
-
-        if !quiet {
-            match format {
-                OutputFormat::Json | OutputFormat::Compact => {
-                    println!("{}", crate::output::json_string(format, &response)?);
-                }
-                OutputFormat::Text | OutputFormat::Sarif | OutputFormat::Dot => {
-                    println!("Warm command sent to daemon");
-                }
-            }
-        }
-
-        Ok(())
+        warm_into_daemon(project, format, quiet, false).await
     }
 
     /// Run warming synchronously in foreground.
@@ -724,6 +885,45 @@ pub async fn cmd_warm(args: WarmArgs) -> DaemonResult<WarmOutput> {
 mod tests {
     use super::*;
     use tempfile::TempDir;
+
+    // Q8 (3b stage 2): computed > 0 and stored == 0 is an error with the counts; a partial store
+    // or an empty warm is not.
+    #[test]
+    fn test_nothing_stored_error_only_when_entries_were_computed_and_none_stored() {
+        let err = nothing_stored_error(5, 0, 5, 1, Some("the daemon refused chunk 1 as stale"))
+            .expect("all dropped must be an error");
+        assert!(err.contains("computed 5"), "{err}");
+        assert!(err.contains("5 dropped, 1 too large"), "{err}");
+        assert!(err.contains("stale"), "{err}");
+        assert_eq!(nothing_stored_error(5, 2, 3, 0, None), None);
+        assert_eq!(nothing_stored_error(0, 0, 0, 0, None), None);
+    }
+
+    // 3b stage 2 (TRDD-H5A8IN11): the front refuses a daemon of another build or cache schema
+    // before any compute. Every integration test runs one binary on both sides, so only this
+    // test covers the mismatch.
+    #[test]
+    fn test_check_guard_build_refuses_another_build_or_schema() {
+        let same = CacheGuard {
+            daemon_id: 1,
+            build_id: build_id().to_string(),
+            schema_version: CACHE_SCHEMA_VERSION,
+            revision: 0,
+            entries: 0,
+        };
+        assert!(check_guard_build(&same).is_ok());
+        let other_build = CacheGuard {
+            build_id: "0.0.0+schema0+exe1-2".to_string(),
+            ..same.clone()
+        };
+        let err = check_guard_build(&other_build).unwrap_err();
+        assert!(err.contains("tldr daemon stop"), "{err}");
+        let other_schema = CacheGuard {
+            schema_version: CACHE_SCHEMA_VERSION + 1,
+            ..same
+        };
+        assert!(check_guard_build(&other_schema).is_err());
+    }
 
     #[test]
     fn test_warm_args_default() {

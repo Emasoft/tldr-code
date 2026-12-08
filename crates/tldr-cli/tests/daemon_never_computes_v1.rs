@@ -304,37 +304,192 @@ fn assert_no_walk(requests: impl Fn(&str) -> Vec<String>) {
     );
 }
 
-// Stopgap of 2.5. EXPECTED RED on HEAD: `tldr warm` on a live daemon prints success and exits 0
-// whatever the daemon answered. EXPECTED GREEN: the daemon answers `miss` to warm, so `tldr
-// warm` (text, json, and `-b`) exits non-zero, says why on stderr, and prints no success text.
+// 4.2 (3b stage 2). `tldr warm` on a live served daemon is ONE heavy front job: it computes in
+// its own grant (a compute-only daemon instance in the front process) and hands the entries to
+// the served daemon with `put_entries`. EXPECTED RED on HEAD (stage 1): the daemon answers the
+// Warm with `miss`, `tldr warm` exits non-zero, and the status has no `cache_guard`. The trace
+// line count (one heavy start, one end) is the same on HEAD and does not discriminate; the
+// discriminating assertions are the exit code, `cache_guard.entries > 0`, a structure hit, and a
+// daemon log that names `put_entries` and has no `warm` request (the daemon computed nothing).
 #[test]
-fn tldr_warm_reports_the_daemon_miss_and_exits_non_zero() {
+fn tldr_warm_is_one_heavy_front_job_and_fills_the_daemon() {
     let d = Daemon::start();
     let p = d.project();
-    let runs: Vec<Vec<&str>> = vec![
-        vec!["warm", p.as_str()],
-        vec!["warm", p.as_str(), "-f", "json"],
-        vec!["warm", p.as_str(), "-b"],
-        vec!["warm", p.as_str(), "-b", "-f", "json"],
-    ];
-    for args in runs {
-        let out = d.tldr().args(&args).output().unwrap();
-        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    let trace = d.gov.path().join("warm-trace.log");
+    let out = d
+        .tldr()
+        .args(["warm", p.as_str(), "-f", "json"])
+        .env("TLDR_GOVERNOR_TRACE", &trace)
+        .output()
+        .unwrap();
+    let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+    let stderr = String::from_utf8_lossy(&out.stderr).to_string();
+    assert!(
+        out.status.success(),
+        "tldr warm failed; stdout: {stdout}; stderr: {stderr}"
+    );
+    let report: Value = serde_json::from_str(stdout.trim()).unwrap_or(Value::Null);
+    assert!(
+        report["entries_stored"].as_u64().unwrap_or(0) > 0,
+        "tldr warm stored nothing: {stdout}"
+    );
+    let lines = fs::read_to_string(&trace).unwrap_or_default();
+    let starts: Vec<&str> = lines.lines().filter(|l| l.starts_with("start ")).collect();
+    let ends: Vec<&str> = lines.lines().filter(|l| l.starts_with("end ")).collect();
+    assert_eq!(starts.len(), 1, "expected one front job: {lines}");
+    assert!(starts[0].contains("lane=heavy"), "not a heavy job: {lines}");
+    assert_eq!(ends.len(), 1, "expected one job end: {lines}");
+
+    let status = d.raw(r#"{"cmd":"status"}"#);
+    assert!(
+        status["cache_guard"]["entries"].as_u64().unwrap_or(0) > 0,
+        "the served daemon holds no warmed entry: {status}"
+    );
+    let log = d.log();
+    assert!(
+        log.contains("put_entries"),
+        "no put_entries in the daemon log: {log}"
+    );
+    assert!(
+        !log.contains(r#""command":"warm""#),
+        "the served daemon was sent a warm request: {log}"
+    );
+}
+
+// Key agreement (coordinator order, 3b stage 2): after `tldr warm`, a request of the CLI shape
+// (`params_with_path_lang`: `path` + the detected `language`) that names the project by the
+// CANONICAL path the served daemon uses (start.rs canonicalizes it; the warm keys use it) HITS the
+// warmed entries. NOT covered, measured by hand (report of 2026-12-08): the CLI sends the path as
+// typed, so a raw `/var/...` spelling misses on structure/extract/calls (the keys hash the path
+// string), and `calls` misses on every spelling (the warmed slot is not sent, R1). EXPECTED RED
+// on HEAD: nothing is warmed, so the structure request misses.
+#[test]
+fn warmed_entries_hit_a_canonical_path_request() {
+    let d = Daemon::start();
+    let p = d.project();
+    let out = d.tldr().args(["warm", p.as_str()]).output().unwrap();
+    assert!(
+        out.status.success(),
+        "tldr warm failed: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let canonical = d.proj.path().canonicalize().unwrap();
+    let cp = canonical.to_str().unwrap();
+    let f = canonical.join("m0.py");
+    let f = f.to_str().unwrap();
+    for req in [
+        format!(r#"{{"cmd":"structure","path":"{cp}","language":"python"}}"#),
+        format!(r#"{{"cmd":"structure","path":"{f}","language":"python"}}"#),
+        format!(r#"{{"cmd":"extract","file":"{f}"}}"#),
+        format!(r#"{{"cmd":"imports","file":"{f}"}}"#),
+    ] {
+        let reply = d.raw(&req);
         assert!(
-            !out.status.success(),
-            "{args:?} exited 0 although the daemon refused to warm; stdout: {stdout}"
-        );
-        assert!(
-            stderr.contains("never computes"),
-            "{args:?}: stderr does not carry the daemon miss text: {stderr}"
-        );
-        assert!(
-            !stdout.contains("Warm command sent")
-                && !stdout.contains("Warming daemon query caches")
-                && !stdout.contains("\"status\": \"ok\"")
-                && !stdout.contains("\"status\":\"ok\""),
-            "{args:?}: success text on stdout: {stdout}"
+            !is_miss(&reply) && reply.get("error").is_none(),
+            "a CLI-shaped request missed the warmed entry: {req} -> {}",
+            short(&reply)
         );
     }
+    // Documents the CURRENT behaviour, not a goal: the CLI routes the path as typed and the keys
+    // hash the path string, so the raw spelling (`/var/...` on macOS, a symlink of the canonical
+    // `/private/var/...`) misses the warmed entries, and `calls` misses on every spelling (the
+    // warmed slot is not sent, R1). Fixing the spelling belongs to the client router
+    // (canonicalize before routing), not to the warm path. When the raw path IS canonical (no
+    // symlink above the temp dir), there is nothing to document.
+    let raw = d.project();
+    if raw != cp {
+        let reply = d.raw(&format!(
+            r#"{{"cmd":"structure","path":"{raw}","language":"python"}}"#
+        ));
+        assert!(
+            is_miss(&reply),
+            "the raw spelling now hits: update the report and this note -> {}",
+            short(&reply)
+        );
+    }
+    let calls = d.raw(&format!(
+        r#"{{"cmd":"calls","path":"{cp}","language":"python"}}"#
+    ));
+    assert!(
+        is_miss(&calls),
+        "the calls slot now hits: R1 changed, update UNSERVABLE_WARM_SLOT -> {}",
+        short(&calls)
+    );
+}
+
+/// The `cache_guard` of the served daemon (3b stage 2): its identity and current revision.
+fn guard(d: &Daemon) -> Value {
+    let status = d.raw(r#"{"cmd":"status"}"#);
+    let g = status["cache_guard"].clone();
+    assert!(g.is_object(), "the status carries no cache_guard: {status}");
+    g
+}
+
+fn put(d: &Daemon, g: &Value, revision: u64, args_hash: u64) -> Value {
+    let req = serde_json::json!({
+        "cmd": "put_entries",
+        "daemon_id": g["daemon_id"],
+        "build_id": g["build_id"],
+        "schema_version": g["schema_version"],
+        "expected_revision": revision,
+        "entries": [{
+            "key": {"query_name": "structure", "args_hash": args_hash, "language": "python"},
+            "value": {"root": "x", "files": []},
+            "input_hashes": [7]
+        }]
+    });
+    d.raw(&req.to_string())
+}
+
+// 4.3. A Notify between the front read of the revision and its put drops the put: the entries
+// were computed from files that may have changed. EXPECTED RED on HEAD: no `cache_guard`, no
+// `put_entries` command. EXPECTED GREEN: stale + 0 stored; control with the fresh revision
+// stores 1.
+#[test]
+fn put_after_notify_stores_zero_entries() {
+    let d = Daemon::start();
+    let g = guard(&d);
+    let r = g["revision"].as_u64().unwrap();
+    let f = d.proj.path().join("m0.py");
+    let notify = serde_json::json!({"cmd": "notify", "file": f});
+    d.raw(&notify.to_string());
+    let reply = put(&d, &g, r, 1);
+    assert_eq!(reply["status"].as_str(), Some("stale"), "{}", short(&reply));
+    assert_eq!(reply["stored"].as_u64(), Some(0), "{}", short(&reply));
+    assert_eq!(guard(&d)["entries"].as_u64(), Some(0));
+
+    // Control: the revision read after the Notify is accepted.
+    let fresh = guard(&d);
+    let reply = put(&d, &fresh, fresh["revision"].as_u64().unwrap(), 1);
+    assert_eq!(reply["status"].as_str(), Some("ok"), "{}", short(&reply));
+    assert_eq!(reply["stored"].as_u64(), Some(1), "{}", short(&reply));
+    assert_eq!(guard(&d)["entries"].as_u64(), Some(1));
+}
+
+// 4.6. A put whose identity does not match the served daemon (another daemon, another build,
+// another cache schema) is refused whole. EXPECTED RED on HEAD: no `cache_guard`, no command.
+#[test]
+fn put_entries_with_wrong_identity_is_refused() {
+    let d = Daemon::start();
+    let g = guard(&d);
+    let r = g["revision"].as_u64().unwrap();
+    let id = g["daemon_id"].as_u64().unwrap();
+    let schema = g["schema_version"].as_u64().unwrap();
+    for (field, value) in [
+        ("daemon_id", serde_json::json!(id.wrapping_add(1))),
+        ("build_id", serde_json::json!("another-build")),
+        ("schema_version", serde_json::json!(schema + 1)),
+    ] {
+        let mut wrong = g.clone();
+        wrong[field] = value;
+        let reply = put(&d, &wrong, r, 2);
+        assert_eq!(
+            reply["status"].as_str(),
+            Some("stale"),
+            "wrong {field} accepted: {}",
+            short(&reply)
+        );
+        assert_eq!(reply["stored"].as_u64(), Some(0), "{}", short(&reply));
+    }
+    assert_eq!(guard(&d)["entries"].as_u64(), Some(0));
 }

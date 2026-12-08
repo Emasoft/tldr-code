@@ -57,7 +57,7 @@ tldr daemon query '{"cmd":"stats"}'
 
 When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached.
 
-A served daemon (`tldr daemon start`) never computes (3b stage 1, TRDD-H5A8IN11): every heavy request, flagged `cache_only` or not, is answered from the cache or with `{"status":"miss","error":"cache miss: this daemon never computes; the client computes"}`, and `tldr daemon query` prints that reply and exits 0. A request with no `language` for a project-wide command (`context`, `calls`, `impact`, `dead`, `arch`, `importers`, `change_impact`, `enriched_search` on a directory) is a miss without walking the tree. `semantic` is refused with an error (run `tldr semantic` directly). The tldr command line falls back to computing in its own grant.
+A served daemon (`tldr daemon start`) never computes (3b stage 1, TRDD-H5A8IN11): every heavy request, flagged `cache_only` or not, is answered from the cache or with `{"status":"miss","error":"cache miss: this daemon never computes; the client computes"}`, and `tldr daemon query` prints that reply and exits 0. A request with no `language` for a project-wide command (`context`, `calls`, `impact`, `dead`, `arch`, `importers`, `change_impact`, `enriched_search` on a directory) is a miss without walking the tree. `semantic` is refused with an error (run `tldr semantic` directly). The tldr command line falls back to computing in its own grant. The only way entries enter a served daemon cache is `put_entries` (3b stage 2): the results `tldr warm` computed in its own slot, accepted only while the daemon identity, build, cache schema and revision still match the `cache_guard` its `status` reports. A cached entry is found only by a request that spells the path as the daemon does (the canonical project path, `/private/var/...` rather than `/var/...` on macOS).
 
 ### daemon notify
 
@@ -134,15 +134,17 @@ tldr cache clear
 ```bash
 tldr warm src/
 
-# Background warming
+# Start the daemon first when none runs (the warm still runs in this process)
 tldr warm src/ -b
 ```
 
 **How it works:**
-1. Sends a `warm` command to the per-project daemon over IPC.
-2. A served daemon (`tldr daemon start`) never computes: it answers `warm` with status `miss`, so `tldr warm` prints the daemon message on stderr and exits non-zero. It no longer reports success for a warm that did not happen.
-3. Warming the daemon query caches from the caller's own governor slot is planned (3b stage 2, TRDD-H5A8IN11).
-4. `tldr warm` with no daemon running still writes the call-graph cache file (`.tldr/cache/call_graph.json`).
+1. With a daemon running for the project (or with `-b`, which starts one when none runs), `tldr warm` reads the daemon `cache_guard` from its status (identity, build, cache schema, revision).
+2. It computes the warm itself, in its own governor slot (a heavy job): call graph, structure, file tree and the per-file slots, in the language the project is detected as. The served daemon never computes.
+3. It hands the results to the daemon with `put_entries`, in chunks of at most 8 MiB, each carrying the revision read in step 1. A file change notified in between (or a daemon restart or upgrade) makes the daemon refuse the chunk as `stale`; `tldr warm` stops there and reports what was stored and dropped. Entries computed but none stored is an error (non-zero exit, counts on stderr).
+4. The warmed call-graph slot is not handed over: it has the old `{"edges": [...]}` shape, which `tldr calls` cannot read from the daemon.
+5. A daemon started by an older binary has no `cache_guard`: `tldr warm` fails with a message naming `tldr daemon stop` then `tldr daemon start`.
+6. `tldr warm` with no daemon running (and no `-b`) still writes the call-graph cache file (`.tldr/cache/call_graph.json`).
 
 **Measured reality (re-verified on this checkout, 0.4.1-fork.1):** warming gave **no measurable speedup** — `tldr structure` over the same tree took ~10 s cold and 11–13 s warm, many queries (`structure`, `search`, `semantic`) never route through the daemon, and it did not help `explain` either (the cost there is the graph computation, not a cold cache). The daemon is an index-reuse optimization whose payoff depends on repo size and query volume: it can pay off for repeated IPC-served queries, so **measure before assuming it helps** rather than starting it reflexively. It never hurts correctness — it just may not pay off.
 

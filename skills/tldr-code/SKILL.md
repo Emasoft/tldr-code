@@ -444,7 +444,7 @@ The daemon keeps state in memory so repeated queries *can* become cache hits:
 
 ```bash
 tldr daemon start
-tldr warm src/          # pre-warm the call-graph cache (with a daemon running: reports its miss, exits non-zero)
+tldr warm src/          # pre-warm caches (with a daemon running: computes in your own slot, hands the entries to the daemon)
 tldr impact foo src/    # may be served from the daemon
 tldr cache stats
 tldr daemon stop

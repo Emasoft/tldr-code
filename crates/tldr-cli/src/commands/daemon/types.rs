@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use tldr_core::search::enriched::SearchMode;
 use tldr_core::Language;
 
+use super::salsa::TransferEntry;
+
 // =============================================================================
 // Constants
 // =============================================================================
@@ -548,6 +550,25 @@ pub enum DaemonCommand {
         #[serde(default, alias = "lang", skip_serializing_if = "Option::is_none")]
         language: Option<Language>,
     },
+
+    /// Store entries a front computed in its own governor grant (3b stage 2, TRDD-H5A8IN11).
+    ///
+    /// The served daemon never computes, so `tldr warm` computes in the caller grant and hands
+    /// the results over with this command, the only write path into a served daemon cache. The
+    /// daemon refuses the whole chunk (`stale`) when `daemon_id`, `build_id` or
+    /// `schema_version` differ from its `cache_guard` (a restart or an upgrade since the front
+    /// read it), and drops every entry when its revision moved past `expected_revision` (a
+    /// Notify since the read: the entries may describe files that changed).
+    PutEntries {
+        daemon_id: u64,
+        build_id: String,
+        schema_version: u32,
+        expected_revision: u64,
+        entries: Vec<TransferEntry>,
+        /// The file count of the warmed tree, shown as `files` in the status.
+        #[serde(default)]
+        indexed_files: Option<usize>,
+    },
 }
 
 fn default_true() -> bool {
@@ -564,6 +585,27 @@ fn default_top_k() -> usize {
 /// 3b stage 1; TRDD-H5A8IN11). It is a miss, not a failure: the client computes in its own
 /// grant.
 pub const CACHE_ONLY_MISS_STATUS: &str = "miss";
+
+/// What a front must repeat in each `put_entries` chunk, read from the status of the served
+/// daemon (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY each field: the revision alone is no identity (a restarted daemon restores it from the
+/// persisted cache file, and `cache clear` resets it to 0), so a put that names another daemon
+/// process (`daemon_id`), another binary (`build_id`: the input hashes come from `DefaultHasher`,
+/// stable only within one build) or another cache schema (`schema_version`) is refused whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CacheGuard {
+    /// Identity of the daemon process (pid and start time, hashed).
+    pub daemon_id: u64,
+    /// Identity of the binary that runs it.
+    pub build_id: String,
+    /// `CACHE_SCHEMA_VERSION` of that binary.
+    pub schema_version: u32,
+    /// Cache revision now; every Notify bumps it.
+    pub revision: u64,
+    /// Number of entries in the cache now.
+    pub entries: usize,
+}
 
 /// Response from daemon
 ///
@@ -619,6 +661,12 @@ pub enum DaemonResponse {
         /// Additive field, same back-compat contract as `log_path`.
         #[serde(skip_serializing_if = "Option::is_none")]
         cache_only: Option<bool>,
+        /// 3b stage 2 (TRDD-H5A8IN11): the identity and revision a front must repeat in each
+        /// `put_entries` chunk. Present = this daemon accepts `put_entries`; an older daemon
+        /// omits it, and `tldr warm` then fails with a message naming the restart. Additive
+        /// field, same back-compat contract as `log_path`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cache_guard: Option<CacheGuard>,
     },
 
     /// Notify response (4 required fields)
@@ -635,6 +683,20 @@ pub enum DaemonResponse {
         hook: String,
         total_invocations: u64,
         flushed: bool,
+    },
+
+    /// Answer to `put_entries` (3b stage 2, TRDD-H5A8IN11). Declared BEFORE `Error` and
+    /// `Status`: the enum is untagged and the first matching variant wins, so
+    /// `{"status":..,"stored":..}` would otherwise deserialize as `Status` and lose the counts.
+    /// `stored` and `dropped` are its required unique fields.
+    PutEntriesResponse {
+        /// `"ok"` when at least one entry was stored, `"stale"` when the identity or the
+        /// revision did not match and nothing was stored.
+        status: String,
+        stored: usize,
+        dropped: usize,
+        /// The daemon cache revision after the put.
+        revision: u64,
     },
 
     /// Error response (uses "error" field to distinguish from Status)

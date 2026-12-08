@@ -81,7 +81,7 @@ grep tree-sitter-python Cargo.lock
 1. Use the **daemon** for caching:
 ```bash
 tldr daemon start
-tldr warm src/
+tldr calls src/  # computed by the client: the warmed call-graph slot is not handed to the daemon
 tldr calls src/  # Now cached
 ```
 
@@ -149,7 +149,7 @@ tldr cache clear
 
 2. Use `--max-items` limits:
 ```bash
-tldr warm src/ --max-items 1000
+tldr calls src/ --max-items 1000
 ```
 
 3. Stop daemon when not needed:
@@ -322,7 +322,7 @@ For large codebases, consider daemon mode to amortize cost:
 
 ```bash
 tldr daemon start
-tldr warm src/  # Run in background
+tldr warm src/  # computes in your own governor slot, then hands the entries to the daemon
 ```
 
 ## Getting Help

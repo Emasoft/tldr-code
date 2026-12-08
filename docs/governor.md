@@ -124,9 +124,11 @@ then computes in its own grant. A miss is logged in the daemon log as a `fallbac
 `daemon cache miss`. The daemon that `tldr daemon start` runs never computes at all (3b stage 1):
 it behaves as if every request carried the flag, so a client that holds no slot (`daemon query`,
 raw clients) also gets the cache or a `miss`, never a computation, and `semantic` is refused with
-an error. `tldr warm` therefore reports the daemon `miss` on stderr and exits non-zero until
-stage 2 computes the warm in the caller's own grant. Restart a daemon started before an upgrade:
-it keeps running its old code (it computes, and is not routed to from a grant).
+an error. `tldr warm` computes the warm in its own grant (one heavy job) and hands the entries to
+the daemon with `put_entries` (3b stage 2), which the daemon accepts only while its identity, build,
+cache schema and revision match the `cache_guard` it reported. Restart a daemon started before an upgrade:
+it keeps running its old code (a daemon older than 3b computes, and is not routed to from a grant),
+and `tldr warm` refuses any daemon whose status has no `cache_guard`.
 
 ## Not covered yet
 

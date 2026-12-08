@@ -41,7 +41,9 @@
 //! - `log`: Daemon log reader command (issue #67 residual)
 //! - `query`: Low-level query passthrough command
 //! - `notify`: File change notification command
-//! - `warm`: Cache warming command
+//! - `warm`: Cache warming command (3b stage 2: computes in the caller grant on a
+//!   compute-only daemon instance and hands the entries to the served daemon with
+//!   `put_entries`; the served daemon never computes)
 //! - `list`: Daemon registry listing
 //! - `logging`: Persistent JSONL request log (issue #67)
 //! - `cache_stats`: Cache statistics command
@@ -88,11 +90,15 @@ pub use pid::{
     check_stale_pid, cleanup_stale_pid, compute_hash, compute_pid_path, compute_socket_path,
     is_process_running, try_acquire_lock, PidGuard,
 };
-pub use salsa::{hash_args, hash_path, CacheEntry, QueryCache, QueryKey, DEFAULT_MAX_ENTRIES};
+pub use salsa::{
+    hash_args, hash_path, CacheEntry, QueryCache, QueryKey, TransferEntry, DEFAULT_MAX_ENTRIES,
+};
 pub use types::{
     // Statistics
     AllSessionsSummary,
     CacheFileInfo,
+    // 3b stage 2: the identity a `put_entries` chunk repeats
+    CacheGuard,
     // Configuration
     ComputeMode,
     // IPC Messages

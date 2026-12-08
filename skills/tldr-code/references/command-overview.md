@@ -239,7 +239,7 @@ The daemon caches analysis results in memory for repeated queries:
 
 ```bash
 tldr daemon start
-tldr warm src/          # Pre-warm cache (with a daemon running: reports its miss, exits non-zero)
+tldr warm src/          # Pre-warm cache (with a daemon running: computes in your own slot, then hands the entries to the daemon)
 tldr calls src/         # query may route through the daemon
 tldr daemon stop
 ```

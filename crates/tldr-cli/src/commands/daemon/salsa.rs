@@ -67,7 +67,11 @@ const CACHE_VERSION: u8 = 1;
 /// revision check on read — so a pre-upgrade entry stays valid forever and the new binary keeps
 /// serving the old, callback-less map. A version that only tracks deserialization compatibility
 /// cannot express "still parses, now wrong"; bumping it is the one mechanism that discards those.
-pub const CACHE_SCHEMA_VERSION: u32 = 3;
+/// 3b stage 2 (TRDD-H5A8IN11, spec R4) bumped 3 → 4: a served daemon now stores entries another
+/// process computed (`put_entries` from `tldr warm`), and the warm language moved from the
+/// Python default to the detected project language, so an entry persisted by an older binary
+/// may sit under a key the new binary builds differently. Discard them all once.
+pub const CACHE_SCHEMA_VERSION: u32 = 4;
 
 // =============================================================================
 // Core Types
@@ -147,6 +151,32 @@ impl CacheEntry {
             + self.input_hashes.len() * std::mem::size_of::<u64>()
             + std::mem::size_of::<Self>()
     }
+}
+
+/// One cache entry on the wire, from a front that computed it to the served daemon that stores
+/// it (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY not `CacheEntry`: its `value: Vec<u8>` serializes as a JSON number array, about 3-4 text
+/// bytes per byte; `serde_json::Value` keeps the answer as the JSON it already is. The insert
+/// side reuses [`QueryCache::insert`], which accepts a `&serde_json::Value`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TransferEntry {
+    /// The key the handler that reads this entry builds.
+    pub key: QueryKey,
+    /// The cached answer.
+    pub value: serde_json::Value,
+    /// The input hashes a Notify invalidates it by, computed by the front (same build, same
+    /// machine: see `CacheGuard::build_id`).
+    pub input_hashes: Vec<u64>,
+}
+
+/// Counts of one [`QueryCache::put_guarded`] call.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PutOutcome {
+    /// Entries stored and still valid after the put.
+    pub stored: usize,
+    /// Entries refused (revision moved, or `insert` refused) or rolled back.
+    pub dropped: usize,
 }
 
 /// Salsa-style query cache with automatic invalidation
@@ -373,6 +403,69 @@ impl QueryCache {
     /// Total estimated bytes currently used by cached entries
     pub fn total_bytes(&self) -> usize {
         self.current_bytes.load(Ordering::Relaxed) as usize
+    }
+
+    /// Every entry as a [`TransferEntry`] (3b stage 2, TRDD-H5A8IN11): what a compute-only
+    /// daemon in the front process hands to the served daemon. Modelled on the enumeration of
+    /// `save_to_file`. An entry whose bytes do not parse as JSON is skipped (`get` would remove
+    /// it as corrupt anyway).
+    pub(crate) fn snapshot_entries(&self) -> Vec<TransferEntry> {
+        self.entries
+            .iter()
+            .filter_map(|e| {
+                serde_json::from_slice::<serde_json::Value>(&e.value().value)
+                    .ok()
+                    .map(|value| TransferEntry {
+                        key: e.key().clone(),
+                        value,
+                        input_hashes: e.value().input_hashes.clone(),
+                    })
+            })
+            .collect()
+    }
+
+    /// Store entries computed elsewhere, only while the revision is still `expected_revision`
+    /// (3b stage 2, TRDD-H5A8IN11).
+    ///
+    /// WHY the re-check after the insert: a check before the insert alone is racy, since each
+    /// connection is its own tokio task and a Notify can run between the check and the insert.
+    /// `invalidate_by_input` bumps the revision BEFORE it scans `dependents`, and `insert`
+    /// registers `dependents` BEFORE the re-check reads the revision. So either the re-check sees
+    /// the bump and rolls the entry back here, or the bump is not visible yet, the scan starts
+    /// after it, therefore after the registration, and removes the entry itself. A rollback goes
+    /// through `invalidate`, which adds one to `stats.invalidations`.
+    pub fn put_guarded(&self, expected_revision: u64, entries: Vec<TransferEntry>) -> PutOutcome {
+        self.put_guarded_with(expected_revision, entries, || {})
+    }
+
+    /// [`Self::put_guarded`] with a hook run between each insert and its re-check, so a unit
+    /// test can bump the revision exactly there.
+    fn put_guarded_with(
+        &self,
+        expected_revision: u64,
+        entries: Vec<TransferEntry>,
+        after_insert: impl Fn(),
+    ) -> PutOutcome {
+        let mut outcome = PutOutcome::default();
+        for entry in entries {
+            if self.revision() != expected_revision {
+                outcome.dropped += 1;
+                continue;
+            }
+            let key = entry.key;
+            if !self.insert(key.clone(), &entry.value, entry.input_hashes) {
+                outcome.dropped += 1;
+                continue;
+            }
+            after_insert();
+            if self.revision() != expected_revision {
+                self.invalidate(&key);
+                outcome.dropped += 1;
+            } else {
+                outcome.stored += 1;
+            }
+        }
+        outcome
     }
 
     /// Evict oldest entries if cache exceeds entry count or byte limit
@@ -703,6 +796,94 @@ mod tests {
         let stats = cache.stats();
         assert_eq!(stats.misses, 1);
         assert_eq!(stats.hits, 0);
+    }
+
+    // 3b stage 2 (TRDD-H5A8IN11, spec 4.5): `put_guarded` stores entries computed elsewhere only
+    // while the revision is the one the front read.
+    fn transfer(name: &str, hash: u64) -> TransferEntry {
+        TransferEntry {
+            key: QueryKey::new(name, 1, Language::Python),
+            value: serde_json::json!({"answer": name}),
+            input_hashes: vec![hash],
+        }
+    }
+
+    #[test]
+    fn test_put_guarded_with_a_stale_revision_stores_nothing() {
+        let cache = QueryCache::new(100);
+        cache.invalidate_by_input(42);
+        let outcome = cache.put_guarded(0, vec![transfer("a", 1), transfer("b", 2)]);
+        assert_eq!(
+            outcome,
+            PutOutcome {
+                stored: 0,
+                dropped: 2
+            }
+        );
+        assert!(cache.is_empty());
+    }
+
+    #[test]
+    fn test_put_guarded_with_the_current_revision_stores_every_entry() {
+        let cache = QueryCache::new(100);
+        let outcome = cache.put_guarded(0, vec![transfer("a", 1), transfer("b", 2)]);
+        assert_eq!(
+            outcome,
+            PutOutcome {
+                stored: 2,
+                dropped: 0
+            }
+        );
+        let got: Option<serde_json::Value> = cache.get(&QueryKey::new("a", 1, Language::Python));
+        assert_eq!(got, Some(serde_json::json!({"answer": "a"})));
+        // The stored entry is reachable by its input hash, like a handler-inserted one.
+        assert_eq!(cache.invalidate_by_input(2), 1);
+    }
+
+    #[test]
+    fn test_put_guarded_rolls_back_an_entry_when_the_revision_moves_after_its_insert() {
+        let cache = QueryCache::new(100);
+        let key = QueryKey::new("a", 1, Language::Python);
+        // A Notify for an unrelated file lands between the insert and the re-check: it bumps
+        // the revision but removes nothing, so only the re-check can drop the entry.
+        let outcome = cache.put_guarded_with(0, vec![transfer("a", 1)], || {
+            cache.invalidate_by_input(999);
+        });
+        assert_eq!(
+            outcome,
+            PutOutcome {
+                stored: 0,
+                dropped: 1
+            }
+        );
+        assert!(cache.is_empty(), "the rolled-back entry is still cached");
+        assert!(
+            cache
+                .dependents
+                .iter()
+                .all(|deps| !deps.value().contains(&key)),
+            "the rolled-back entry is still registered as a dependent"
+        );
+        assert_eq!(cache.total_bytes(), 0);
+    }
+
+    #[test]
+    fn test_snapshot_entries_round_trips_through_put_guarded() {
+        let source = QueryCache::new(100);
+        source.insert(
+            QueryKey::new("a", 1, Language::Python),
+            &vec![1, 2, 3],
+            vec![5, 6],
+        );
+        let snapshot = source.snapshot_entries();
+        assert_eq!(snapshot.len(), 1);
+        assert_eq!(snapshot[0].input_hashes, vec![5, 6]);
+        let wire = serde_json::to_string(&snapshot).unwrap();
+        let back: Vec<TransferEntry> = serde_json::from_str(&wire).unwrap();
+        let target = QueryCache::new(100);
+        assert_eq!(target.put_guarded(0, back).stored, 1);
+        let got: Option<Vec<i32>> = target.get(&QueryKey::new("a", 1, Language::Python));
+        assert_eq!(got, Some(vec![1, 2, 3]));
     }
 
     #[test]

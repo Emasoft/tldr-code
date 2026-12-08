@@ -28,11 +28,12 @@ use super::logging::{
     DaemonLogger, EVENT_ERROR, EVENT_LIFECYCLE, EVENT_REQUEST, EVENT_RESPONSE, EVENT_SLOW,
     SLOW_REQUEST_MS,
 };
-use super::salsa::{QueryCache, QueryKey};
+use super::salsa::{QueryCache, QueryKey, TransferEntry, CACHE_SCHEMA_VERSION};
 use super::scoped::{attach_walk_issues, ScopedFuture};
 use super::types::{
-    AllSessionsSummary, ComputeMode, DaemonCommand, DaemonConfig, DaemonResponse, DaemonStatus,
-    HookStats, SalsaCacheStats, SessionStats, CACHE_ONLY_MISS_STATUS, HOOK_FLUSH_THRESHOLD,
+    AllSessionsSummary, CacheGuard, ComputeMode, DaemonCommand, DaemonConfig, DaemonResponse,
+    DaemonStatus, HookStats, SalsaCacheStats, SessionStats, CACHE_ONLY_MISS_STATUS,
+    HOOK_FLUSH_THRESHOLD,
 };
 
 #[cfg(test)]
@@ -445,6 +446,254 @@ fn describe_command(cmd: &DaemonCommand) -> (String, Option<String>) {
         ),
         DaemonCommand::Diagnostics { path, .. } => ("diagnostics".to_string(), path_of(path)),
         DaemonCommand::ChangeImpact { .. } => ("change_impact".to_string(), None),
+        DaemonCommand::PutEntries { .. } => ("put_entries".to_string(), None),
+    }
+}
+
+// =============================================================================
+// Warm computation (3b stage 2, TRDD-H5A8IN11)
+// =============================================================================
+
+/// What one warm computed (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY a struct and not the `Status` reply: `tldr warm` runs the warm in its own process (a
+/// compute-only daemon, `TLDRDaemon::new_compute`) and needs more than a sentence: the folders
+/// the walks could not open (the `Status` reply has no room for them, so a request scope would
+/// only log them) and the failure, kept apart from the message.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct WarmOutcome {
+    /// The sentence the Warm reply carries ("Warmed: ...; N query cache entries precomputed").
+    pub(crate) message: String,
+    /// Entries this warm stored in the cache.
+    pub(crate) entries: usize,
+    /// Folders the walks of this warm could not open.
+    pub(crate) walk_issues: Vec<tldr_core::walker::WalkIssue>,
+    /// The request was refused before any work (an unknown language).
+    pub(crate) error: Option<String>,
+}
+
+impl WarmOutcome {
+    fn failed(error: String) -> Self {
+        Self {
+            error: Some(error),
+            ..Self::default()
+        }
+    }
+}
+
+impl TLDRDaemon {
+    /// Warm the query caches of this daemon: the project call graph, structure and file tree,
+    /// the per-file slots, and (not on a compute-only instance) the semantic index.
+    ///
+    /// The body runs in a walk record of its own, so the outcome names the folders it could
+    /// not open whoever calls it: the Warm arm puts them back into its request record, and the
+    /// front of `tldr warm` into its report. Inside that record a project-wide slot computed
+    /// while a folder could not be opened is not cached (TRDD-3RTDMPCX), as before.
+    pub(crate) async fn warm_compute(&self, language: Option<String>) -> WarmOutcome {
+        let scope = tldr_core::walker::WalkScope::new();
+        let mut outcome =
+            ScopedFuture::new(scope.clone(), self.warm_compute_scoped(language)).await;
+        outcome.walk_issues = scope.take();
+        outcome
+    }
+
+    async fn warm_compute_scoped(&self, language: Option<String>) -> WarmOutcome {
+        // why: every other language-taking handler (Structure, Cfg, Dfg,
+        // Slice, Imports, ...) reports an unparseable language string as
+        // an error. This arm used to swallow the parse failure via
+        // `.ok()` and silently warm caches under the default language
+        // instead, hiding a bad client request (fail-fast violation).
+        let lang = match language.as_deref() {
+            Some(l) => match l.parse::<Language>() {
+                Ok(lang) => lang,
+                Err(_) => {
+                    return WarmOutcome::failed(format!("unknown language: {}", l));
+                }
+            },
+            // 3b stage 2 (Q7, TRDD-H5A8IN11): the project language, as the
+            // root-projected handlers (`tldr calls`, ...) resolve it, not the Python
+            // default: on a non-Python project the Python-keyed slots never hit.
+            None => resolve_language_from_root(None, &self.project),
+        };
+
+        let mut warmed = Vec::new();
+        let mut errors = Vec::new();
+        let mut entries = 0usize;
+
+        // 1. Warm call graph — with the CLI's default truncation
+        // limit, the slot a default `tldr calls` request reads.
+        let calls_key = calls_query_key(
+            &self.project,
+            lang,
+            crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS,
+        );
+        if self.cache.get::<serde_json::Value>(&calls_key).is_some() {
+            warmed.push("call_graph (cached)");
+        } else {
+            match build_project_call_graph(&self.project, lang, None, true) {
+                Ok(result) => {
+                    let val = serde_json::to_value(&result).unwrap_or_default();
+                    // Issue #51: warmed project-wide slots must die on
+                    // Notify like handler-inserted ones, else a warm
+                    // followed by an edit serves the pre-edit graph
+                    // forever.
+                    let deps = project_input_hashes(&self.project, &self.project);
+                    let stored = self.cache.insert(calls_key, &val, deps);
+                    entries += usize::from(stored);
+                    warmed.push(if stored {
+                        "call_graph"
+                    } else {
+                        "call_graph (not cached: a folder could not be opened)"
+                    });
+                }
+                Err(e) => errors.push(format!("call_graph: {}", e)),
+            }
+        }
+
+        // 2. Warm code structure
+        //
+        // daemon-warm-v2 (issue #7): the language string in the key now
+        // matches what the Structure handler would hash for the only
+        // request shape that can actually hit this slot. The CLI always
+        // sends an explicit language string (`language.as_str()`, e.g.
+        // "python"); the previous `""` slot was unreachable by design.
+        let struct_key = structure_query_key(&self.project, lang.as_str(), lang);
+        // Keep the structure result around so step 5 can enumerate the
+        // project's source files with the same walker/ignore rules the
+        // structure query itself used.
+        let mut project_structure: Option<CodeStructure> = None;
+        if let Some(cached) = self.cache.get::<CodeStructure>(&struct_key) {
+            warmed.push("structure (cached)");
+            project_structure = Some(cached);
+        } else {
+            match get_code_structure(&self.project, lang, 0, None) {
+                Ok(result) => {
+                    let val = serde_json::to_value(&result).unwrap_or_default();
+                    // Issue #51: same project-wide invalidation
+                    // contract as the call-graph slot above.
+                    let deps = project_input_hashes(&self.project, &self.project);
+                    let stored = self.cache.insert(struct_key, &val, deps);
+                    entries += usize::from(stored);
+                    warmed.push(if stored {
+                        "structure"
+                    } else {
+                        "structure (not cached: a folder could not be opened)"
+                    });
+                    project_structure = Some(result);
+                }
+                Err(e) => errors.push(format!("structure: {}", e)),
+            }
+        }
+
+        // 3. Warm file tree
+        let tree_key = QueryKey::new(
+            "tree",
+            hash_str_args(&[&self.project.to_string_lossy()]),
+            lang,
+        );
+        if self.cache.get::<serde_json::Value>(&tree_key).is_some() {
+            warmed.push("file_tree (cached)");
+        } else {
+            match get_file_tree(&self.project, None, true, None) {
+                Ok(result) => {
+                    let file_count = count_tree_files(&result);
+                    let val = serde_json::to_value(&result).unwrap_or_default();
+                    // Issue #51: the tree of the SERVED project
+                    // changes when its files change — register the
+                    // ROOT input hashes.
+                    let deps = project_input_hashes(&self.project, &self.project);
+                    let stored = self.cache.insert(tree_key, &val, deps);
+                    entries += usize::from(stored);
+                    *self.indexed_files.write().await = file_count;
+                    warmed.push(if stored {
+                        "file_tree"
+                    } else {
+                        "file_tree (not cached: a folder could not be opened)"
+                    });
+                }
+                Err(e) => errors.push(format!("file_tree: {}", e)),
+            }
+        }
+
+        // 4. Warm per-file query caches (issue #7).
+        //
+        // Project-level keys only help queries that address the whole
+        // project. File-scoped handlers (extract/imports/structure per
+        // file, cfg/dfg per (file, function)) key on REQUEST strings —
+        // this step fills those exact slots for every source file the
+        // structure walk found, so the next CLI query is a cache hit
+        // instead of a guaranteed miss. Function+line-scoped keys
+        // (slice) are intentionally NOT warmed.
+        // TRDD-3RTDMPCX: a per-file slot is about one file and depends on
+        // no folder the project walk could not open, so it is cached
+        // even then: it runs in its own record (the cache skips an
+        // answer only when the record of ITS request is not empty), and
+        // whatever it records goes on into this request's record.
+        let per_file = {
+            let file_scope = tldr_core::walker::WalkScope::new();
+            let guard = file_scope.enter();
+            let stats = self.warm_per_file_caches(lang, project_structure);
+            drop(guard);
+            for issue in file_scope.take() {
+                tldr_core::walker::record_walk_issue(issue);
+            }
+            stats
+        };
+        entries += per_file.entries;
+        if per_file.files_processed > 0 {
+            warmed.push("per-file query caches");
+        }
+        warmed.extend(per_file.warmed.iter().map(|s| s.as_str()));
+        errors.extend(per_file.errors);
+
+        // 5. Warm semantic index. 3b stage 2: a compute-only instance (`new_compute`, the
+        // front of `tldr warm`) skips it: the index is process memory, not a cache entry,
+        // so it cannot be handed to the served daemon, and building it would be heavy work
+        // for nothing.
+        #[cfg(feature = "semantic")]
+        if !self.compute_instance {
+            let mut index_guard = self.semantic_index.write().await;
+            if index_guard.is_some() {
+                warmed.push("semantic_index (cached)");
+                self.replay_semantic_walk_issues();
+            } else {
+                let build_opts = BuildOptions {
+                    show_progress: false,
+                    use_cache: true,
+                    ..Default::default()
+                };
+                match self.build_recording_walk_issues(|| {
+                    SemanticIndex::build(&self.project, build_opts, Some(CacheConfig::default()))
+                }) {
+                    Ok(idx) => {
+                        *index_guard = Some(idx);
+                        warmed.push("semantic_index");
+                    }
+                    Err(e) => errors.push(format!("semantic_index: {}", e)),
+                }
+            }
+        }
+
+        // daemon-warm-v2 (issue #7): record how many query-cache
+        // entries this warm produced so callers can see that real
+        // precomputation happened (not just a cache sweep).
+        let mut message = if errors.is_empty() {
+            format!("Warmed: {}", warmed.join(", "))
+        } else {
+            format!(
+                "Warmed: {}. Errors: {}",
+                warmed.join(", "),
+                errors.join("; ")
+            )
+        };
+        message.push_str(&format!("; {} query cache entries precomputed", entries));
+
+        WarmOutcome {
+            message,
+            entries,
+            walk_issues: Vec::new(),
+            error: None,
+        }
     }
 }
 
@@ -501,6 +750,58 @@ pub struct TLDRDaemon {
     /// [`SLOW_REQUEST_MS`]; overridable for tests via
     /// [`TLDRDaemon::with_slow_request_ms`].
     slow_request_ms: u64,
+    /// Identity of this daemon process in its `cache_guard` (3b stage 2, TRDD-H5A8IN11): a
+    /// `put_entries` chunk that names another id was read from another daemon (a restart since
+    /// the front read the status) and is refused.
+    daemon_id: u64,
+    /// `true` for the compute-only instance of `tldr warm` (`new_compute`): it never builds the
+    /// semantic index, which cannot be handed to the served daemon. Read only by the semantic
+    /// step of `warm_compute`, which exists only with the `semantic` feature.
+    #[cfg_attr(not(feature = "semantic"), allow(dead_code))]
+    compute_instance: bool,
+}
+
+/// Identity of the running binary, for the `cache_guard` of a daemon and the `put_entries` of a
+/// front (3b stage 2, TRDD-H5A8IN11).
+///
+/// WHY more than the version: the input hashes a front computes come from `DefaultHasher`,
+/// which is stable within one build only, and a rebuild keeps the version string. The size and
+/// modification time of the executable, read once at the first call, tell two builds apart; the
+/// cache schema is part of it too. When the executable cannot be read, the version and schema
+/// alone are used.
+pub(crate) fn build_id() -> &'static str {
+    static BUILD_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD_ID.get_or_init(|| {
+        let exe = std::env::current_exe()
+            .and_then(std::fs::metadata)
+            .ok()
+            .map(|meta| {
+                let mtime = meta
+                    .modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map_or(0, |d| d.as_nanos());
+                format!("{}-{}", meta.len(), mtime)
+            })
+            .unwrap_or_else(|| "unknown".to_string());
+        format!(
+            "{}+schema{}+exe{}",
+            env!("CARGO_PKG_VERSION"),
+            CACHE_SCHEMA_VERSION,
+            exe
+        )
+    })
+}
+
+/// A process-unique id for a daemon instance: its pid and start time, hashed.
+fn new_daemon_id() -> u64 {
+    let mut hasher = DefaultHasher::new();
+    std::process::id().hash(&mut hasher);
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_nanos())
+        .hash(&mut hasher);
+    hasher.finish()
 }
 
 impl TLDRDaemon {
@@ -509,8 +810,6 @@ impl TLDRDaemon {
     /// The daemon starts in `Initializing` status and must have `run()` called
     /// to begin accepting connections.
     pub fn new(project: PathBuf, config: DaemonConfig) -> Self {
-        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
-
         // daemon-warm-v2 (issue #7): persistence used to be one-way —
         // `persist_stats` wrote `.tldr/cache/query_cache.bin` on shutdown but
         // this constructor never read it, so every daemon start began from an
@@ -522,6 +821,33 @@ impl TLDRDaemon {
         let cache_path = project.join(".tldr").join("cache").join("query_cache.bin");
         let cache =
             QueryCache::load_from_file(&cache_path).unwrap_or_else(|_| QueryCache::with_defaults());
+        Self::with_cache(project, config, cache, false)
+    }
+
+    /// The compute-only instance `tldr warm` runs in its own governor grant (3b stage 2,
+    /// TRDD-H5A8IN11): it computes into an empty in-memory cache whose entries the front then
+    /// hands to the served daemon with `put_entries`.
+    ///
+    /// WHY not `new`: `new` loads `.tldr/cache/query_cache.bin` and, on a stale or corrupt
+    /// file, DELETES it, which would destroy the served daemon's persisted cache. This instance
+    /// never reads or deletes that file, never persists (it never runs `run` or `handle_track`,
+    /// the only callers of `persist_stats`), writes no log line (`warm_compute` emits none, and
+    /// the logger opens its file only on the first emit), and skips the semantic index.
+    pub fn new_compute(project: PathBuf, config: DaemonConfig) -> Self {
+        Self::with_cache(project, config, QueryCache::with_defaults(), true)
+    }
+
+    fn with_cache(
+        project: PathBuf,
+        config: DaemonConfig,
+        cache: QueryCache,
+        compute_instance: bool,
+    ) -> Self {
+        let (shutdown_tx, _shutdown_rx) = watch::channel(false);
+        // 3b stage 2: fix the build identity at construction, not at the first status: a daemon
+        // whose executable is replaced before its first status would otherwise report the
+        // identity of the new file and accept entries hashed by a binary it is not.
+        let _ = build_id();
 
         // Issue #67: the persistent JSONL logger is bound to the project's
         // `.tldr/cache/daemon.log` up front but opens the file lazily on the
@@ -547,7 +873,15 @@ impl TLDRDaemon {
             semantic_walk_issues: std::sync::Mutex::new(Vec::new()),
             logger,
             slow_request_ms: SLOW_REQUEST_MS,
+            daemon_id: new_daemon_id(),
+            compute_instance,
         }
+    }
+
+    /// Every entry of this daemon cache, for the front of `tldr warm` to hand over (3b stage 2,
+    /// TRDD-H5A8IN11). The `cache` field stays private.
+    pub(crate) fn compute_entries(&self) -> Vec<TransferEntry> {
+        self.cache.snapshot_entries()
     }
 
     /// Override the slow-request threshold in milliseconds (issue #67).
@@ -566,10 +900,10 @@ impl TLDRDaemon {
     /// WHY: a request with no `language` resolves it by walking the whole project
     /// (`Language::from_directory`), BEFORE the cache lookup. A `ComputeMode::Never` daemon
     /// computes nothing, so that walk would be work done only to answer `"miss"`, outside
-    /// every governor slot, and it records walk issues the answer then has no room for. With
-    /// no memo of the project language (stage 2), a language-less request on a served daemon
-    /// misses at once: the client resolves the language in its own grant and computes.
-    /// `Inline` resolves as it always did.
+    /// every governor slot, and it records walk issues the answer then has no room for. The
+    /// daemon keeps no memo of the project language (3b Q2, final: strict miss), so a
+    /// language-less request on a served daemon misses at once: the client resolves the
+    /// language in its own grant and computes. `Inline` resolves as it always did.
     fn served_language(&self, language: Option<Language>, root: &Path) -> Option<Language> {
         match (language, self.config.compute) {
             (Some(lang), _) => Some(lang),
@@ -1065,201 +1399,68 @@ impl TLDRDaemon {
                 metrics,
             } => self.handle_track(hook, success, metrics).await,
 
-            DaemonCommand::Warm { language } => {
-                // why: every other language-taking handler (Structure, Cfg, Dfg,
-                // Slice, Imports, ...) reports an unparseable language string as
-                // an error. This arm used to swallow the parse failure via
-                // `.ok()` and silently warm caches under the default language
-                // instead, hiding a bad client request (fail-fast violation).
-                let lang = match language.as_deref() {
-                    Some(l) => match l.parse::<Language>() {
-                        Ok(lang) => lang,
-                        Err(_) => {
-                            return DaemonResponse::Error {
-                                status: "error".to_string(),
-                                error: format!("unknown language: {}", l),
-                            };
-                        }
-                    },
-                    None => resolve_language(None),
-                };
-
-                let mut warmed = Vec::new();
-                let mut errors = Vec::new();
-                let mut entries = 0usize;
-
-                // 1. Warm call graph — with the CLI's default truncation
-                // limit, the slot a default `tldr calls` request reads.
-                let calls_key = calls_query_key(
-                    &self.project,
-                    lang,
-                    crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS,
-                );
-                if self.cache.get::<serde_json::Value>(&calls_key).is_some() {
-                    warmed.push("call_graph (cached)");
-                } else {
-                    match build_project_call_graph(&self.project, lang, None, true) {
-                        Ok(result) => {
-                            let val = serde_json::to_value(&result).unwrap_or_default();
-                            // Issue #51: warmed project-wide slots must die on
-                            // Notify like handler-inserted ones, else a warm
-                            // followed by an edit serves the pre-edit graph
-                            // forever.
-                            let deps = project_input_hashes(&self.project, &self.project);
-                            let stored = self.cache.insert(calls_key, &val, deps);
-                            entries += usize::from(stored);
-                            warmed.push(if stored {
-                                "call_graph"
-                            } else {
-                                "call_graph (not cached: a folder could not be opened)"
-                            });
-                        }
-                        Err(e) => errors.push(format!("call_graph: {}", e)),
-                    }
-                }
-
-                // 2. Warm code structure
-                //
-                // daemon-warm-v2 (issue #7): the language string in the key now
-                // matches what the Structure handler would hash for the only
-                // request shape that can actually hit this slot. The CLI always
-                // sends an explicit language string (`language.as_str()`, e.g.
-                // "python"); the previous `""` slot was unreachable by design.
-                let struct_key = structure_query_key(&self.project, lang.as_str(), lang);
-                // Keep the structure result around so step 5 can enumerate the
-                // project's source files with the same walker/ignore rules the
-                // structure query itself used.
-                let mut project_structure: Option<CodeStructure> = None;
-                if let Some(cached) = self.cache.get::<CodeStructure>(&struct_key) {
-                    warmed.push("structure (cached)");
-                    project_structure = Some(cached);
-                } else {
-                    match get_code_structure(&self.project, lang, 0, None) {
-                        Ok(result) => {
-                            let val = serde_json::to_value(&result).unwrap_or_default();
-                            // Issue #51: same project-wide invalidation
-                            // contract as the call-graph slot above.
-                            let deps = project_input_hashes(&self.project, &self.project);
-                            let stored = self.cache.insert(struct_key, &val, deps);
-                            entries += usize::from(stored);
-                            warmed.push(if stored {
-                                "structure"
-                            } else {
-                                "structure (not cached: a folder could not be opened)"
-                            });
-                            project_structure = Some(result);
-                        }
-                        Err(e) => errors.push(format!("structure: {}", e)),
-                    }
-                }
-
-                // 3. Warm file tree
-                let tree_key = QueryKey::new(
-                    "tree",
-                    hash_str_args(&[&self.project.to_string_lossy()]),
-                    lang,
-                );
-                if self.cache.get::<serde_json::Value>(&tree_key).is_some() {
-                    warmed.push("file_tree (cached)");
-                } else {
-                    match get_file_tree(&self.project, None, true, None) {
-                        Ok(result) => {
-                            let file_count = count_tree_files(&result);
-                            let val = serde_json::to_value(&result).unwrap_or_default();
-                            // Issue #51: the tree of the SERVED project
-                            // changes when its files change — register the
-                            // ROOT input hashes.
-                            let deps = project_input_hashes(&self.project, &self.project);
-                            let stored = self.cache.insert(tree_key, &val, deps);
-                            entries += usize::from(stored);
-                            *self.indexed_files.write().await = file_count;
-                            warmed.push(if stored {
-                                "file_tree"
-                            } else {
-                                "file_tree (not cached: a folder could not be opened)"
-                            });
-                        }
-                        Err(e) => errors.push(format!("file_tree: {}", e)),
-                    }
-                }
-
-                // 4. Warm per-file query caches (issue #7).
-                //
-                // Project-level keys only help queries that address the whole
-                // project. File-scoped handlers (extract/imports/structure per
-                // file, cfg/dfg per (file, function)) key on REQUEST strings —
-                // this step fills those exact slots for every source file the
-                // structure walk found, so the next CLI query is a cache hit
-                // instead of a guaranteed miss. Function+line-scoped keys
-                // (slice) are intentionally NOT warmed.
-                // TRDD-3RTDMPCX: a per-file slot is about one file and depends on
-                // no folder the project walk could not open, so it is cached
-                // even then: it runs in its own record (the cache skips an
-                // answer only when the record of ITS request is not empty), and
-                // whatever it records goes on into this request's record.
-                let per_file = {
-                    let file_scope = tldr_core::walker::WalkScope::new();
-                    let guard = file_scope.enter();
-                    let stats = self.warm_per_file_caches(lang, project_structure);
-                    drop(guard);
-                    for issue in file_scope.take() {
-                        tldr_core::walker::record_walk_issue(issue);
-                    }
-                    stats
-                };
-                entries += per_file.entries;
-                if per_file.files_processed > 0 {
-                    warmed.push("per-file query caches");
-                }
-                warmed.extend(per_file.warmed.iter().map(|s| s.as_str()));
-                errors.extend(per_file.errors);
-
-                // 5. Warm semantic index
-                #[cfg(feature = "semantic")]
+            // 3b stage 2 (TRDD-H5A8IN11): the one write path into a served daemon cache. It is
+            // not a compute, so no `cache_only` handling applies: the entries were computed by a
+            // front in its own governor grant (`tldr warm`).
+            DaemonCommand::PutEntries {
+                daemon_id,
+                build_id: put_build_id,
+                schema_version,
+                expected_revision,
+                entries,
+                indexed_files,
+            } => {
+                let total = entries.len();
+                // A put read from another daemon process, another binary or another cache
+                // schema is refused whole: its keys and input hashes may not mean the same here.
+                if daemon_id != self.daemon_id
+                    || put_build_id != build_id()
+                    || schema_version != CACHE_SCHEMA_VERSION
                 {
-                    let mut index_guard = self.semantic_index.write().await;
-                    if index_guard.is_some() {
-                        warmed.push("semantic_index (cached)");
-                        self.replay_semantic_walk_issues();
-                    } else {
-                        let build_opts = BuildOptions {
-                            show_progress: false,
-                            use_cache: true,
-                            ..Default::default()
-                        };
-                        match self.build_recording_walk_issues(|| {
-                            SemanticIndex::build(
-                                &self.project,
-                                build_opts,
-                                Some(CacheConfig::default()),
-                            )
-                        }) {
-                            Ok(idx) => {
-                                *index_guard = Some(idx);
-                                warmed.push("semantic_index");
-                            }
-                            Err(e) => errors.push(format!("semantic_index: {}", e)),
-                        }
+                    return DaemonResponse::PutEntriesResponse {
+                        status: "stale".to_string(),
+                        stored: 0,
+                        dropped: total,
+                        revision: self.cache.revision(),
+                    };
+                }
+                let outcome = self.cache.put_guarded(expected_revision, entries);
+                if outcome.stored > 0 {
+                    // The status `files` count is otherwise set only by a Warm this daemon ran.
+                    if let Some(n) = indexed_files {
+                        *self.indexed_files.write().await = n;
                     }
                 }
+                DaemonResponse::PutEntriesResponse {
+                    status: if outcome.stored == 0 && total > 0 {
+                        "stale".to_string()
+                    } else {
+                        "ok".to_string()
+                    },
+                    stored: outcome.stored,
+                    dropped: outcome.dropped,
+                    revision: self.cache.revision(),
+                }
+            }
 
-                // daemon-warm-v2 (issue #7): record how many query-cache
-                // entries this warm produced so callers can see that real
-                // precomputation happened (not just a cache sweep).
-                let mut message = if errors.is_empty() {
-                    format!("Warmed: {}", warmed.join(", "))
-                } else {
-                    format!(
-                        "Warmed: {}. Errors: {}",
-                        warmed.join(", "),
-                        errors.join("; ")
-                    )
-                };
-                message.push_str(&format!("; {} query cache entries precomputed", entries));
-
-                DaemonResponse::Status {
-                    status: "ok".to_string(),
-                    message: Some(message),
+            DaemonCommand::Warm { language } => {
+                // 3b stage 2 (TRDD-H5A8IN11): the body is `warm_compute`, shared with the front
+                // of `tldr warm`, which runs it in its own grant on a compute-only instance.
+                let outcome = self.warm_compute(language).await;
+                // The folders the warm could not open go back into this request record: the
+                // `Status` reply has no room for them, so `handle_command_with` logs them.
+                for issue in outcome.walk_issues {
+                    tldr_core::walker::record_walk_issue(issue);
+                }
+                match outcome.error {
+                    Some(error) => DaemonResponse::Error {
+                        status: "error".to_string(),
+                        error,
+                    },
+                    None => DaemonResponse::Status {
+                        status: "ok".to_string(),
+                        message: Some(outcome.message),
+                    },
                 }
             }
 
@@ -2299,6 +2500,15 @@ impl TLDRDaemon {
             // governor-router-cache-only-v1 (TRDD-H5A8IN11): the capability probe of a router
             // inside a grant. An older daemon omits it and is never sent work from a grant.
             cache_only: Some(true),
+            // 3b stage 2 (TRDD-H5A8IN11): what a front repeats in each `put_entries` chunk; its
+            // presence says this daemon accepts them.
+            cache_guard: Some(CacheGuard {
+                daemon_id: self.daemon_id,
+                build_id: build_id().to_string(),
+                schema_version: CACHE_SCHEMA_VERSION,
+                revision: self.cache.revision(),
+                entries: self.cache.len(),
+            }),
         }
     }
 
@@ -5257,10 +5467,223 @@ mod tests {
                 },
                 "change_impact",
             ),
+            (
+                DaemonCommand::PutEntries {
+                    daemon_id: 1,
+                    build_id: "b".into(),
+                    schema_version: 1,
+                    expected_revision: 0,
+                    entries: Vec::new(),
+                    indexed_files: None,
+                },
+                "put_entries",
+            ),
         ] {
             let (name, path) = describe_command(&cmd);
             assert_eq!(name, expected);
             assert_eq!(path, None, "{expected} has no primary path");
         }
+    }
+
+    // =========================================================================
+    // 3b stage 2 (TRDD-H5A8IN11): compute-only instance, warm_compute, put_entries
+    // =========================================================================
+
+    fn python_project() -> (TempDir, PathBuf) {
+        let temp = TempDir::new().unwrap();
+        let project = temp.path().canonicalize().unwrap();
+        std::fs::write(
+            project.join("example.py"),
+            "def add(a, b):\n    return helper(a) + b\n\ndef helper(x):\n    return x\n",
+        )
+        .unwrap();
+        (temp, project)
+    }
+
+    /// Spec 4.7: `new_compute` never reads or deletes the persisted cache of the served daemon;
+    /// `new` (the control) discards a corrupt one.
+    #[test]
+    fn test_new_compute_never_touches_query_cache_bin() {
+        let temp = TempDir::new().unwrap();
+        let cache_dir = temp.path().join(".tldr").join("cache");
+        std::fs::create_dir_all(&cache_dir).unwrap();
+        let bin = cache_dir.join("query_cache.bin");
+        std::fs::write(&bin, b"garbage").unwrap();
+        let compute = TLDRDaemon::new_compute(temp.path().to_path_buf(), DaemonConfig::default());
+        assert!(bin.exists(), "new_compute removed the persisted cache");
+        assert!(compute.cache.is_empty());
+        let _served = TLDRDaemon::new(temp.path().to_path_buf(), DaemonConfig::default());
+        assert!(!bin.exists(), "control: new discards a corrupt cache file");
+    }
+
+    /// Spec 2.3(b)(d): a warm on the compute-only instance writes nothing under `.tldr/cache`
+    /// (no log line, no persisted cache) and still computes entries.
+    #[tokio::test]
+    async fn test_warm_compute_on_a_compute_instance_writes_nothing() {
+        let (_temp, project) = python_project();
+        let compute = TLDRDaemon::new_compute(project.clone(), DaemonConfig::default());
+        let outcome = compute.warm_compute(None).await;
+        assert!(outcome.error.is_none(), "{:?}", outcome.error);
+        assert!(outcome.entries > 0, "nothing warmed: {}", outcome.message);
+        assert_eq!(compute.compute_entries().len(), compute.cache.len());
+        assert!(
+            !project
+                .join(".tldr")
+                .join("cache")
+                .join("daemon.log")
+                .exists(),
+            "the compute instance wrote a daemon log"
+        );
+        assert!(!project
+            .join(".tldr")
+            .join("cache")
+            .join("query_cache.bin")
+            .exists());
+    }
+
+    /// Spec 4.9: `warm_compute` names the folders its walks could not open, without a request
+    /// scope around it.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_warm_compute_returns_walk_issues() {
+        use std::os::unix::fs::PermissionsExt;
+        let (_temp, project) = python_project();
+        let locked = project.join("locked");
+        std::fs::create_dir_all(&locked).unwrap();
+        std::fs::write(locked.join("x.py"), "def hidden():\n    return 1\n").unwrap();
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let readable = std::fs::read_dir(&locked).is_ok();
+        let outcome = if readable {
+            None
+        } else {
+            let compute = TLDRDaemon::new_compute(project.clone(), DaemonConfig::default());
+            Some(compute.warm_compute(None).await)
+        };
+        std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Running as a user the mode does not bind (root): the fixture cannot make a walk fail.
+        let Some(outcome) = outcome else { return };
+        assert!(
+            !outcome.walk_issues.is_empty(),
+            "the unreadable folder was not reported: {}",
+            outcome.message
+        );
+    }
+
+    /// Spec R1: the warmed call-graph slot holds the compat `ProjectCallGraph`, which the
+    /// Calls handler type cannot read, so `tldr warm` does not hand it over
+    /// (`warm::UNSERVABLE_WARM_SLOT`). If this ever fails, the warm stores the handler shape and
+    /// the slot can be sent.
+    #[tokio::test]
+    async fn test_warmed_calls_slot_is_not_a_call_graph_output() {
+        let (_temp, project) = python_project();
+        let compute = TLDRDaemon::new_compute(project.clone(), DaemonConfig::default());
+        compute.warm_compute(None).await;
+        let key = calls_query_key(
+            &project,
+            Language::Python,
+            crate::commands::calls::DEFAULT_CALLS_MAX_ITEMS,
+        );
+        let raw: serde_json::Value = compute
+            .cache
+            .get(&key)
+            .expect("the warm cached the call-graph slot");
+        assert!(
+            serde_json::from_value::<crate::commands::calls::CallGraphOutput>(raw).is_err(),
+            "the warmed calls slot now reads as CallGraphOutput: send it (drop UNSERVABLE_WARM_SLOT)"
+        );
+    }
+
+    /// Spec 4.3 (unit half): entries a compute instance warmed and put into a never-computing
+    /// daemon are served as hits; a put naming another daemon stores nothing.
+    #[tokio::test]
+    async fn test_put_entries_from_a_compute_instance_are_hits_on_a_never_daemon() {
+        let (_temp, project) = python_project();
+        let served = TLDRDaemon::new(
+            project.clone(),
+            DaemonConfig {
+                compute: ComputeMode::Never,
+                ..DaemonConfig::default()
+            },
+        );
+        let structure = || DaemonCommand::Structure {
+            path: project.clone(),
+            lang: Some("python".to_string()),
+            max_depth: None,
+        };
+        let before = served.handle_command(structure()).await;
+        assert!(
+            matches!(&before, DaemonResponse::Error { status, .. } if status == CACHE_ONLY_MISS_STATUS),
+            "a cold never daemon must miss: {before:?}"
+        );
+
+        let compute = TLDRDaemon::new_compute(project.clone(), DaemonConfig::default());
+        compute.warm_compute(None).await;
+        let entries = compute.compute_entries();
+        let total = entries.len();
+        assert!(total > 0);
+
+        let wrong = served
+            .handle_command(DaemonCommand::PutEntries {
+                daemon_id: served.daemon_id.wrapping_add(1),
+                build_id: build_id().to_string(),
+                schema_version: CACHE_SCHEMA_VERSION,
+                expected_revision: served.cache.revision(),
+                entries: entries.clone(),
+                indexed_files: None,
+            })
+            .await;
+        assert!(
+            matches!(&wrong, DaemonResponse::PutEntriesResponse { status, stored: 0, .. } if status == "stale"),
+            "{wrong:?}"
+        );
+
+        let reply = served
+            .handle_command(DaemonCommand::PutEntries {
+                daemon_id: served.daemon_id,
+                build_id: build_id().to_string(),
+                schema_version: CACHE_SCHEMA_VERSION,
+                expected_revision: served.cache.revision(),
+                entries,
+                indexed_files: Some(1),
+            })
+            .await;
+        match &reply {
+            DaemonResponse::PutEntriesResponse { status, stored, .. } => {
+                assert_eq!(status, "ok");
+                assert_eq!(*stored, total);
+            }
+            other => panic!("expected PutEntriesResponse, got {other:?}"),
+        }
+        assert_eq!(served.indexed_files().await, 1);
+        let after = served.handle_command(structure()).await;
+        assert!(
+            matches!(after, DaemonResponse::Result(_)),
+            "the put structure entry was not served as a hit: {after:?}"
+        );
+    }
+
+    /// `PutEntriesResponse` survives the untagged round trip (it must not decode as `Status`).
+    #[test]
+    fn test_put_entries_response_round_trips_untagged() {
+        let json = serde_json::to_string(&DaemonResponse::PutEntriesResponse {
+            status: "ok".to_string(),
+            stored: 3,
+            dropped: 1,
+            revision: 7,
+        })
+        .unwrap();
+        let back: DaemonResponse = serde_json::from_str(&json).unwrap();
+        assert!(
+            matches!(
+                back,
+                DaemonResponse::PutEntriesResponse {
+                    stored: 3,
+                    dropped: 1,
+                    revision: 7,
+                    ..
+                }
+            ),
+            "{json} -> {back:?}"
+        );
     }
 }
