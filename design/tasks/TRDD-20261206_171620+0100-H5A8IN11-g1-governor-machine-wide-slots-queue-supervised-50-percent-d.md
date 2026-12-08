@@ -21,6 +21,14 @@ implementation-commits: [bf439042, 1675ca0b, 86673a6d]
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 
+## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-12-08
+
+- Landed: phase 1 bf439042 (crate), phase 2 1675ca0b (CLI front, queue, duty cycle, grant rule, group cleanup), router fix + phase 3a 86673a6d (in-grant callers never make the daemon compute; shared server infra). Column dev.
+- SUPERSEDED in the Step 0 status section below: 'duty-cycle coverage of a nested tldr is PENDING (supervisor signals only the child pid)' (group signalling landed in 1675ca0b) and 'the pipe barrier is an instruction, not yet confirmed' (confirmed, gate.rs run()).
+- Still ungoverned: slot-less daemon clients (daemon warm, daemon query, raw sockets) until 3b; tldr-mcp until 3c; tldr-daemon binary until the owner decides 3d (retire or govern); Windows; library callers; the PATH binary (old, not reinstalled).
+- NEXT: E17 proxy measurement running (release builds, HEAD vs pre-wiring); then 3b shape decision, 3c. child_prologue() unwired (3b).
+- Reinstall gates: kill-the-front tests, light-lane starvation check + mixed soak reported to the owner, S1 or no extra slots, the 252 ms admission-sample defect fixed or justified.
+
 ## Approval log
 
 - 2026-12-06T17:16:20+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
