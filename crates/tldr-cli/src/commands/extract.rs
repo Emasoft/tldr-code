@@ -11,7 +11,9 @@ use clap::Args;
 use tldr_core::types::ModuleInfo;
 use tldr_core::{extract_file_with_lang, Language};
 
-use crate::commands::daemon_router::{params_with_file_lang, try_daemon_route};
+use crate::commands::daemon_router::{
+    params_with_file_lang, try_daemon_route, typed_and_canonical_language_match,
+};
 use crate::output::{format_module_info_text, OutputFormat, OutputWriter};
 
 /// Extract complete module info from a file
@@ -53,7 +55,11 @@ impl ExtractArgs {
         // key and parse the file by its extension (`detect_or_parse_language(None, ..)`,
         // `extract_file(..)`). A hit is the cold result only when the cold run would parse by
         // the extension too: no `--lang`, and no `.h` widened to C++ by a C++ sibling.
-        let routable = self.lang.is_none() && resolved_lang == Language::from_path(&self.file);
+        // TRDD-FV5W0QNB: the request carries the CANONICAL path, so the daemon parses a symlink
+        // by its target extension; route only when the link name has the language of its target.
+        let routable = self.lang.is_none()
+            && resolved_lang == Language::from_path(&self.file)
+            && typed_and_canonical_language_match(&self.file);
         let routed = if routable {
             try_daemon_route::<ModuleInfo>(
                 project,

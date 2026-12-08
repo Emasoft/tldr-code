@@ -112,6 +112,25 @@ fn canonical_path_param(key: &str, value: serde_json::Value) -> serde_json::Valu
     }
 }
 
+/// Whether a daemon hit for `file` is the parse a cold run prints (TRDD-FV5W0QNB).
+///
+/// WHY: [`canonical_path_param`] sends `file` in its canonical spelling, and the daemon detects
+/// the language from that string (`detect_or_parse_language(None, ..)` in the `Extract` and
+/// `Imports` arms). Through a symlink whose name and target disagree on language
+/// (`notes.txt -> real.py`, `noext -> real.py`) the daemon parsed the TARGET while a cold run
+/// parses the LINK as typed, so a hit printed another module (or exit 0 where cold exits 11).
+/// Both sides detect by extension first and only then sniff the content, which is the same
+/// bytes through a link, so equal `Language::from_path` results mean the same language. A path
+/// that does not canonicalize is sent unchanged, so it always matches.
+pub fn typed_and_canonical_language_match(file: &Path) -> bool {
+    match file.canonicalize() {
+        Ok(canonical) => {
+            tldr_core::Language::from_path(file) == tldr_core::Language::from_path(&canonical)
+        }
+        Err(_) => true,
+    }
+}
+
 /// Spell `path`, taken from a daemon cache hit, the way a cold run prints it (TRDD-CUGF3G0B).
 ///
 /// WHY: [`canonical_path_param`] sends the canonical path, so a hit carries paths under
@@ -551,31 +570,6 @@ pub fn params_for_enriched_search(
     obj.insert(
         "search_mode".to_string(),
         serde_json::to_value(mode).unwrap_or(serde_json::json!("bm25")),
-    );
-    serde_json::Value::Object(obj)
-}
-
-/// Build JSON params for the `smells` command.
-///
-/// v0.2.3 (#1.D): the smells command supports a repeatable `--files` flag and
-/// an `--include-tests` flag. Both are forwarded to the daemon handler so the
-/// daemon can produce identical output to direct-compute mode. `files` is only
-/// emitted when non-empty so the daemon can detect "default" vs "scoped" mode.
-pub fn params_for_smells(
-    path: Option<&Path>,
-    files: &[PathBuf],
-    include_tests: bool,
-) -> serde_json::Value {
-    let mut obj = serde_json::Map::new();
-    if let Some(p) = path {
-        obj.insert("path".to_string(), serde_json::json!(p));
-    }
-    if !files.is_empty() {
-        obj.insert("files".to_string(), serde_json::json!(files));
-    }
-    obj.insert(
-        "include_tests".to_string(),
-        serde_json::Value::Bool(include_tests),
     );
     serde_json::Value::Object(obj)
 }

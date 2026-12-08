@@ -1,7 +1,7 @@
 //! Smells command - Detect code smells
 //!
 //! Identifies common code smells like God Class, Long Method, etc.
-//! Auto-routes through daemon when available for ~35x speedup.
+//! Computed directly: the daemon has no smells command (TRDD-Q1HG3OTG).
 
 use std::path::PathBuf;
 
@@ -10,10 +10,9 @@ use clap::Args;
 
 use tldr_core::{
     analyze_smells_aggregated_with_walker_opts, detect_smells_with_walker_opts, Language,
-    SmellType, SmellsReport, SmellsWalkerOpts, ThresholdPreset,
+    SmellType, SmellsWalkerOpts, ThresholdPreset,
 };
 
-use crate::commands::daemon_router::{params_for_smells, try_daemon_route};
 use crate::output::{format_smells_text, OutputFormat, OutputWriter};
 
 /// Detect code smells
@@ -198,22 +197,9 @@ impl SmellsArgs {
             validated_files.push(canonical);
         }
 
-        // Try daemon first for cached result
-        if let Some(report) = try_daemon_route::<SmellsReport>(
-            &self.path,
-            "smells",
-            params_for_smells(Some(&self.path), &validated_files, include_tests),
-        ) {
-            // Output based on format
-            if writer.is_text() {
-                let text = format_smells_text(&report);
-                writer.write_text(&text)?;
-                return Ok(());
-            } else {
-                writer.write(&report)?;
-                return Ok(());
-            }
-        }
+        // TRDD-Q1HG3OTG: no daemon route. `DaemonCommand` has no `smells` variant, so a routed
+        // request failed to parse in the daemon, which closed the socket without a reply, and
+        // the client logged a misleading `fallback smells .. daemon connection refused`.
 
         // determinism-and-stderr-hygiene-v1 (BUG-18): the M14
         // (med-cleanup-bundle-v1) deep-only-smells hint used to be

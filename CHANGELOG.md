@@ -2,6 +2,22 @@
 
 ## Unreleased
 
+### Fixed
+
+- **`extract` and `imports` on a symlink whose name and target disagree on language print what a cold
+  run prints** (TRDD-FV5W0QNB, `crates/tldr-cli/src/commands/{daemon_router,extract,imports}.rs`). The
+  client sends the file in its canonical spelling, so a served daemon parsed `notes.txt -> real.py` or
+  `noext -> real.py` as Python while a cold run parses the link as typed (text, or exit 11 for
+  `extract noext`). The client now routes only when the typed path and its canonical target have the
+  same `Language::from_path` (`typed_and_canonical_language_match`); a same-extension link still hits.
+  3 tests (`daemon_symlink_language_v1`), 2 red before the fix.
+- **`smells` and `complexity` no longer send a request the daemon cannot parse** (TRDD-Q1HG3OTG,
+  `crates/tldr-cli/src/commands/{smells,complexity,daemon_router,mod}.rs`). `DaemonCommand` has no
+  variant for either command, so the daemon closed the socket without a reply and the client logged
+  `fallback .. daemon connection refused` with the daemon up. Both commands now compute directly (same
+  output); the dead `params_for_smells` is removed. 2 tests (`daemon_unrouted_commands_v1`), red before
+  the fix.
+
 ### Added
 
 - **A directory pattern of `.tldrignore` (`ign/`) keeps the files under it out of the call graph**

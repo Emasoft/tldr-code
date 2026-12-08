@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 use tldr_core::types::ImportInfo;
 use tldr_core::{detect_or_parse_language, get_imports, Language};
 
-use crate::commands::daemon_router::{params_with_file_lang, try_daemon_route};
+use crate::commands::daemon_router::{
+    params_with_file_lang, try_daemon_route, typed_and_canonical_language_match,
+};
 use crate::output::{format_imports_text, OutputFormat, OutputWriter};
 
 /// Envelope shape for `tldr imports` JSON output (schema-unification-v1).
@@ -62,8 +64,10 @@ impl ImportsArgs {
         // TRDD-85SG1M1M: the daemon `Imports` request carries no language; the handler and warm
         // key and parse the file by its extension (`detect_or_parse_language(None, ..)`), so a
         // hit would ignore `--lang`. Route only without it.
+        // TRDD-FV5W0QNB: the request carries the CANONICAL path, so the daemon parses a symlink
+        // by its target extension; route only when the link name has the language of its target.
         let project = self.file.parent().unwrap_or(&self.file);
-        let routed = if self.lang.is_none() {
+        let routed = if self.lang.is_none() && typed_and_canonical_language_match(&self.file) {
             try_daemon_route::<Vec<ImportInfo>>(
                 project,
                 "imports",

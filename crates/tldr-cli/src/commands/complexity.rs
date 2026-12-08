@@ -1,17 +1,15 @@
 //! Complexity command - Calculate function complexity metrics
 //!
 //! Returns ComplexityMetrics with cyclomatic, cognitive, max_nesting, and lines_of_code.
-//! Auto-routes through daemon when available for ~35x speedup.
+//! Computed directly: the daemon has no complexity command (TRDD-Q1HG3OTG).
 
 use std::path::PathBuf;
 
 use anyhow::Result;
 use clap::Args;
 
-use tldr_core::types::ComplexityMetrics;
 use tldr_core::{calculate_complexity, detect_or_parse_language, validate_file_path, Language};
 
-use crate::commands::daemon_router::{params_with_file_function, try_daemon_route};
 use crate::output::{format_complexity_text, OutputFormat, OutputWriter};
 
 /// Calculate complexity metrics for a function
@@ -36,22 +34,9 @@ impl ComplexityArgs {
         // Validate file path exists (M28: shared validator - returns PathNotFound error)
         let validated_path = validate_file_path(self.file.to_str().unwrap_or_default(), None)?;
 
-        // Try daemon first for cached result (use file's parent as project root)
-        let project = validated_path.parent().unwrap_or(&validated_path);
-        if let Some(result) = try_daemon_route::<ComplexityMetrics>(
-            project,
-            "complexity",
-            params_with_file_function(&validated_path, &self.function),
-        ) {
-            if writer.is_text() {
-                writer.write_text(&format_complexity_text(&result))?;
-            } else {
-                writer.write(&result)?;
-            }
-            return Ok(());
-        }
-
-        // Fallback to direct compute
+        // TRDD-Q1HG3OTG: no daemon route. `DaemonCommand` has no `complexity` variant, so a routed
+        // request failed to parse in the daemon, which closed the socket without a reply, and
+        // the client logged a misleading `fallback complexity .. daemon connection refused`.
 
         // Detect or parse language (uses shared validator M28)
         let language =
