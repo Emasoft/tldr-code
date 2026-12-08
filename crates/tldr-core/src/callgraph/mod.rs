@@ -56,6 +56,7 @@ pub mod type_aware_resolver;
 pub mod type_resolver;
 
 // Phase 14: Builder V2 sub-modules (modularization)
+mod focus; // search-callgraph-scope-v1: Step 10 file selection
 mod imports;
 mod module_path;
 mod resolution;
@@ -120,7 +121,7 @@ mod cross_file_test;
 #[cfg(test)]
 mod hypotheses_test;
 
-pub use builder::build_project_call_graph;
+pub use builder::{build_project_call_graph, build_project_call_graph_focused, FocusedGraph};
 pub use cross_file_types::{
     // Phase 3: Container types
     CallGraphIR,
@@ -198,6 +199,8 @@ pub use builder_v2::{
     // Re-export BuildError as BuildErrorV2 to avoid conflict with languages::BuildError
     BuildError as BuildErrorV2,
     BuildResult,
+    // search-callgraph-scope-v1: narrow Step 10 to what a search needs
+    CallGraphFocus,
     ClassEntry,
     ClassIndex,
     FuncEntry,
@@ -205,6 +208,7 @@ pub use builder_v2::{
     ParseDiagnostic,
     ResolutionWarning,
     SkipReason as BuildSkipReason,
+    FOCUS_SKIP_PREFIX,
 };
 
 #[cfg(feature = "experimental_callgraph")]

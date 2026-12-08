@@ -8,7 +8,9 @@ use std::path::Path;
 use crate::types::{CallEdge, FunctionInfo, Language, ProjectCallGraph, WorkspaceConfig};
 use crate::TldrResult;
 
-use super::builder_v2::{build_project_call_graph_v2, BuildConfig, BuildError};
+use super::builder_v2::{
+    build_project_call_graph_v2, BuildConfig, BuildError, CallGraphFocus, FOCUS_SKIP_PREFIX,
+};
 use super::cross_file_types::CallGraphIR;
 
 /// Build project-wide call graph.
@@ -32,9 +34,52 @@ pub fn build_project_call_graph(
     workspace_config: Option<&WorkspaceConfig>,
     respect_ignore: bool,
 ) -> TldrResult<ProjectCallGraph> {
+    let ir = build_ir(root, language, workspace_config, respect_ignore, None)?;
+    Ok(project_graph_from_ir(ir))
+}
+
+/// A call graph built for the result cards of a search (see [`CallGraphFocus`]).
+pub struct FocusedGraph {
+    /// Edges that start or end at a function of a result card are complete; edges
+    /// between other files may be missing.
+    pub graph: ProjectCallGraph,
+    /// The reason the call resolution was skipped (the graph then has no edges).
+    pub skipped: Option<String>,
+}
+
+/// Build the call graph for a search: parse and index the whole project, but resolve
+/// calls only for the files `focus` selects (search-callgraph-scope-v1,
+/// TRDD-YH1U942P). Same workspace discovery and type resolution as
+/// [`build_project_call_graph`].
+pub fn build_project_call_graph_focused(
+    root: &Path,
+    language: Language,
+    respect_ignore: bool,
+    focus: CallGraphFocus,
+) -> TldrResult<FocusedGraph> {
+    let mut ir = build_ir(root, language, None, respect_ignore, Some(focus))?;
+    let skipped = ir
+        .warnings
+        .iter()
+        .position(|w| w.starts_with(FOCUS_SKIP_PREFIX))
+        .map(|at| ir.warnings.swap_remove(at));
+    Ok(FocusedGraph {
+        graph: project_graph_from_ir(ir),
+        skipped,
+    })
+}
+
+fn build_ir(
+    root: &Path,
+    language: Language,
+    workspace_config: Option<&WorkspaceConfig>,
+    respect_ignore: bool,
+    focus: Option<CallGraphFocus>,
+) -> TldrResult<CallGraphIR> {
     let mut config = BuildConfig {
         language: language.as_str().to_string(),
         respect_ignore,
+        focus,
         ..Default::default()
     };
     config.use_type_resolution = true;
@@ -61,8 +106,7 @@ pub fn build_project_call_graph(
         }
     }
 
-    let ir = build_project_call_graph_v2(root, config).map_err(map_build_error)?;
-    Ok(project_graph_from_ir(ir))
+    build_project_call_graph_v2(root, config).map_err(map_build_error)
 }
 
 fn project_graph_from_ir(ir: CallGraphIR) -> ProjectCallGraph {

@@ -53,8 +53,8 @@ pub use super::scanner::{
     ScannedFile,
 };
 pub use super::types::{
-    BuildConfig, BuildDiagnostics, BuildError, BuildResult, ClassEntry, ClassIndex, FuncEntry,
-    FuncIndex, ParseDiagnostic, ResolutionWarning, SkipReason,
+    BuildConfig, BuildDiagnostics, BuildError, BuildResult, CallGraphFocus, ClassEntry, ClassIndex,
+    FuncEntry, FuncIndex, ParseDiagnostic, ResolutionWarning, SkipReason, FOCUS_SKIP_PREFIX,
 };
 
 // --- Internal imports from sub-modules ---
@@ -967,6 +967,31 @@ pub fn build_project_call_graph_v2(
     // the same resolution sequence and therefore the same edge set.
     let mut file_paths: Vec<PathBuf> = ir.files.keys().cloned().collect();
     file_paths.sort();
+
+    // search-callgraph-scope-v1 (TRDD-YH1U942P): a focused build (`tldr search`)
+    // resolves calls only for the files that can change a result card's callers
+    // or callees. Parsing and the indices above stay project-wide on purpose
+    // (alias slots are first-writer-wins, Go interface dispatch reads the whole
+    // class index), so this narrows ONLY the loop below. The kept files stay in
+    // the sorted order, so the resolution sequence is the same one a full build
+    // would use for them.
+    if let Some(focus) = &config.focus {
+        match super::focus::select_step10_files(&ir.files, focus) {
+            super::focus::FocusSelection::All => {}
+            super::focus::FocusSelection::Files(selected) => file_paths = selected,
+            super::focus::FocusSelection::TooMany(needed) => {
+                ir.warnings.push(format!(
+                    "{}{} files need call resolution (of {} scanned), more than the {} allowed \
+                     (TLDR_CALLGRAPH_MAX_FILES); callers and callees are not shown",
+                    super::types::FOCUS_SKIP_PREFIX,
+                    needed,
+                    file_paths.len(),
+                    focus.max_files
+                ));
+                return Ok(ir);
+            }
+        }
+    }
 
     // TRDD-30GUQQ9K: the receiver-type pass (`apply_type_resolution`) only
     // reads one file's source and writes that file's own `FileIR` clone (its

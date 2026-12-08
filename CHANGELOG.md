@@ -846,6 +846,20 @@
 
 ### Fixed
 
+- **`tldr search` resolves calls only where the results need them** (search-callgraph-scope-v1,
+  TRDD-YH1U942P, `crates/tldr-core/src/callgraph/{focus,builder,builder_v2,types}.rs`,
+  `search/enriched.rs`). Call resolution (Step 10) now runs only for the result files, files
+  defining a function named like a result, and files whose calls or imports name a result
+  function, its class, or a rename of either. Per the worker report, on a 3,260-file fixture the
+  search CPU went from 4.7 s to 3.35 s with byte-identical output. `TLDR_CALLGRAPH_FULL=1`
+  restores the full build; `TLDR_CALLGRAPH_MAX_FILES` (default 5000) bounds the set, and above
+  it the call graph is skipped with a report warning (`call graph skipped: ...`, no `+callgraph`
+  in `search_mode`). Known limits: a caller reached only through an assignment alias
+  (`g = f`), `getattr`, or a default export a re-export barrel renames is not followed and no
+  warning says so; `TLDR_CALLGRAPH_FULL=1` shows it. Parsing and indexing still cover the
+  whole project before the cap is checked: on a 22,182-file tree the skipped search took 127 s
+  wall against 43 s with `--no-callgraph` (follow-up open). `tldr calls`, `impact` and other
+  call-graph users are unchanged.
 - **An isolated governed `tldr` no longer waits 252 ms for a load sample**
   (governor-sync-wait-v1, TRDD-H5A8IN11 E17, `crates/tldr-governor/src/gate.rs`,
   `docs/governor.md`). Heavy admission took a synchronous load sample before every decision and

@@ -6,7 +6,7 @@
 //! utilities.
 
 use std::cmp::Ordering;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use thiserror::Error;
 use tree_sitter::Tree;
@@ -109,7 +109,37 @@ pub struct BuildConfig {
 
     /// Enable verbose logging
     pub verbose: bool,
+
+    /// search-callgraph-scope-v1 (TRDD-YH1U942P): narrow call resolution (Step 10
+    /// of the V2 builder) to the files that can matter to a set of search results.
+    /// `None` (the default, and what every caller but `tldr search` uses) resolves
+    /// the calls of every file. Parsing and the function/class indices stay
+    /// project-wide either way.
+    pub focus: Option<CallGraphFocus>,
 }
+
+/// search-callgraph-scope-v1 (TRDD-YH1U942P): what a search needs from the call
+/// graph, so Step 10 of the V2 builder can leave out the files that cannot change
+/// a result card's callers or callees.
+///
+/// The builder resolves calls only for the result files, the files that define a
+/// function named like a result, and the files whose parsed calls or imports name
+/// a result function (or a class that holds one, or an alias of either). When that
+/// set is larger than `max_files` the builder skips Step 10 and says so in
+/// `CallGraphIR::warnings` (see `FOCUS_SKIP_PREFIX`).
+#[derive(Clone, Debug, Default)]
+pub struct CallGraphFocus {
+    /// Result files, relative to the project root (forward slashes).
+    pub files: HashSet<PathBuf>,
+    /// Names of the result functions (bare, no class or module prefix).
+    pub names: HashSet<String>,
+    /// Largest number of files Step 10 may resolve before it is skipped.
+    pub max_files: usize,
+}
+
+/// Start of the `CallGraphIR::warnings` line the builder adds when a focused
+/// build skipped Step 10 (search-callgraph-scope-v1). Consumers match on it.
+pub const FOCUS_SKIP_PREFIX: &str = "call graph skipped: ";
 
 impl Default for BuildConfig {
     fn default() -> Self {
@@ -121,6 +151,7 @@ impl Default for BuildConfig {
             respect_ignore: true,
             parallelism: 0, // Auto-detect
             verbose: false,
+            focus: None,
         }
     }
 }

@@ -1747,7 +1747,8 @@ pub fn search_with_inner(
             let scope = callgraph_scope(&sorted, root, language);
             let outcome = if !single_file && scope.any_in_scope() {
                 match try_enrich_with_callgraph(&mut sorted, &scope.in_scope, root, language) {
-                    Ok(()) => CallgraphOutcome::Built,
+                    Ok(None) => CallgraphOutcome::Built,
+                    Ok(Some(reason)) => CallgraphOutcome::Skipped(reason),
                     Err(error) => CallgraphOutcome::Failed(error),
                 }
             } else {
@@ -2239,6 +2240,9 @@ enum CallgraphOutcome {
     NoCandidates,
     /// A needed build failed; the message is the builder's error.
     Failed(String),
+    /// More files needed call resolution than `TLDR_CALLGRAPH_MAX_FILES`; the
+    /// message is the builder's whole warning line.
+    Skipped(String),
 }
 
 /// Apply a call-graph outcome to the report: returns the `search_mode`
@@ -2259,6 +2263,12 @@ fn apply_callgraph_outcome(
         ));
         return base_mode.to_string();
     }
+    // search-callgraph-scope-v1: the builder wrote the whole sentence (it starts
+    // with `call graph skipped: `).
+    if let CallgraphOutcome::Skipped(reason) = outcome {
+        warnings.push(reason.clone());
+        return base_mode.to_string();
+    }
     if other_language_code > 0 && crate::callgraph::is_supported_language(language.as_str()) {
         warnings.push(format!(
             "callers and callees cover {} only; {} cards in other languages have none",
@@ -2272,21 +2282,61 @@ fn apply_callgraph_outcome(
     }
 }
 
+/// Largest number of files the call resolution of a search may cover before the
+/// call graph is skipped (search-callgraph-scope-v1, TRDD-YH1U942P).
+const DEFAULT_CALLGRAPH_MAX_FILES: usize = 5000;
+
+/// `TLDR_CALLGRAPH_MAX_FILES`: a positive integer, else the default.
+fn callgraph_max_files() -> usize {
+    std::env::var("TLDR_CALLGRAPH_MAX_FILES")
+        .ok()
+        .and_then(|v| v.trim().parse::<usize>().ok())
+        .filter(|n| *n > 0)
+        .unwrap_or(DEFAULT_CALLGRAPH_MAX_FILES)
+}
+
+/// `TLDR_CALLGRAPH_FULL=1` resolves the calls of every file (the pre-narrowing
+/// behavior): the reference the correctness test compares the narrowed build with.
+fn callgraph_full() -> bool {
+    std::env::var("TLDR_CALLGRAPH_FULL").is_ok_and(|v| v.trim() == "1")
+}
+
 /// Best-effort enrichment with call graph data, for the cards `in_scope` marks
-/// (one flag per card). When the graph cannot be built the cards are left
+/// (one flag per card). The build resolves calls only for the files that can
+/// change a card's callers or callees (search-callgraph-scope-v1); when that set
+/// is above `TLDR_CALLGRAPH_MAX_FILES` it returns `Ok(Some(reason))` and leaves
+/// the cards unchanged. When the graph cannot be built the cards are left
 /// unchanged and the builder's error is returned.
 fn try_enrich_with_callgraph(
     results: &mut [EnrichedResult],
     in_scope: &[bool],
     root: &Path,
     language: Language,
-) -> Result<(), String> {
-    use crate::callgraph::{build_forward_graph, build_reverse_graph};
+) -> Result<Option<String>, String> {
+    use crate::callgraph::{
+        build_forward_graph, build_project_call_graph_focused, build_reverse_graph, CallGraphFocus,
+    };
 
     // Build the call graph (may fail for unsupported languages or large projects)
-    let call_graph = match crate::build_project_call_graph(root, language, None, true) {
-        Ok(graph) => graph,
-        Err(error) => return Err(error.to_string()),
+    let call_graph = if callgraph_full() {
+        crate::build_project_call_graph(root, language, None, true).map_err(|e| e.to_string())?
+    } else {
+        let mut focus = CallGraphFocus {
+            max_files: callgraph_max_files(),
+            ..Default::default()
+        };
+        for (result, &covered) in results.iter().zip(in_scope) {
+            if covered {
+                focus.files.insert(result.file.clone());
+                focus.names.insert(result.name.clone());
+            }
+        }
+        let focused = build_project_call_graph_focused(root, language, true, focus)
+            .map_err(|e| e.to_string())?;
+        if let Some(reason) = focused.skipped {
+            return Ok(Some(reason));
+        }
+        focused.graph
     };
 
     let forward = build_forward_graph(&call_graph);
@@ -2394,7 +2444,7 @@ fn try_enrich_with_callgraph(
         }
     }
 
-    Ok(())
+    Ok(None)
 }
 
 // =============================================================================
@@ -3632,6 +3682,26 @@ def thing():
                 "Skipped x: y",
                 "call graph unavailable: root not found; callers and callees are not shown"
             ]
+        );
+    }
+
+    #[test]
+    fn skipped_build_adds_its_reason_and_drops_callgraph() {
+        // search-callgraph-scope-v1 (TRDD-YH1U942P): the builder's whole sentence is the warning.
+        let mut warnings = Vec::new();
+        let mode = apply_callgraph_outcome(
+            "regex+structure",
+            &mut warnings,
+            &CallgraphOutcome::Skipped(
+                "call graph skipped: 9 files need call resolution".to_string(),
+            ),
+            Language::Python,
+            0,
+        );
+        assert_eq!(mode, "regex+structure");
+        assert_eq!(
+            warnings,
+            ["call graph skipped: 9 files need call resolution"]
         );
     }
 
