@@ -1,10 +1,10 @@
 ---
 trdd-id: H7JTXRIL
 title: slice and reaching-defs still print a different order between runs
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T15:35:49+0100
-updated: 2026-12-08T23:22:20+0100
+updated: 2026-12-08T23:39:51+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T15:35:49+0100
+implementation-commits: [fc82129f]
 ---
 
 # slice and reaching-defs still print a different order between runs
@@ -24,6 +25,7 @@ Left by TRDD-YOUSV7MR (7d3fd472). Per the reaching-defs worker's acceptance runs
 ## Approval log
 
 - 2026-12-07T15:35:49+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-08T23:39:51+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column todo).
 
 ## Locator findings 2026-12-08
 
@@ -35,3 +37,8 @@ First-hand read of pdg/slice.rs get_slice_rich 159-282 (V): edges are collected 
 ## Verification status 2026-12-08
 
 Fix fc82129f is PROVISIONAL: its green runs (new test 4/4, pdg 23, dfg 223, cli_remaining 9, fmt, clippy) were the worker's, on the working tree, loads 18-34, per its reports. A cold clean-copy verify of fc82129f (which also contains 3B555AX7's f00a982a, so it proves HEAD, not f00a982a alone) is dispatched by my session-only cron 2dfd51fe and a worker. Control-label preservation was compared with the old binary on slice 18 only. Residual sources are on TRDD-XJ7S8JUM. The scope extension (compute_block_gen sort) was accepted by me after the fact on the red-to-green diff.
+CLOSING, superseding the provisional line above. Cold clean-copy verify of fc82129f, reports/verify-fc82/*-cold-verify.md and *-cold-verify-2.md (read by me; n7 output read whole): stable_slice_reaching_output_v1 4 passed, reaching_defs_elixir_ocaml_v1 4 passed, reaching_defs_false_alarms_v1 39, exhaustive_matrix reaching-defs cells 18, cli_remaining slice and reaching 9, tldr-core pdg:: 23 and dfg:: 223, fmt and clippy exit 0; 312 plus 8 tests, 0 failed, loads at step starts 14-26 in the second run, builds capped at 4 jobs. n7 reused artifacts. Scope of the claim: the dataflow fixture, 12 separate processes per command; the residual ordering sources (max_by_key HashSet tie, DfgInfo.edges HashMap order, two-control-edge label, old-output comparison on slice 18 only) are on TRDD-XJ7S8JUM. The cron 2dfd51fe is deleted.
+
+## Acceptance conditions
+
+- [x] slice and reaching-defs print the same bytes in 12 separate processes on the dataflow fixture, with a test that failed before the fix (3 of 4); wider coverage tracked in TRDD-XJ7S8JUM
