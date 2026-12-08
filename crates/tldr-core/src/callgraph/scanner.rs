@@ -431,9 +431,22 @@ pub fn scan_project_files(
             }
 
             // Check .tldrignore patterns
+            //
+            // TRDD-YU2NWIRK: a directory pattern (`ign/`) matches the directory,
+            // never the file inside it, so a check of the file path alone kept
+            // every file under an ignored directory (only `ign/**` dropped
+            // them). `matched_path_or_any_parents` also tests each parent, as
+            // `filter_tldrignored` does. It asserts the path has no root and
+            // panics otherwise, so it only gets a path stripped of `root`; a
+            // path not under `root` keeps the old file-only `matched` check.
             if let Some(ref gi) = gitignore {
-                let relative_path = path.strip_prefix(root).unwrap_or(path);
-                if gi.matched(relative_path, false).is_ignore() {
+                let ignored = match path.strip_prefix(root) {
+                    Ok(relative_path) => gi
+                        .matched_path_or_any_parents(relative_path, false)
+                        .is_ignore(),
+                    Err(_) => gi.matched(path, false).is_ignore(),
+                };
+                if ignored {
                     continue;
                 }
             }
@@ -922,6 +935,47 @@ mod tests {
         let files = scan_project_files(dir.path(), "python", &config).unwrap();
 
         assert_eq!(files.len(), 2, "Should find files in subdirectories");
+    }
+
+    /// TRDD-YU2NWIRK: a directory pattern of `.tldrignore` (`ign/`) drops every
+    /// file under that directory, as `filter_tldrignored` does, not only the
+    /// `ign/**` spelling; a `!` pattern still keeps the file it names. That
+    /// last part follows the `ignore` crate (the file is tested before its
+    /// parents), not git, where a file under an excluded directory cannot be
+    /// re-included.
+    #[test]
+    fn test_scan_tldrignore_directory_pattern_excludes_nested_files() {
+        let dir = TempDir::new().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("ign")).unwrap();
+        fs::write(root.join("a.py"), "from b import b\n\ndef a():\n    b()\n").unwrap();
+        fs::write(root.join("b.py"), "def b():\n    pass\n").unwrap();
+        fs::write(root.join("ign").join("y.py"), "def y():\n    pass\n").unwrap();
+        fs::write(root.join("ign").join("keep.py"), "def keep():\n    pass\n").unwrap();
+        fs::write(root.join(".tldrignore"), "ign/\n!ign/keep.py\n").unwrap();
+
+        let config = BuildConfig::default();
+        let files = scan_project_files(root, "python", &config).unwrap();
+        let rel: Vec<PathBuf> = files
+            .iter()
+            .map(|f| f.path.strip_prefix(root).unwrap().to_path_buf())
+            .collect();
+
+        assert!(
+            rel.contains(&PathBuf::from("a.py")),
+            "a.py must be scanned: {:?}",
+            rel
+        );
+        assert!(
+            !rel.contains(&Path::new("ign").join("y.py")),
+            "ign/y.py is under the ignored directory ign/: {:?}",
+            rel
+        );
+        assert!(
+            rel.contains(&Path::new("ign").join("keep.py")),
+            "!ign/keep.py keeps the file: {:?}",
+            rel
+        );
     }
 
     // =========================================================================

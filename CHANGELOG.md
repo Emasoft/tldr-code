@@ -4,6 +4,12 @@
 
 ### Added
 
+- **A directory pattern of `.tldrignore` (`ign/`) keeps the files under it out of the call graph**
+  (TRDD-YU2NWIRK, `crates/tldr-core/src/callgraph/{scanner,builder}.rs`). `scan_project_files` tested
+  the file path alone, so `ign/` never matched `ign/y.py` and cold `tldr calls` kept its edges; only
+  `ign/**` dropped them. The check now also tests each parent directory (`matched_path_or_any_parents`),
+  as `filter_tldrignored` already did; a `!` pattern still keeps the file it names. 2 tests (scanner and
+  call-graph build), red before the fix.
 - **`tldr calls` warnings of a daemon cache hit are spelled as a cold run spells them** (daemon-calls-warning-v1,
   TRDD-WHGNOJ7M, `crates/tldr-cli/src/commands/calls.rs`, `crates/tldr-cli/tests/daemon_calls_warning_v1.rs`).
   The `Skipped <path>: <reason>` lines of a hit named the file under the canonical root the warm walked

@@ -372,4 +372,42 @@ mod tests {
         assert_eq!(edges_ref[0].dst_file, edges_own[0].dst_file);
         assert_eq!(edges_ref[0].dst_func, edges_own[0].dst_func);
     }
+
+    /// TRDD-YU2NWIRK: `.tldrignore` holding the directory pattern `ign/` keeps
+    /// `ign/y.py` out of the call graph (it used to take `ign/**` to drop it).
+    /// The `a.py -> b.py` edge is the control that the edge paths are spelled
+    /// as asserted.
+    #[test]
+    fn test_tldrignore_directory_pattern_drops_nested_edges() {
+        use std::path::PathBuf;
+
+        let dir = tempfile::TempDir::new().unwrap();
+        let root = dir.path();
+        std::fs::create_dir_all(root.join("ign")).unwrap();
+        std::fs::write(root.join("a.py"), "from b import b\n\ndef a():\n    b()\n").unwrap();
+        std::fs::write(root.join("b.py"), "def b():\n    pass\n").unwrap();
+        std::fs::write(
+            root.join("ign").join("y.py"),
+            "from b import b\n\ndef y():\n    b()\n",
+        )
+        .unwrap();
+        std::fs::write(root.join(".tldrignore"), "ign/\n").unwrap();
+
+        let graph = build_project_call_graph(root, Language::Python, None, true).unwrap();
+        let edges: Vec<(PathBuf, String)> = graph
+            .edges()
+            .map(|e| (e.src_file.clone(), e.src_func.clone()))
+            .collect();
+
+        assert!(
+            edges.contains(&(PathBuf::from("a.py"), "a".to_string())),
+            "a.py:a -> b.py:b must be in the graph: {:?}",
+            edges
+        );
+        assert!(
+            !edges.iter().any(|(file, _)| file.starts_with("ign")),
+            "no edge may start under the ignored directory ign/: {:?}",
+            edges
+        );
+    }
 }
