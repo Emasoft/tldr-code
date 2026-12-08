@@ -851,11 +851,25 @@
   start` ran heavy requests on its own runtime outside the governor. It now answers from the
   cache or with status `miss` (`ComputeMode::Never`, not reachable from env, file or flag);
   the client then computes in its own governed slot. A project-wide request with no `language`
-  is a miss without a tree walk, `semantic` is refused with an explicit error, and `tldr warm`
-  with a daemon running now prints the daemon message and exits non-zero instead of reporting
-  success. Until stage 2 the served daemon cache stays empty (no caching value); in-process
+  is a miss without a tree walk, and `semantic` is refused with an explicit error. In-process
   daemons are unchanged. A daemon started from an older binary keeps computing until it is
   restarted.
+- **`tldr warm` computes in your own governed slot and hands the results to the daemon**
+  (governor-warm-put-entries-v1, TRDD-H5A8IN11 3b stage 2). The served daemon accepts a
+  `put_entries` command and reports a `cache_guard` (daemon id, build id, cache schema, revision,
+  entries) in its status. `tldr warm` reads the guard, computes on a compute-only daemon
+  instance (it never reads or deletes `.tldr/cache/query_cache.bin`, writes no log, skips the
+  semantic index) and sends the entries in chunks of at most 8 MiB with the revision it read; a
+  Notify, restart or upgrade in between makes the daemon refuse the chunk (`stale`) and the warm
+  stops. It exits non-zero when entries were computed but none stored, or on a daemon without
+  `cache_guard` (the message names `tldr daemon stop` then `tldr daemon start`). `-b` now only
+  starts the daemon when none runs. The warm language is the detected project language (it was
+  the Python default), also in the Warm arm of in-process daemons. `CACHE_SCHEMA_VERSION` 3 to
+  4: persisted daemon caches are discarded once. Known limits (TRDD-CUGF3G0B): the warmed call
+  graph slot is not sent (its shape is not what `tldr calls` reads), and a request that spells
+  the project path differently from the daemon canonical path misses, so the warm serves
+  canonical-path `structure`, `extract` and `imports` only. `tldr warm --lang` was never
+  honoured on the daemon path and still is not.
 - **`tldr search` resolves calls only where the results need them** (search-callgraph-scope-v1,
   TRDD-YH1U942P, `crates/tldr-core/src/callgraph/{focus,builder,builder_v2,types}.rs`,
   `search/enriched.rs`). Call resolution (Step 10) now runs only for the result files, files
