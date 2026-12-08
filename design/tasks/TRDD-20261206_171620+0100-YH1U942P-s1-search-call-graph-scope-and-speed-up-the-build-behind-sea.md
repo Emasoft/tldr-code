@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T10:35:34+0100
+updated: 2026-12-08T12:12:03+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -38,3 +38,7 @@ implementation-commits: [e9601318]
 ## Resolver order check
 
 Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the current file, and the trace cache stores the result for (module, name) without max_depth. No order dependence seen in those lines; resolve_uncached and all_cache were not read in full. Still open: files that define a same-named function, constructor callers (class name), and a project-wide bound for the parse.
+
+## Status
+
+- 2026-12-08 S1b committed (early stop before the whole-project parse) without a measured gain: every 22k-tree run timed out under host load 12-136. Tests prove warning text and kept unreadable-file warnings only. Owed: one clean run at a time on an idle host, narrowed vs --no-callgraph vs FULL, CPU and wall; issues 29, 30, 33 stay open until then. Worker report: reports/search-callgraph-s1/20261208_120911+0100-s1b-early-cap.md (local).
