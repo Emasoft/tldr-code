@@ -4,6 +4,15 @@
 
 ### Added
 
+- **The served daemon no longer reloads `.tldr/cache/query_cache.bin` at start** (daemon-cache-fresh-v1,
+  TRDD-I2VCYD3T, `crates/tldr-cli/src/commands/daemon/daemon.rs`,
+  `crates/tldr-cli/tests/daemon_cache_fresh_v1.rs`). Entries are keyed by path, not content, so a file
+  edited while the daemon was down was served stale after a restart. A restarted served daemon now starts
+  empty until `tldr warm` fills it, which reverses the warm-across-restart behaviour of daemon-warm-v2
+  for the served daemon. The file is still written on shutdown and hook flush from what the session
+  holds, so stopping a daemon that was not warmed since its start overwrites the previous warm file with
+  an empty cache and `cache stats` then shows it empty. The in-process `Inline` daemon (tests) still
+  reloads with no freshness check.
 - **Governor: killing the front `tldr` now ends the whole job group** (governor-kill-v1,
   TRDD-H5A8IN11, `crates/tldr-governor/src/job.rs`, `crates/tldr-cli/tests/governor_kill_v1.rs`,
   `docs/governor.md`). When the front was killed (SIGKILL or SIGTERM) while its job ran, a nested

@@ -859,9 +859,19 @@ impl TLDRDaemon {
         // `QueryCache::load_from_file`'s graceful-discard contract, which
         // returns a fresh empty cache; only unexpected IO errors land in the
         // `unwrap_or_else` fallback below.
-        let cache_path = project.join(".tldr").join("cache").join("query_cache.bin");
-        let cache =
-            QueryCache::load_from_file(&cache_path).unwrap_or_else(|_| QueryCache::with_defaults());
+        //
+        // TRDD-I2VCYD3T (daemon-cache-fresh-v1): the served daemon
+        // (`ComputeMode::Never`, the one `tldr daemon start` runs) does NOT reload it. The keys
+        // hash the path, not the content, and a file edited while no daemon ran sends no notify,
+        // so a reloaded entry for it was served stale. The served daemon starts empty and
+        // `tldr warm` refills it; it still writes the file on shutdown (`cache stats` reads it).
+        // The in-process `Inline` daemon keeps the reload.
+        let cache = if config.compute == ComputeMode::Never {
+            QueryCache::with_defaults()
+        } else {
+            let cache_path = project.join(".tldr").join("cache").join("query_cache.bin");
+            QueryCache::load_from_file(&cache_path).unwrap_or_else(|_| QueryCache::with_defaults())
+        };
         Self::with_cache(project, config, cache, false)
     }
 
