@@ -1,0 +1,33 @@
+---
+trdd-id: Q1HG3OTG
+title: smells and complexity route to a daemon that has no command for them
+column: todo
+status: tasked
+created: 2026-12-08T18:57:08+0100
+updated: 2026-12-08T18:57:25+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: bugfix
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-08T18:57:08+0100
+---
+
+# smells and complexity route to a daemon that has no command for them
+
+## Approval log
+
+- 2026-12-08T18:57:08+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-08T18:57:25+0100 — column → todo by main-agent@tldr-code.
+
+## Problem
+
+Found by the ELUYW3MN probe, reports/H5A8IN11/20261208_184800+0100-eluy-probe.md (local, read whole). smells.rs:202-206 and complexity.rs:41-45 call try_daemon_route, but DaemonCommand (daemon/types.rs:331-572) has no smells or complexity variant, so the daemon fails to parse the request, closes the socket without a reply, and the client logs fallback with the misleading reason daemon connection refused (daemon up). Output equals cold, so the cost is a wasted round trip and a wrong log line, plus a stderr Connection error in the daemon. Fix direction: stop routing these two commands, or add the commands. Acceptance: no daemon connection error and no fallback line for smells and complexity, red before.
+
+## Acceptance conditions
+
+- [ ] smells and complexity no longer send an unparsable request to the daemon, test red before the fix
