@@ -27,7 +27,7 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-use super::cross_file_types::FileIR;
+use super::cross_file_types::{CallSite, FileIR, FuncDef, ImportDef};
 use super::types::CallGraphFocus;
 
 /// Which files Step 10 resolves.
@@ -78,11 +78,22 @@ fn file_stems(path: &Path) -> Vec<String> {
 }
 
 fn has_hit(file: &FileIR, names: &HashSet<String>, result_stems: &HashSet<String>) -> bool {
+    has_hit_in(&file.imports, &file.calls, names, result_stems)
+}
+
+/// [`has_hit`] on the parts of a file it reads, so a file that is only parsed (not yet a
+/// `FileIR`) can be tested. Growing `names` can only add hits, never remove one.
+fn has_hit_in(
+    imports: &[ImportDef],
+    calls: &HashMap<String, Vec<CallSite>>,
+    names: &HashSet<String>,
+    result_stems: &HashSet<String>,
+) -> bool {
     // Names bound only inside this file: `from m import f as g`, and the local name
     // of a default or namespace import of a result file's module. They stay local:
     // the same alias spelled in thousands of files must not pull in all of them.
     let mut local: HashSet<&str> = HashSet::new();
-    for imp in &file.imports {
+    for imp in imports {
         if let Some(aliases) = &imp.aliases {
             for (alias, orig) in aliases {
                 if names.contains(orig) {
@@ -98,11 +109,11 @@ fn has_hit(file: &FileIR, names: &HashSet<String>, result_stems: &HashSet<String
         }
     }
     let named = |t: &str| names.contains(t) || local.contains(t);
-    file.calls
+    calls
         .values()
         .flatten()
         .any(|call| tokens(&call.target).any(named))
-        || file.imports.iter().any(|imp| {
+        || imports.iter().any(|imp| {
             imp.names.iter().any(|n| names.contains(n))
                 || imp
                     .aliases
@@ -110,6 +121,54 @@ fn has_hit(file: &FileIR, names: &HashSet<String>, result_stems: &HashSet<String
                     .flatten()
                     .any(|(_, orig)| names.contains(orig))
         })
+}
+
+/// What a focused build knows BEFORE it parses, to stop early when the graph will be
+/// skipped anyway (search-callgraph-scope-v1, TRDD-YH1U942P).
+///
+/// `select_step10_files` needs every file parsed, but only to count the files that need
+/// call resolution. A file that defines a function named like a result, or whose calls or
+/// imports name one, is needed no matter what else is in the project, and this test uses
+/// the result names alone: the full selection adds class names and re-export renames, so
+/// it only ever grows (`has_hit_in` is monotone in `names`). So the number of files that
+/// pass [`EarlySkip::is_needed`] is a lower bound of the selection, and once it is above
+/// `max_files` the selection is `TooMany` however the rest of the project parses.
+pub(crate) struct EarlySkip {
+    names: HashSet<String>,
+    stems: HashSet<String>,
+    pub(crate) max_files: usize,
+}
+
+impl EarlySkip {
+    /// `None` when the focus names no function or no file: `select_step10_files` then
+    /// resolves every file and only the file count decides, after the parse.
+    pub(crate) fn new(focus: &CallGraphFocus) -> Option<Self> {
+        if focus.names.is_empty() || focus.files.is_empty() {
+            return None;
+        }
+        let names: HashSet<String> = focus
+            .names
+            .iter()
+            .flat_map(|n| tokens(n).map(str::to_string))
+            .collect();
+        let stems: HashSet<String> = focus.files.iter().flat_map(|f| file_stems(f)).collect();
+        Some(Self {
+            names,
+            stems,
+            max_files: focus.max_files,
+        })
+    }
+
+    /// True when a parsed file is certain to be in the selection of `select_step10_files`.
+    pub(crate) fn is_needed(
+        &self,
+        funcs: &[FuncDef],
+        imports: &[ImportDef],
+        calls: &HashMap<String, Vec<CallSite>>,
+    ) -> bool {
+        funcs.iter().any(|f| self.names.contains(&f.name))
+            || has_hit_in(imports, calls, &self.names, &self.stems)
+    }
 }
 
 /// Pick the files Step 10 must resolve for `focus` out of `files`.
@@ -354,5 +413,46 @@ mod tests {
             select_step10_files(&files, &focus(&["a.py"], &[], 2)),
             FocusSelection::TooMany(3)
         );
+    }
+
+    #[test]
+    fn early_skip_counts_only_files_the_full_selection_also_keeps() {
+        // search-callgraph-scope-v1 (TRDD-YH1U942P): `EarlySkip::is_needed` is a lower
+        // bound of `select_step10_files`, so an early stop never skips a graph the
+        // full selection would have built.
+        let files: HashMap<_, _> = [
+            file("a.py", &["target"], &[]),
+            file("b.py", &["user"], &["mod.target"]),
+            file("c.py", &["noise"], &["print"]),
+            file("d.py", &["other"], &["target"]),
+        ]
+        .into_iter()
+        .collect();
+        let f = focus(&["a.py"], &["target"], 10);
+        let early = EarlySkip::new(&f).expect("a focus with files and names");
+        let needed: Vec<PathBuf> = {
+            let mut v: Vec<PathBuf> = files
+                .iter()
+                .filter(|(_, ir)| early.is_needed(&ir.funcs, &ir.imports, &ir.calls))
+                .map(|(p, _)| p.clone())
+                .collect();
+            v.sort();
+            v
+        };
+        assert_eq!(
+            needed,
+            vec![
+                PathBuf::from("a.py"),
+                PathBuf::from("b.py"),
+                PathBuf::from("d.py")
+            ]
+        );
+        match select_step10_files(&files, &f) {
+            FocusSelection::Files(sel) => assert!(needed.iter().all(|p| sel.contains(p))),
+            other => panic!("unexpected selection: {other:?}"),
+        }
+        // No names or no files: no early decision.
+        assert!(EarlySkip::new(&focus(&[], &["target"], 1)).is_none());
+        assert!(EarlySkip::new(&focus(&["a.py"], &[], 1)).is_none());
     }
 }

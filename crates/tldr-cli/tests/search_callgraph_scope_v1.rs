@@ -540,6 +540,9 @@ fn call_graph_above_the_file_cap_is_skipped_with_a_warning() {
 #[test]
 fn the_narrowed_set_leaves_out_unrelated_files() {
     // Expected: RED on HEAD (no skip warning to read the count from).
+    // Kept in its original form. With a cap of 1 the early path now answers with
+    // "2 or more files", which no longer measures the narrowing: the exact-count test
+    // below (`a_skip_the_early_bound_cannot_see_keeps_the_exact_count`) does.
     let (_tmp, root) = gate_project(PY_GATE);
     let total_py = PY_GATE.iter().filter(|(p, _)| p.ends_with(".py")).count();
     let v = search_env(
@@ -580,4 +583,147 @@ fn a_cap_above_the_needed_set_builds_the_graph_and_adds_no_warning() {
             .is_some_and(|m| m.ends_with("+callgraph")),
         "report: {v}"
     );
+}
+
+#[test]
+fn a_cap_the_needed_files_already_exceed_skips_before_the_whole_parse() {
+    // Expected: RED on HEAD (it parses and indexes every file, then counts them all and
+    // writes the exact count, never "N or more"); green after the change: the
+    // names-only lower bound is already above the cap, so the build stops there and
+    // the warning says the count is a lower bound.
+    let (_tmp, root) = gate_project(PY_GATE);
+    let v = search_env(
+        &["--regex", PY_GATE_NEEDLE, "--lang", "python"],
+        &root,
+        &[("TLDR_CALLGRAPH_MAX_FILES", "1")],
+    );
+    let skipped: Vec<String> = names(&v, "warnings")
+        .into_iter()
+        .filter(|w| w.starts_with("call graph skipped: "))
+        .collect();
+    assert_eq!(skipped.len(), 1, "one skip warning expected: {v}");
+    assert!(
+        skipped[0].starts_with(
+            "call graph skipped: 2 or more files need call resolution (of 14 scanned)"
+        ),
+        "{}",
+        skipped[0]
+    );
+    assert!(
+        !v["search_mode"]
+            .as_str()
+            .expect("search_mode")
+            .contains("callgraph"),
+        "mode must drop +callgraph: {v}"
+    );
+    for (_, (callers, callees)) in cards_of(&v) {
+        assert!(
+            callers.is_empty() && callees.is_empty(),
+            "cards stay bare: {v}"
+        );
+    }
+}
+
+/// A result in `base.py`; three importers name only its class `Base`, never `describe`.
+const CLASS_ONLY_GATE: &[(&str, &str)] = &[
+    (
+        "base.py",
+        "class Base:\n    def describe(self):\n        return 1\n",
+    ),
+    (
+        "use1.py",
+        "from base import Base\n\n\ndef u1():\n    return Base()\n",
+    ),
+    (
+        "use2.py",
+        "from base import Base\n\n\ndef u2():\n    return Base()\n",
+    ),
+    (
+        "use3.py",
+        "from base import Base\n\n\ndef u3():\n    return Base()\n",
+    ),
+    ("pad1.py", "def pad1():\n    return 0\n"),
+    ("pad2.py", "def pad2():\n    return 0\n"),
+];
+
+#[test]
+fn a_skip_the_early_bound_cannot_see_keeps_the_exact_count() {
+    // Names alone put only `base.py` in the lower bound (1 file, under the cap of 2),
+    // so the parse is not stopped; the full selection also follows the class name and
+    // needs 4 of the 6 files (the two pads are left out: a vacuous narrowing would say
+    // 6), and its warning carries the exact count, not "or more".
+    let (_tmp, root) = gate_project(CLASS_ONLY_GATE);
+    let v = search_env(
+        &["--regex", r"def describe\b", "--lang", "python"],
+        &root,
+        &[("TLDR_CALLGRAPH_MAX_FILES", "2")],
+    );
+    let skipped: Vec<String> = names(&v, "warnings")
+        .into_iter()
+        .filter(|w| w.starts_with("call graph skipped: "))
+        .collect();
+    assert_eq!(skipped.len(), 1, "one skip warning expected: {v}");
+    assert!(
+        skipped[0].starts_with("call graph skipped: 4 files need call resolution (of 6 scanned)"),
+        "{}",
+        skipped[0]
+    );
+    assert!(!skipped[0].contains("or more"), "{}", skipped[0]);
+}
+
+/// Warnings the focused builder puts on the IR for a project with an unreadable file
+/// (invalid UTF-8), with the cap `max_files`.
+fn focused_ir_warnings(root: &Path, max_files: usize) -> Vec<String> {
+    use tldr_core::callgraph::builder_v2::{build_project_call_graph_v2, BuildConfig};
+    use tldr_core::callgraph::CallGraphFocus;
+    let focus = CallGraphFocus {
+        files: [PathBuf::from("base.py")].into_iter().collect(),
+        names: ["describe".to_string()].into_iter().collect(),
+        max_files,
+    };
+    let config = BuildConfig {
+        language: "python".to_string(),
+        respect_ignore: true,
+        focus: Some(focus),
+        ..Default::default()
+    };
+    // ubs:ignore - test helper: a failed build fails the test.
+    build_project_call_graph_v2(root, config)
+        .expect("focused build")
+        .warnings
+}
+
+#[test]
+fn an_early_skip_keeps_the_unreadable_file_warnings() {
+    // Expected: RED before the fix (the early return left `ir.warnings` empty of the
+    // file warnings that every other outcome of the same build carries).
+    let files: &[(&str, &str)] = &[
+        ("base.py", "def describe():\n    return 1\n"),
+        ("u1.py", "def u1(b):\n    return b.describe()\n"),
+        ("u2.py", "def u2(b):\n    return b.describe()\n"),
+        ("u3.py", "def u3(b):\n    return b.describe()\n"),
+        ("pad1.py", "def pad1():\n    return 0\n"),
+        ("pad2.py", "def pad2():\n    return 0\n"),
+    ];
+    let (_tmp, root) = gate_project(files);
+    std::fs::write(root.join("bad.py"), b"def bad():\n    return \"\xff\"\n")
+        .expect("write unreadable fixture");
+    let bad = |w: &&String| w.contains("bad.py");
+    // Reference: the cap is above the project, so every file is parsed.
+    let full = focused_ir_warnings(&root, 100);
+    let full_bad: Vec<&String> = full.iter().filter(bad).collect();
+    assert_eq!(
+        full_bad.len(),
+        1,
+        "the full build must report bad.py: {full:?}"
+    );
+    // The cap of 1 is exceeded by base.py, u1, u2 and u3 (the lower bound is 4), so the
+    // build stops early; it must still report the same unreadable file, once.
+    let early = focused_ir_warnings(&root, 1);
+    assert!(
+        early.iter().any(|w| w.starts_with("call graph skipped: ")),
+        "an early skip expected: {early:?}"
+    );
+    let early_bad: Vec<&String> = early.iter().filter(bad).collect();
+    assert_eq!(early_bad, full_bad, "early: {early:?}");
 }

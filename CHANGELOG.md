@@ -866,9 +866,12 @@
   it the call graph is skipped with a report warning (`call graph skipped: ...`, no `+callgraph`
   in `search_mode`). Known limits: a caller reached only through an assignment alias
   (`g = f`), `getattr`, or a default export a re-export barrel renames is not followed and no
-  warning says so; `TLDR_CALLGRAPH_FULL=1` shows it. Parsing and indexing still cover the
-  whole project before the cap is checked: on a 22,182-file tree the skipped search took 127 s
-  wall against 43 s with `--no-callgraph` (follow-up open). `tldr calls`, `impact` and other
+  warning says so; `TLDR_CALLGRAPH_FULL=1` shows it. Over the cap, the build stops parsing as soon as
+  the files that certainly need resolution (by result names alone, a lower bound) exceed it, then
+  skips indexing; that skip warning reads `call graph skipped: N or more files need call
+  resolution (of M scanned), ...`. The saving of that early stop is NOT measured: on a 22,182-file
+  tree the skipped search took 127 s wall against 43 s with `--no-callgraph` before it, and no
+  clean re-measure exists yet (host overloaded). `tldr calls`, `impact` and other
   call-graph users are unchanged.
 - **An isolated governed `tldr` no longer waits 252 ms for a load sample**
   (governor-sync-wait-v1, TRDD-H5A8IN11 E17, `crates/tldr-governor/src/gate.rs`,

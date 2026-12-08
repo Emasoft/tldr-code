@@ -95,44 +95,118 @@ pub fn build_indices_parallel(
     language: &str,
     _config: &BuildConfig,
 ) -> (FuncIndex, ClassIndex, Vec<FileIR>, Vec<String>) {
-    // P1: Canonicalize root for consistent path operations (parity-fix-plan.yaml)
-    let canonical_root = root.canonicalize().ok();
-
     // Process files in parallel using rayon
     // Per M1.8: Use flat par_iter, no nested parallelism
     let results: Vec<_> = files
         .par_iter()
+        .map(|scanned| parse_scanned(scanned, language))
+        .collect();
+    assemble_indices(results, root, language)
+}
+
+/// Read one source file; the error is the reason it could not be read.
+///
+/// TRDD-O66FM8TN: go through the shared encoding guard rather than
+/// `fs::read_to_string`. A BOM-less UTF-16 file is valid UTF-8 (ASCII
+/// bytes interleaved with NUL), so a plain read "succeeds" and the
+/// file parses to zero symbols — analysed-as-empty, the exact bug
+/// TRDD-BKALIK1B fixed on the `structure` path. Every read failure
+/// is turned into a named warning by the caller.
+fn read_source(path: &Path) -> Result<String, String> {
+    match crate::fs::read_to_string_tolerant(path) {
+        Ok(crate::fs::ReadOutcome::Ok(content)) => Ok(content),
+        Ok(crate::fs::ReadOutcome::WideEncoded { detail }) => Err(detail.to_string()),
+        Ok(crate::fs::ReadOutcome::NonUtf8 { byte_offset }) => {
+            Err(format!("invalid UTF-8 at byte {byte_offset}"))
+        }
+        Err(e) => Err(format!("Failed to read file: {}", e)),
+    }
+}
+
+/// Read and parse one scanned file for functions, classes, imports and calls.
+fn parse_scanned(scanned: &ScannedFile, language: &str) -> (PathBuf, FileParseResult) {
+    match read_source(&scanned.path) {
+        Ok(content) => (
+            scanned.path.clone(),
+            extract_definitions(&content, &scanned.path, language),
+        ),
+        Err(failure) => (
+            scanned.path.clone(),
+            FileParseResult {
+                error: Some(failure),
+                ..Default::default()
+            },
+        ),
+    }
+}
+
+/// search-callgraph-scope-v1 (TRDD-YH1U942P): parse the scanned files of a FOCUSED build,
+/// but stop as soon as the number of files known to need call resolution is above
+/// `early.max_files`: the graph is then skipped whatever the rest of the project holds
+/// (see [`super::focus::EarlySkip`]), so the rest is never parsed.
+///
+/// The files are parsed in parallel and in no particular order, so the file at which it
+/// stops varies, but whether it stops does not: the stop needs only more than `max_files`
+/// needed files, wherever they are. Returns the files in the order of `files` (the same
+/// list `build_indices_parallel` would give), or `Err(warnings)` when it stopped: the
+/// skipped-file warnings of every file that cannot be read, sorted.
+fn parse_files_until_cap(
+    files: &[ScannedFile],
+    language: &str,
+    early: &super::focus::EarlySkip,
+) -> Result<Vec<(PathBuf, FileParseResult)>, Vec<String>> {
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+
+    let needed = AtomicUsize::new(0);
+    let stop = AtomicBool::new(false);
+    let results: Vec<Option<(PathBuf, FileParseResult)>> = files
+        .par_iter()
         .map(|scanned| {
-            // Read file content.
-            //
-            // TRDD-O66FM8TN: go through the shared encoding guard rather than
-            // `fs::read_to_string`. A BOM-less UTF-16 file is valid UTF-8 (ASCII
-            // bytes interleaved with NUL), so a plain read "succeeds" and the
-            // file parses to zero symbols — analysed-as-empty, the exact bug
-            // TRDD-BKALIK1B fixed on the `structure` path. Every read failure
-            // lands in `error` and is turned into a named warning below.
-            let failure = match crate::fs::read_to_string_tolerant(&scanned.path) {
-                Ok(crate::fs::ReadOutcome::Ok(content)) => {
-                    return (
-                        scanned.path.clone(),
-                        extract_definitions(&content, &scanned.path, language),
-                    );
-                }
-                Ok(crate::fs::ReadOutcome::WideEncoded { detail }) => detail.to_string(),
-                Ok(crate::fs::ReadOutcome::NonUtf8 { byte_offset }) => {
-                    format!("invalid UTF-8 at byte {byte_offset}")
-                }
-                Err(e) => format!("Failed to read file: {}", e),
-            };
-            (
-                scanned.path.clone(),
-                FileParseResult {
-                    error: Some(failure),
-                    ..Default::default()
-                },
-            )
+            if stop.load(Ordering::Relaxed) {
+                return None;
+            }
+            let result = parse_scanned(scanned, language);
+            let r = &result.1;
+            if r.error.is_none()
+                && early.is_needed(&r.funcs, &r.imports, &r.calls)
+                && needed.fetch_add(1, Ordering::Relaxed) + 1 > early.max_files
+            {
+                stop.store(true, Ordering::Relaxed);
+            }
+            Some(result)
         })
         .collect();
+    if !stop.load(Ordering::Relaxed) {
+        // No stop: every file was parsed, in the order of `files`.
+        return Ok(results.into_iter().flatten().collect());
+    }
+    // Stopped: the unparsed files must still be reported when they cannot be read,
+    // as the full parse would have (a read is far cheaper than a parse), so the
+    // warnings do not depend on where the parallel parse happened to stop.
+    let mut warnings: Vec<String> = files
+        .par_iter()
+        .zip(results.par_iter())
+        .filter_map(|(scanned, parsed)| {
+            let reason = match parsed {
+                Some((_, result)) => result.error.clone(),
+                None => read_source(&scanned.path).err(),
+            };
+            reason.map(|reason| crate::fs::skipped_file_warning(&scanned.path, reason))
+        })
+        .collect();
+    warnings.sort();
+    Err(warnings)
+}
+
+/// Merge parsed files into the function and class indices and the `FileIR` list
+/// (single-threaded; the order of `results` is the order of the scanned files).
+fn assemble_indices(
+    results: Vec<(PathBuf, FileParseResult)>,
+    root: &Path,
+    language: &str,
+) -> (FuncIndex, ClassIndex, Vec<FileIR>, Vec<String>) {
+    // P1: Canonicalize root for consistent path operations (parity-fix-plan.yaml)
+    let canonical_root = root.canonicalize().ok();
 
     // Build indices from parallel results (single-threaded merge)
     // Per M1.9: Build indices completely before resolution phase
@@ -691,8 +765,44 @@ pub fn build_project_call_graph_v2(
 
     // Step 4: Build function and class indices in parallel (Phase 14c)
     // Per M1.9: Build indices completely before resolution phase
+    //
+    // search-callgraph-scope-v1 (TRDD-YH1U942P): a focused build over MORE files than
+    // `max_files` stops parsing once it knows the graph will be skipped (a selection
+    // never has more files than the scan, so a smaller project cannot be skipped).
+    let early = config
+        .focus
+        .as_ref()
+        .filter(|focus| scanned_files.len() > focus.max_files)
+        .and_then(super::focus::EarlySkip::new);
+    let parsed: Vec<(PathBuf, FileParseResult)> = match &early {
+        Some(early) => {
+            match parse_files_until_cap(&scanned_files, &config.language, early) {
+                Ok(parsed) => parsed,
+                Err(warnings) => {
+                    // TRDD-O66FM8TN: the files that could not be read ride on the IR, as
+                    // after a full parse. A lower bound for the count, not the exact
+                    // number: the parse stopped at the cap.
+                    let scanned = scanned_files.len() - warnings.len();
+                    ir.warnings = warnings;
+                    ir.warnings.push(format!(
+                        "{}{} or more files need call resolution (of {} scanned), more than the {} \
+                         allowed (TLDR_CALLGRAPH_MAX_FILES); callers and callees are not shown",
+                        super::types::FOCUS_SKIP_PREFIX,
+                        early.max_files + 1,
+                        scanned,
+                        early.max_files
+                    ));
+                    return Ok(ir);
+                }
+            }
+        }
+        None => scanned_files
+            .par_iter()
+            .map(|scanned| parse_scanned(scanned, &config.language))
+            .collect(),
+    };
     let (_func_index, _class_index, file_irs, skipped) =
-        build_indices_parallel(&scanned_files, root, &config.language, &config);
+        assemble_indices(parsed, root, &config.language);
     // TRDD-O66FM8TN: the skipped files are not in `ir.files`; this is the
     // only record of them, so it rides on the IR to whatever renders it.
     ir.warnings = skipped;
@@ -701,6 +811,29 @@ pub fn build_project_call_graph_v2(
     for file_ir in file_irs {
         ir.add_file(file_ir);
     }
+
+    // search-callgraph-scope-v1 (TRDD-YH1U942P): choose the files Step 10 resolves
+    // NOW, before the indices and the module index (Steps 6-9) are built. The
+    // choice reads only `ir.files`, so a build that will be skipped for too many
+    // files no longer pays for work whose result it throws away. `needed` is the
+    // exact count here.
+    let selection = match &config.focus {
+        Some(focus) => match super::focus::select_step10_files(&ir.files, focus) {
+            super::focus::FocusSelection::TooMany(needed) => {
+                ir.warnings.push(format!(
+                    "{}{} files need call resolution (of {} scanned), more than the {} allowed \
+                     (TLDR_CALLGRAPH_MAX_FILES); callers and callees are not shown",
+                    super::types::FOCUS_SKIP_PREFIX,
+                    needed,
+                    ir.files.len(),
+                    focus.max_files
+                ));
+                return Ok(ir);
+            }
+            other => Some(other),
+        },
+        None => None,
+    };
 
     // Step 6: Build the indices within CallGraphIR
     // This populates func_index and class_index within the IR itself
@@ -974,23 +1107,9 @@ pub fn build_project_call_graph_v2(
     // (alias slots are first-writer-wins, Go interface dispatch reads the whole
     // class index), so this narrows ONLY the loop below. The kept files stay in
     // the sorted order, so the resolution sequence is the same one a full build
-    // would use for them.
-    if let Some(focus) = &config.focus {
-        match super::focus::select_step10_files(&ir.files, focus) {
-            super::focus::FocusSelection::All => {}
-            super::focus::FocusSelection::Files(selected) => file_paths = selected,
-            super::focus::FocusSelection::TooMany(needed) => {
-                ir.warnings.push(format!(
-                    "{}{} files need call resolution (of {} scanned), more than the {} allowed \
-                     (TLDR_CALLGRAPH_MAX_FILES); callers and callees are not shown",
-                    super::types::FOCUS_SKIP_PREFIX,
-                    needed,
-                    file_paths.len(),
-                    focus.max_files
-                ));
-                return Ok(ir);
-            }
-        }
+    // would use for them. The selection itself was made right after Step 5.
+    if let Some(super::focus::FocusSelection::Files(selected)) = selection {
+        file_paths = selected;
     }
 
     // TRDD-30GUQQ9K: the receiver-type pass (`apply_type_resolution`) only
