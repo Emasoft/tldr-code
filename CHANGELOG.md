@@ -4,6 +4,13 @@
 
 ### Added
 
+- **`tldr calls` warnings of a daemon cache hit are spelled as a cold run spells them** (daemon-calls-warning-v1,
+  TRDD-WHGNOJ7M, `crates/tldr-cli/src/commands/calls.rs`, `crates/tldr-cli/tests/daemon_calls_warning_v1.rs`).
+  The `Skipped <path>: <reason>` lines of a hit named the file under the canonical root the warm walked
+  (`/private/var/.../bad.py` on macOS, the absolute path for a `.` run); they are now spelled under the path
+  as typed, like a cold run and like structure (daemon-hit-flags-v1). This resolves the "Not changed: `calls`
+  warnings" note of daemon-hit-flags-v1 below. 1 test (JSON and text, typed and `.` paths), red before the
+  fix on a byte comparison.
 - **`tldr structure -f text` is served from a warmed daemon again** (daemon-structure-text-v1, TRDD-ZBAZ6LMM,
   `crates/tldr-cli/src/commands/{structure,daemon/daemon}.rs`,
   `crates/tldr-cli/tests/daemon_structure_text_v1.rs`). The cached structure now carries the per-file

@@ -13,7 +13,9 @@ use tldr_core::callgraph::cross_file_types::CallType;
 use tldr_core::callgraph::{build_project_call_graph_v2, BuildConfig};
 use tldr_core::Language;
 
-use crate::commands::daemon_router::{params_with_path_lang, try_daemon_route};
+use crate::commands::daemon_router::{
+    params_with_path_lang, respell_skipped_warning, try_daemon_route,
+};
 use crate::output::{format_calls_dot, DotCallEdge, OutputFormat, OutputWriter};
 
 /// Build and display cross-file call graph
@@ -241,6 +243,14 @@ impl CallsArgs {
             // detected). Print what the cold run prints.
             output.root = self.path.clone();
             output.language = detected_language;
+            // TRDD-WHGNOJ7M: the walk that filled the slot joined the canonical root, so a
+            // `Skipped <path>: <reason>` warning names the file under it; a cold run names it
+            // under the path as typed (`./bad.py`, `/var/...` rather than `/private/var/...`).
+            if let Ok(canonical) = self.path.canonicalize() {
+                for warning in &mut output.warnings {
+                    *warning = respell_skipped_warning(warning, &canonical, &self.path);
+                }
+            }
             // Output based on format
             if writer.is_text() {
                 let mut text = String::new();
