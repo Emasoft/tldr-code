@@ -4,7 +4,7 @@ title: slice and reaching-defs still print a different order between runs
 column: todo
 status: tasked
 created: 2026-12-07T15:35:49+0100
-updated: 2026-12-08T22:27:44+0100
+updated: 2026-12-08T23:22:20+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -31,3 +31,7 @@ From the locator report reports/H5A8IN11/20261208_212234+0100-bugcards-locate.md
 Upgrade after my own reads (V): build_reaching_defs_report_with_params (reaching.rs 622-780) uses build_def_use_chains output directly with no sort, and fills blocks[].in_set and out from def_ids_to_definitions, which iterates a HashSet with no sort; dfg/extractor.rs finalize loops over the HashMap defs_by_var to push the edges. Still unread: pdg/slice.rs 159-282 first hand, the CLI slice and reaching_defs run bodies. Sorting dfg.edges changes every consumer of that field, so run tldr references and impact on DfgInfo.edges before choosing the fix site. The run-to-run effect has not been run.
 Blast radius of sorting DfgInfo.edges (tldr references DfgInfo, V): 127 references, the shown 20 are bugbot l2 (context, daemon_client, ir), the archived dfg command, daemon.rs, output.rs format_dfg_text and tldr-core dataflow/abstract_interp.rs; the rest were not listed. A test cannot pin the present edge order, since it varies per process, so sorting at the source (finalize, by def_line, use_line, var, then ref columns) can only make output stable. Chosen fix site, to be confirmed by the worker: sort in finalize and sort the reaching-defs def_use_chains and the def_ids_to_definitions output by a total key; keep get_slice_rich's stable sort. Acceptance test: run the command twice in separate processes and compare bytes, for slice and reaching-defs on the dataflow fixture.
 First-hand read of pdg/slice.rs get_slice_rich 159-282 (V): edges are collected in pdg.edges order; the node dep_type and dep_label are set by the FIRST edge seen for the target line, inside that loop and before the sort, so they follow pdg.edges order; then edges.sort_by_key((from_line, to_line)) and dedup_by on (from, to, dep_type, label) which removes only ADJACENT duplicates, so two edges on the same line pair with different labels can print in either order. Both are order-dependent without the finalize sort. A local fix is available regardless of the finalize decision: sort by (from_line, to_line, dep_type, label) and pick the dep_label from the sorted edges. The chosen fix site above is PROVISIONAL until the CLI run bodies and the other edges consumers are read; the run-to-run variation itself is still unrun.
+
+## Verification status 2026-12-08
+
+Fix fc82129f is PROVISIONAL: its green runs (new test 4/4, pdg 23, dfg 223, cli_remaining 9, fmt, clippy) were the worker's, on the working tree, loads 18-34, per its reports. A cold clean-copy verify of fc82129f (which also contains 3B555AX7's f00a982a, so it proves HEAD, not f00a982a alone) is dispatched by my session-only cron 2dfd51fe and a worker. Control-label preservation was compared with the old binary on slice 18 only. Residual sources are on TRDD-XJ7S8JUM. The scope extension (compute_block_gen sort) was accepted by me after the fact on the red-to-green diff.
