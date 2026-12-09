@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-09T10:30:01+0100
+updated: 2026-12-09T10:33:58+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -91,3 +91,4 @@ By the worker report reports/H5A8IN11/20261209_042506+0100-gates3.md (read whole
 ## Seam check 2026-12-09
 
 Read-only check of what a loaded host can still prove (INFERRED from searches and two reads, no run): crates/tldr-governor/src/load.rs:443 measure_with(dir, sync_wait, take, wait) takes the load sample and the sleep as closures, so the load reading is injectable in tests; admission.rs:67 external_load(aggregate_busy_cores, tldr_rate) and admission::adjust_duty(ncpu, e, rate, duty) are pure functions of their inputs. gate.rs:689 adjust() calls load::measure (real sampler) and slots::read_totals, so it is NOT injectable at that level: an end-to-end test of the duty back-off needs either a real quiet host or a new seam in adjust (not written). Not checked: which tests already call measure_with, and whether any covers the exit-75 and yield path. The 50 percent per-core cap itself (a real child kept under half of a core) cannot be proven on a host with external load above the ceiling.
+Coverage (read 2026-12-09): admission.rs has unit tests for adjust_duty over E and R: back-off x0.8 with floor 0.1 (E+R above half of ncpu), restore +0.05 capped at 0.5 (E+R at or below 6 of 14), hold between, inclusive thresholds, one pegged core no back-off. So the back-off DECISION is covered; gate::adjust glue and the real sampler are not. Decision 2026-12-09 after advisor: no adjust seam (wiring only, would change gate verdicts nothing). PREDICTION written BEFORE the run: a heavy governed job started at load above 40 ends with final duty below 0.5 and user+sys over wall time at or below that final duty. The half where duty stays at 0.5 needs a quiet host.
