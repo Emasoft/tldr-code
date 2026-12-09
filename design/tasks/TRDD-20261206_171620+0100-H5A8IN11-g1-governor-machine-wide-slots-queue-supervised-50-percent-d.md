@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-08T21:34:20+0100
+updated: 2026-12-09T04:27:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -83,3 +83,7 @@ Light lane: 50 sequential body calls, baseline median 20.3 ms p95 22.3; with 8 h
 Direction 2: one heavy search against a 60 s light stream, heavy exit 0 with duty 0.100, front minus trace wall 270.6 ms (a proxy for queue time, inferred); 7662 light calls, 0 failures, median 14.4 ms p95 20.3. Whether a light slot was held at the moment of admission was not verified.
 Mixed soak aborted itself at t=207 s of 300 (load 40.04 above the 40 line, which the soak's own cargo debug build did not cause past its first 39 s). 181 runs: 146 exit 0, 13 exit 75 (7.2 percent, 13/159 of uncensored), 22 killed by the abort; 18 of those 22 were still queued so the rate is a partial-run figure. Exit-75 by kind: extract 7, structure 4, calls 2. Light body p95 35 ms. Heavy kinds exit-0 p95 43-103 s. Peak governed concurrency 4 heavy and 1 light, a line-order estimate (trace lines carry no timestamps). Cargo-kill path was never exercised.
 Step 7 (CPU ratio on the full tree) NOT RUN, load 39.5. Acceptance boxes stay unticked: the 5-minute mixed soak, the full-lane starvation case, the CPU ratio on the full tree, the strip state and the ungoverned light-lane baseline are all still open. Next gate run needs a host that stays below load 30 for about 20 minutes.
+
+## Quiet-host gates third run (2026-12-09)
+
+By the worker report reports/H5A8IN11/20261209_042506+0100-gates3.md (read whole by main agent), release build of f5f8e430 (incremental, first build killed, strip warnings not checked), host shared, load 11 to 19 during the gates but external_load_cores about 10 > governor ceiling 7. Gate 4 (full heavy lane with light lane answering): NOT CONCLUSIVE, the heavy lane never filled (1 held, 7 queued in all 6 status samples, max 2 heavy) because the governor yields to external load; the 50 loaded body calls had median 19.3 ms and p95 25.5 ms against baseline 16.0 and 19.5, 0 failures, but at 1 heavy job running. Gate 5 (mixed soak 300 s): NOT CONCLUSIVE, ran 240 s (the script ends when its clients finish), no abort, 0 s above load 40 by sampled estimate, but 13 of 144 runs exited 75 (9.0 percent, 90 s queue timeouts, 7.2 percent in the earlier run), max 3 heavy of 5. CPU per thread on the full tree: PASS at the measurement resolution, max duty 0.500, max ratio 0.509 against 0.55 (30 of 30 exit 0, duty quantized to 0.1 steps so up to about 0.55). Trace order is an estimate. A PASS means this run on a shared host. Not shown: all cores under 50 percent machine-wide, a full heavy lane, the 20 ms light-lane contract (no ungoverned baseline). The exit-75 rate under 24 clients is a signal for the queue design, not judged. target-shared removed.
