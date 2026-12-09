@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-09T02:02:48+0100
+updated: 2026-12-09T02:14:08+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -36,3 +36,4 @@ RESULT of the worker (report reports/EVR9DZBA/20261209_002630+0100-fix.md, read 
 By the worker report reports/verify-evr9/20261209_014603+0100-wide-verify.md (read whole by main agent): tldr-core lib 5323 ok, tldr-cli lib 1587 ok, cpp_export_macro_class_v2 11 ok, fmt clean, clippy clean. exhaustive_matrix: 29 HANG 30s at load 70-90, all pass on rerun at load 27-33. 18 name-filtered tldr-cli files: one governor busy failure in structure_max_depth_v1, same failure on base fc82129f. Not covered: the full tldr-cli test set, only the name-filtered files. Worker did not read its outputs whole (slip, listed in report). Single-sample load gates, so not quiet-host evidence. Card stays open: D1 recovery limits and the two new pub items in tldr-core (extract_base_class_clause, is_variable_type_specifier) still undecided; D2 remainder is on IR5UHAFK.
 Decision on the two new pub items: extract_base_class_clause stays pub (tldr-cli interface.rs calls it across crates); is_variable_type_specifier made pub(crate) in 30c47dd6 (only tldr-core uses it); cargo check --all-targets on tldr-core and tldr-cli exit 0. Note: commit bc15fdb0 subject says no regression found; read it as no failure found in the filtered runs. Open: D1 recovery limits, one full exhaustive_matrix rerun at low load.
 Full exhaustive_matrix rerun at HEAD 14e7211d, working tree not archive, gate one sample 33.96, load reached about 80 during the run: 668 passed, 9 failed, all HANG 30s (resources x lua/python/typescript/rust/cpp, search x lua/python/rust, secure x elixir), different set from the first run. By pattern a load flake, but the file has not been seen green as a whole: that needs a quiet-host run. Output reports_dev/verify-evr9/matrix-full.txt. target-shared removed.
+Correction: the first full rerun had 9 failures but 8 HANG lines and 8 panics at exhaustive_matrix.rs:231; test_resources_on_rust failure cause not read. Second full rerun (HEAD, --test-threads 4, start gate one sample 29.8, load fell to 18 by the end): 671 passed, 6 failed, all diagnostics x csharp/kotlin/lua/luau/ocaml/python, all HANG 30s. The 18 diagnostics_on tests rerun alone at load 16 to 18: 18 passed in 10.6s. By these runs the hangs follow load and differ per run; no run of the whole file has been green and no run on base fc82129f of these names exists, so load is the likely cause, not proven. Outputs reports_dev/verify-evr9/matrix-full2.txt, matrix-diag.txt. target-shared removed.
