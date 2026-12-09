@@ -147,9 +147,15 @@ fn find_importers_impl(
     // the whole `parse`, so pool-based parsing would serialize every
     // worker.
     let per_file: Vec<TldrResult<Option<ImporterInfo>>> = if files.len() > PARALLEL_MIN_FILES {
+        // TRDD-8C9BR81A: rayon workers do not inherit the request walk scope
+        // (see `walker::WalkScope`), and the `ts_alias` package walk runs in
+        // them; enter the caller scope per item so a folder it cannot open is
+        // named in this request (daemon, MCP), not dropped.
+        let scope = crate::walker::WalkScope::current();
         files
             .par_iter()
             .map(|(file_path, file_lang)| {
+                let _scope = scope.as_ref().map(crate::walker::WalkScope::enter);
                 find_import_in_file(file_path, module, *file_lang, file_target)
             })
             .collect()
@@ -289,7 +295,8 @@ fn rust_bin_files(root: &Path) -> Vec<PathBuf> {
     let mut pending = vec![root.to_path_buf()];
     while let Some(dir) = pending.pop() {
         let in_src = dir.file_name().is_some_and(|name| name == "src");
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+        // TRDD-8C9BR81A: an unreadable folder is recorded, not skipped in silence.
+        let Some(entries) = crate::walker::read_dir_or_record(&dir) else {
             continue;
         };
         let mut entries: Vec<_> = entries.flatten().collect();
@@ -314,7 +321,9 @@ fn rust_bin_files(root: &Path) -> Vec<PathBuf> {
 }
 
 fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // TRDD-8C9BR81A: name an unreadable folder in the walk record instead of
+    // dropping it, so the importer list is not silently short.
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
         return;
     };
     let mut entries: Vec<_> = entries.flatten().collect();
@@ -1075,6 +1084,101 @@ fn find_import_line(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TRDD-8C9BR81A: a folder set to mode 000 for a test, put back to 755 on
+    /// drop (also on a panic) so the temp dir can be removed.
+    #[cfg(unix)]
+    struct Locked8c9(PathBuf);
+
+    #[cfg(unix)]
+    impl Locked8c9 {
+        fn new(dir: PathBuf) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let locked = Locked8c9(dir);
+            assert!(
+                std::fs::read_dir(&locked.0).is_err(),
+                "mode 000 did not make the folder unreadable (running as root?)"
+            );
+            locked
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked8c9 {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    #[cfg(unix)]
+    fn names_8c9(issues: &[crate::walker::WalkIssue], name: &str) -> bool {
+        issues
+            .iter()
+            .any(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with(name)))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_rust_bin_files_names_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let _locked = Locked8c9::new(tmp.path().join("locked"));
+        let scope = crate::walker::WalkScope::new();
+        {
+            let _guard = scope.enter();
+            rust_bin_files(tmp.path());
+        }
+        assert!(names_8c9(&scope.take(), "locked"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_collect_rs_files_names_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let bin = tmp.path().join("bin");
+        std::fs::create_dir(&bin).unwrap();
+        let _locked = Locked8c9::new(bin.join("locked"));
+        let scope = crate::walker::WalkScope::new();
+        let mut out = Vec::new();
+        {
+            let _guard = scope.enter();
+            collect_rs_files(&bin, &mut out);
+        }
+        assert!(names_8c9(&scope.take(), "locked"));
+    }
+
+    /// The package walk of `ts_alias` runs inside the rayon fan-out of
+    /// `find_importers_impl` (more than PARALLEL_MIN_FILES files), so the
+    /// request scope must reach the workers. `.locked` is hidden: the main
+    /// tree walk skips it, only the package walk reads it.
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_ts_package_walk_names_the_folder_from_workers() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join("lib.ts"), "export const x = 1;\n").unwrap();
+        for i in 0..(PARALLEL_MIN_FILES + 2) {
+            std::fs::write(
+                tmp.path().join(format!("a{i}.ts")),
+                "import { x } from \"somepkg\";\n",
+            )
+            .unwrap();
+        }
+        let _locked = Locked8c9::new(tmp.path().join(".locked"));
+        let scope = crate::walker::WalkScope::new();
+        {
+            let _guard = scope.enter();
+            find_importers_of_file(
+                tmp.path(),
+                &tmp.path().join("lib.ts"),
+                "lib",
+                Language::TypeScript,
+            )
+            .unwrap();
+        }
+        assert!(names_8c9(&scope.take(), ".locked"));
+    }
 
     #[test]
     fn test_module_matches_python() {

@@ -127,7 +127,8 @@ pub struct WalkIssue {
 }
 
 impl WalkIssue {
-    fn from_ignore(err: &ignore::Error) -> Self {
+    /// pub(crate) for the raw `ignore` walks outside this module (TRDD-8C9BR81A).
+    pub(crate) fn from_ignore(err: &ignore::Error) -> Self {
         // Peel the path/depth wrappers so the detail is the OS error alone.
         let mut path = None;
         let mut inner = err;

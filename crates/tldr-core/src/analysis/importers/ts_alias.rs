@@ -244,7 +244,9 @@ impl TsResolver {
             let mut out: HashMap<String, Vec<Package>> = HashMap::new();
             let mut pending = vec![self.root.clone()];
             while let Some(dir) = pending.pop() {
-                let Ok(entries) = std::fs::read_dir(&dir) else {
+                // TRDD-8C9BR81A: an unreadable folder (a package hidden in it) is
+                // named in the walk record, not skipped in silence.
+                let Some(entries) = crate::walker::read_dir_or_record(&dir) else {
                     continue;
                 };
                 let mut entries: Vec<_> = entries.flatten().collect();

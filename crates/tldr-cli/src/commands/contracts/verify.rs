@@ -336,7 +336,9 @@ fn find_test_dirs(project_path: &Path) -> Vec<PathBuf> {
         if !parent.is_dir() {
             continue;
         }
-        if let Ok(entries) = std::fs::read_dir(parent) {
+        // TRDD-8C9BR81A: an unreadable `src/` or `Src/` is named in the walk
+        // record (a test folder under it would be missed), not skipped in silence.
+        if let Some(entries) = tldr_core::walker::read_dir_or_record(parent) {
             for entry in entries.filter_map(|e| e.ok()) {
                 let path = entry.path();
                 if !path.is_dir() {
@@ -358,7 +360,8 @@ fn find_test_dirs(project_path: &Path) -> Vec<PathBuf> {
     }
 
     // Check for test_*.py files in the project root (legacy pytest layout).
-    if let Ok(entries) = std::fs::read_dir(project_path) {
+    // TRDD-8C9BR81A: an unreadable root is named in the walk record, not skipped in silence.
+    if let Some(entries) = tldr_core::walker::read_dir_or_record(project_path) {
         for entry in entries.filter_map(|e| e.ok()) {
             let path = entry.path();
             if path.is_file() {
@@ -733,6 +736,38 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::TempDir;
+
+    /// TRDD-8C9BR81A: an unreadable `src/` is named, not skipped in silence.
+    /// It is set to mode 000 and put back to 755 on drop (also on a panic).
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_find_test_dirs_names_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+        let temp = TempDir::new().unwrap();
+        let src = temp.path().join("src");
+        fs::create_dir(&src).unwrap();
+        fs::set_permissions(&src, fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(src.clone());
+        assert!(
+            fs::read_dir(&src).is_err(),
+            "mode 000 did not make the folder unreadable (running as root?)"
+        );
+        let scope = tldr_core::walker::WalkScope::new();
+        {
+            let _guard = scope.enter();
+            find_test_dirs(temp.path());
+        }
+        assert!(scope
+            .take()
+            .iter()
+            .any(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with("src"))));
+    }
 
     const PYTHON_WITH_CONTRACTS: &str = r#"
 def constrained(x):

@@ -402,9 +402,10 @@ impl Language {
         // Read up to a bounded number of entries to keep this cheap on
         // pathological directories. The decision only needs *one* positive
         // C++ sibling, so we early-return on the first hit.
-        let read_dir = match std::fs::read_dir(parent) {
-            Ok(rd) => rd,
-            Err(_) => return Self::from_path(path),
+        // TRDD-8C9BR81A: a folder that cannot be listed is named in the walk
+        // record before the C fallback, so the guess is not silently made blind.
+        let Some(read_dir) = crate::walker::read_dir_or_record(parent) else {
+            return Self::from_path(path);
         };
 
         const CPP_SIBLING_EXTS: &[&str] = &["cpp", "cc", "cxx", "c++", "hpp", "hh", "hxx", "h++"];
@@ -1066,7 +1067,8 @@ impl ManifestKind {
 /// (case-insensitive, without a leading dot). Used by extension-matching
 /// manifests such as `*.csproj`, `*.opam`, `*.rockspec`.
 fn dir_has_file_with_extension(dir: &std::path::Path, ext: &str) -> bool {
-    let Ok(entries) = std::fs::read_dir(dir) else {
+    // TRDD-8C9BR81A: an unreadable folder is named in the walk record, not read as "no such file".
+    let Some(entries) = crate::walker::read_dir_or_record(dir) else {
         return false;
     };
     let target = ext.to_ascii_lowercase();
@@ -1156,7 +1158,9 @@ fn c_vs_cpp_tie_break(root: &std::path::Path) -> Language {
 /// buried in `node_modules` / `target` can't mask the real project.
 fn collect_child_dirs(parent: &std::path::Path) -> Vec<std::path::PathBuf> {
     let mut out = Vec::new();
-    let Ok(entries) = std::fs::read_dir(parent) else {
+    // TRDD-8C9BR81A: an unreadable folder is named in the walk record, so the
+    // language guess is not made on a listing that silently missed it.
+    let Some(entries) = crate::walker::read_dir_or_record(parent) else {
         return out;
     };
     for entry in entries.flatten() {
@@ -3817,6 +3821,81 @@ pub struct VulnSummary {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// TRDD-8C9BR81A: a folder set to mode 000 for a test, put back to 755 on
+    /// drop (also on a panic) so the temp dir can be removed.
+    #[cfg(unix)]
+    struct Locked8c9(PathBuf);
+
+    #[cfg(unix)]
+    impl Locked8c9 {
+        fn new(dir: PathBuf) -> Self {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+            let locked = Locked8c9(dir);
+            assert!(
+                std::fs::read_dir(&locked.0).is_err(),
+                "mode 000 did not make the folder unreadable (running as root?)"
+            );
+            locked
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for Locked8c9 {
+        fn drop(&mut self) {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&self.0, std::fs::Permissions::from_mode(0o755));
+        }
+    }
+
+    /// Run `f` in a fresh walk scope; true when it recorded a folder named `name`.
+    #[cfg(unix)]
+    fn records_8c9(name: &str, f: impl FnOnce()) -> bool {
+        let scope = crate::walker::WalkScope::new();
+        {
+            let _guard = scope.enter();
+            f();
+        }
+        scope
+            .take()
+            .iter()
+            .any(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with(name)))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_from_path_with_siblings_names_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        let _locked = Locked8c9::new(locked.clone());
+        assert!(records_8c9("locked", || {
+            let _ = Language::from_path_with_siblings(&locked.join("x.h"));
+        }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_dir_has_file_with_extension_names_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        let _locked = Locked8c9::new(locked.clone());
+        assert!(records_8c9("locked", || {
+            let _ = dir_has_file_with_extension(&locked, "csproj");
+        }));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_collect_child_dirs_names_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let locked = tmp.path().join("locked");
+        let _locked = Locked8c9::new(locked.clone());
+        assert!(records_8c9("locked", || {
+            let _ = collect_child_dirs(&locked);
+        }));
+    }
 
     #[test]
     fn test_language_from_extension() {

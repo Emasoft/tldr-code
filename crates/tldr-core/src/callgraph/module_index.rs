@@ -236,7 +236,17 @@ impl ModuleIndex {
         // First pass: collect all relevant files
         let mut files: Vec<PathBuf> = Vec::new();
 
-        for entry in walker.flatten() {
+        for entry in walker {
+            // TRDD-8C9BR81A: a folder the walk could not open is named in the
+            // walk record (the module index misses its files), not dropped by
+            // `flatten()` in silence.
+            let entry = match entry {
+                Ok(entry) => entry,
+                Err(err) => {
+                    crate::walker::record_walk_issue(crate::walker::WalkIssue::from_ignore(&err));
+                    continue;
+                }
+            };
             let path = entry.path();
 
             // Skip if not a file
@@ -1873,6 +1883,39 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
+
+    /// TRDD-8C9BR81A: the index walk names a folder it could not open. The
+    /// folder is set to mode 000 and put back to 755 on drop (also on a panic).
+    #[cfg(unix)]
+    #[test]
+    fn unreadable_8c9_index_walk_names_the_folder() {
+        use std::os::unix::fs::PermissionsExt;
+        struct Restore(PathBuf);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+            }
+        }
+        let tmp = tempdir().unwrap();
+        fs::write(tmp.path().join("main.py"), "x = 1\n").unwrap();
+        let locked = tmp.path().join("locked");
+        fs::create_dir(&locked).unwrap();
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        let _restore = Restore(locked.clone());
+        assert!(
+            fs::read_dir(&locked).is_err(),
+            "mode 000 did not make the folder unreadable (running as root?)"
+        );
+        let scope = crate::walker::WalkScope::new();
+        {
+            let _guard = scope.enter();
+            ModuleIndex::build_with_workspace_roots(tmp.path(), "python", true, &[]).unwrap();
+        }
+        assert!(scope
+            .take()
+            .iter()
+            .any(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with("locked"))));
+    }
 
     // =============================================================================
     // build() tests
