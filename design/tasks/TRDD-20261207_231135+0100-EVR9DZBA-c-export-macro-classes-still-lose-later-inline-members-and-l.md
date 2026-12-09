@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-09T00:35:23+0100
+updated: 2026-12-09T01:46:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -30,3 +30,7 @@ Left open by TRDD-Y5QF9M88 (e74b55ff). (1) In class API Widget : public Base { p
 
 Locator report reports/EVR9DZBA/20261208_234833+0100-locate.md (PARTIAL: the tree-sitter node shapes for D1 and D5 were never dumped, every shape claim is inferred). One sonnet worker was dispatched on 2026-12-09 00:00 (1-minute load 31.6, gate 35 in its brief, which is a deliberate loosening of the earlier 30; a pass is not quiet-host evidence) with the brief design_dev/EVR9DZBA-fix-brief.md (gitignored scratch): order D5, D3, D2, D1, D4, each with its OWN red test before the fix, because e74b55ff's two unit tests had no red run. D5 first step: record today's forward-declaration output before editing. D1: dump the real node shape first and stop with a report if it does not match the guess (later members as top-level function_definition with current_class None). The probable D2 cause (macro-class member not inside a class in the tree) is inferred. No retry trigger exists: a NOT RUN needs a manual redispatch. Fix diffs are read against the red outputs and verified on a clean copy before any commit; defects not done are named as such.
 RESULT of the worker (report reports/EVR9DZBA/20261209_002630+0100-fix.md, read whole by me), commit 3253d7da, PROVISIONAL: D5 done, D3 done, D1 done for the card shape only (contiguous function_definition siblings closed by an ERROR starting with }), D4 tests only (they do not reach the misparse gate), D2 PARTIAL, remainder moved to TRDD-IR5UHAFK. Red before the fix: 5 of 11 core and 5 of 11 cli tests failed. Green: filtered runs only (core 260 and 36, cpp_export_macro_class_v2 11, interface lib 32, fmt and clippy exit 0), at loads up to 68; the worker also broke the 35 gate three times (31 to 68). The WIDER tldr-cli suites were not run, and two items widen the public API of tldr-core (inheritance::cpp::extract_base_class_clause and is_variable_type_specifier are now pub). The card stays open until a clean-copy verify of the wider suites passes and the D1 recovery limits (field, declaration or access label among the later members, namespace case) are decided.
+
+## Wide verify of 3253d7da (2026-12-09)
+
+By the worker report reports/verify-evr9/20261209_014603+0100-wide-verify.md (read whole by main agent): tldr-core lib 5323 ok, tldr-cli lib 1587 ok, cpp_export_macro_class_v2 11 ok, fmt clean, clippy clean. exhaustive_matrix: 29 HANG 30s at load 70-90, all pass on rerun at load 27-33. 18 name-filtered tldr-cli files: one governor busy failure in structure_max_depth_v1, same failure on base fc82129f. Not covered: the full tldr-cli test set, only the name-filtered files. Worker did not read its outputs whole (slip, listed in report). Single-sample load gates, so not quiet-host evidence. Card stays open: D1 recovery limits and the two new pub items in tldr-core (extract_base_class_clause, is_variable_type_specifier) still undecided; D2 remainder is on IR5UHAFK.
