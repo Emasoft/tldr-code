@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-09T01:46:47+0100
+updated: 2026-12-09T01:51:22+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -34,3 +34,4 @@ RESULT of the worker (report reports/EVR9DZBA/20261209_002630+0100-fix.md, read 
 ## Wide verify of 3253d7da (2026-12-09)
 
 By the worker report reports/verify-evr9/20261209_014603+0100-wide-verify.md (read whole by main agent): tldr-core lib 5323 ok, tldr-cli lib 1587 ok, cpp_export_macro_class_v2 11 ok, fmt clean, clippy clean. exhaustive_matrix: 29 HANG 30s at load 70-90, all pass on rerun at load 27-33. 18 name-filtered tldr-cli files: one governor busy failure in structure_max_depth_v1, same failure on base fc82129f. Not covered: the full tldr-cli test set, only the name-filtered files. Worker did not read its outputs whole (slip, listed in report). Single-sample load gates, so not quiet-host evidence. Card stays open: D1 recovery limits and the two new pub items in tldr-core (extract_base_class_clause, is_variable_type_specifier) still undecided; D2 remainder is on IR5UHAFK.
+Decision on the two new pub items: extract_base_class_clause stays pub (tldr-cli interface.rs calls it across crates); is_variable_type_specifier made pub(crate) in 30c47dd6 (only tldr-core uses it); cargo check --all-targets on tldr-core and tldr-cli exit 0. Note: commit bc15fdb0 subject says no regression found; read it as no failure found in the filtered runs. Open: D1 recovery limits, one full exhaustive_matrix rerun at low load.
