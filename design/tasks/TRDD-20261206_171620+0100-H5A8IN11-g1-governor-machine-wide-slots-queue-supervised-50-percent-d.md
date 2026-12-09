@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-09T04:27:01+0100
+updated: 2026-12-09T10:30:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -87,3 +87,7 @@ Step 7 (CPU ratio on the full tree) NOT RUN, load 39.5. Acceptance boxes stay un
 ## Quiet-host gates third run (2026-12-09)
 
 By the worker report reports/H5A8IN11/20261209_042506+0100-gates3.md (read whole by main agent), release build of f5f8e430 (incremental, first build killed, strip warnings not checked), host shared, load 11 to 19 during the gates but external_load_cores about 10 > governor ceiling 7. Gate 4 (full heavy lane with light lane answering): NOT CONCLUSIVE, the heavy lane never filled (1 held, 7 queued in all 6 status samples, max 2 heavy) because the governor yields to external load; the 50 loaded body calls had median 19.3 ms and p95 25.5 ms against baseline 16.0 and 19.5, 0 failures, but at 1 heavy job running. Gate 5 (mixed soak 300 s): NOT CONCLUSIVE, ran 240 s (the script ends when its clients finish), no abort, 0 s above load 40 by sampled estimate, but 13 of 144 runs exited 75 (9.0 percent, 90 s queue timeouts, 7.2 percent in the earlier run), max 3 heavy of 5. CPU per thread on the full tree: PASS at the measurement resolution, max duty 0.500, max ratio 0.509 against 0.55 (30 of 30 exit 0, duty quantized to 0.1 steps so up to about 0.55). Trace order is an estimate. A PASS means this run on a shared host. Not shown: all cores under 50 percent machine-wide, a full heavy lane, the 20 ms light-lane contract (no ungoverned baseline). The exit-75 rate under 24 clients is a signal for the queue design, not judged. target-shared removed.
+
+## Seam check 2026-12-09
+
+Read-only check of what a loaded host can still prove (INFERRED from searches and two reads, no run): crates/tldr-governor/src/load.rs:443 measure_with(dir, sync_wait, take, wait) takes the load sample and the sleep as closures, so the load reading is injectable in tests; admission.rs:67 external_load(aggregate_busy_cores, tldr_rate) and admission::adjust_duty(ncpu, e, rate, duty) are pure functions of their inputs. gate.rs:689 adjust() calls load::measure (real sampler) and slots::read_totals, so it is NOT injectable at that level: an end-to-end test of the duty back-off needs either a real quiet host or a new seam in adjust (not written). Not checked: which tests already call measure_with, and whether any covers the exit-75 and yield path. The 50 percent per-core cap itself (a real child kept under half of a core) cannot be proven on a host with external load above the ceiling.
