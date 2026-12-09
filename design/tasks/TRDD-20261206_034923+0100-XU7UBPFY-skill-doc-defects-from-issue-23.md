@@ -4,7 +4,7 @@ title: Skill doc defects from issue 23
 column: todo
 status: tasked
 created: 2026-12-06T03:49:23+0100
-updated: 2026-12-08T21:00:05+0100
+updated: 2026-12-09T11:35:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -35,3 +35,4 @@ Items 1, 4, 11 and 14 remain. The folder diff text in docs/commands/tools.md mus
 
 - Re-check on a debug build of dbce356c (worker report reports/xu7/20261208_002850+0100-issue23-items.md, local only): items 1-13 behave as the skill text says, by that report; fixtures sat inside the repo git tree, so the large-repo and no-marker traps of items 1 and 4 were not reproduced. Item 14 (PATH does not narrow a whatbreaks file target) is an owner decision; SKILL.md now says so (83537f1f). Correction to 83537f1f's message: the old fastedit example line was a bare #... marker followed by an explanatory trailing comment, not an 'existing code' placeholder; the trailing comment was removed.
 Worker found the folder-diff text already present in docs/commands/tools.md (227-236), saying the remaining files are counted but not listed where the card says skipped; a judgment call, not confirmed by me. Items 1, 4, 11 and 14 stay open.
+2026-12-09 read check (SKILL.md and references/search.md, by search, text read not run): items 1, 4 and 11 are present in the skill text. Item 1: SKILL.md 49, 66 and 130 give 'tldr definition --symbol X --file <f> --project <dir>', say --symbol needs --file, keep --project small, and name 'tldr references X <path>' as the fallback. Items 4 and 11: SKILL.md 313-327 and search.md 40-46, 75-79, 122-150 say a --regex on a directory without --lang searches every language present (so the old one-language trap is gone for --regex; BM25 and --hybrid still use one), give the -k default 10, the truncated flag and 'Raise --top-k', and say -k 0 means no limit (the old issue text said -k 0 returns nothing: this text follows the current code, which was not re-run for item 4 here). Item 14 stays the owner decision. Not verified here: that every sentence matches the debug binary; the 2026-12-08 worker report covers items 1-13 on dbce356c.
