@@ -1,0 +1,38 @@
+colony: ~/Code/tldr-code/reports/colony/DELEGATION.md
+  units:       19
+  verified:    18
+  done:        0
+  pending:     1
+  evidence:    present
+  artifacts:   34 cited, PROBLEMS
+  missing artifacts:
+    - origin/main..HEAD
+    - ~/Library/Caches/tldr/daemon-registry.json
+  older than the ledger artifacts:
+    - /private/tmp/claude-501/-Users-USER-Code-tldr-code/cda8f04d-7255-4e92-aed2-d38fe937cd28/scratchpad/targeted-determinism.txt
+    - /private/tmp/claude-501/-Users-USER-Code-tldr-code/fce9c7ba-22f2-48dc-ba76-422e8fec50d1/scratchpad/test-all.txt
+  re-ran:      17 acceptance command(s), all passed
+    - #1 $ bash ~/Code/tldr-code/reports/colony/accept.sh 1 -> exit 0
+    - #2 $ bash ~/Code/tldr-code/reports/colony/accept.sh 2 -> exit 0
+    - #3 $ bash ~/Code/tldr-code/reports/colony/accept.sh 3 -> exit 0
+    - #4 $ bash ~/Code/tldr-code/reports/colony/accept.sh 4 -> exit 0
+    - #5 $ bash ~/Code/tldr-code/reports/colony/accept.sh 5 -> exit 0
+    - #6 $ bash ~/Code/tldr-code/reports/colony/accept.sh 6 -> exit 0
+    - #7 $ bash ~/Code/tldr-code/reports/colony/accept.sh 7 -> exit 0
+    - #8 $ bash ~/Code/tldr-code/reports/colony/accept.sh 8 -> exit 0
+    - #9 $ bash ~/Code/tldr-code/reports/colony/accept.sh 9 -> exit 0
+    - #10 $ bash ~/Code/tldr-code/reports/colony/accept.sh 10 -> exit 0
+    - #11 $ bash ~/Code/tldr-code/reports/colony/accept.sh 11 -> exit 0
+    - #12 $ bash ~/Code/tldr-code/reports/colony/accept.sh 12 -> exit 0
+    - #15 $ /usr/bin/grep -c 'test fixture missing: /tmp/repos' /private/tmp/claude-501/-Users-USER-Code-tldr-code/cda8f04d-7255-4e92-aed2-d38fe937cd28/scratchpad/targeted-cli.txt -> exit 0
+    - #16 $ bash ~/Code/tldr-code/reports/colony/accept.sh 16 -> exit 0
+    - #18 $ bash ~/Code/tldr-code/reports/colony/accept.sh 18 -> exit 0
+    - #19 $ bash ~/Code/tldr-code/reports/colony/accept.sh 19 -> exit 0
+    - #17 $ bash ~/Code/tldr-code/reports/colony/accept.sh 17 -> exit 0
+  ACCEPTANCE DID NOT REPRODUCE:
+    - #14 $ test -s /private/tmp/claude-501/-Users-USER-Code-tldr-code/cda8f04d-7255-4e92-aed2-d38fe937cd28/scratchpad/head-baseline/pre-existing.txt && test -f /private/tmp/claude-501/-Users-USER-Code-tldr-code/cda8f04d-7255-4e92-aed2-d38fe937cd28/scratchpad/head-baseline/scan-caused.txt -> no-op acceptance — exits 0 by construction, tests nothing
+  unverified rows:
+    - #13 Run 2 (exhaustive `cargo test --workspace`) finishes and every FAILED test it reports is classified [pending]
+  receipt:     STALE — ledger content changed since it was last checked (2026-09-05T19:12:02.460Z)
+  -> ledger INCOMPLETE.
+exit=1

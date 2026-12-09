@@ -1,0 +1,8 @@
+~/Code/tldr-code/crates/tldr-cli/src/commands/patterns/interface.rs:2
+~/Code/tldr-code/crates/tldr-cli/src/commands/patterns/temporal.rs:1
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/difftastic/syntax.rs:1
+~/Code/tldr-code/crates/tldr-core/src/context/builder.rs:1
+~/Code/tldr-code/crates/tldr-core/src/surface/typescript.rs:1
+~/Code/tldr-code/crates/tldr-core/src/surface/javascript.rs:1
+~/Code/tldr-code/crates/tldr-core/src/ssa/memory.rs:1
+~/Code/tldr-code/crates/tldr-core/src/callgraph/module_index.rs:1

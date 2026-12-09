@@ -1,0 +1,6 @@
+crates/tldr-cli/tests/determinism_and_stderr_hygiene_v1.rs
+crates/tldr-core/tests/bench_patterns_security_multilang.rs
+crates/tldr-core/tests/bench_remaining_multilang.rs
+crates/tldr-core/tests/definition_info_test.rs
+crates/tldr-core/tests/git_tests.rs
+crates/tldr-core/tests/types_base_tests.rs

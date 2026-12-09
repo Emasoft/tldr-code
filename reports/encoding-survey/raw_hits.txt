@@ -1,0 +1,32 @@
+~/Code/tldr-code/crates/tldr-core/src/encoding.rs:357:    let file = std::fs::File::open(path)?;
+~/Code/tldr-code/crates/tldr-core/src/encoding.rs:362:    let bytes_read = reader.read(&mut buffer)?;
+~/Code/tldr-code/crates/tldr-core/src/metrics/file_utils.rs:315:    match fs::File::open(path) {
+~/Code/tldr-code/crates/tldr-core/src/metrics/file_utils.rs:318:            match file.read(&mut buffer) {
+~/Code/tldr-code/crates/tldr-core/src/analysis/architecture_tests.rs:403:    let mut file = File::open(path)?;
+~/Code/tldr-code/crates/tldr-core/src/security/vuln.rs:802:                // File::open(path)`) is NOT suppressed here — it survives
+~/Code/tldr-code/crates/tldr-core/src/security/taint.rs:2559:            ("", "File::open"),
+~/Code/tldr-code/crates/tldr-core/src/security/taint.rs:2589:            ("", "File::open"),
+~/Code/tldr-code/crates/tldr-core/src/fix/benchmark_tests.rs:1493:    let source = "fn main() {\n    let f = File::open(\"test.txt\").unwrap();\n}\n";
+~/Code/tldr-code/crates/tldr-core/src/semantic/cache.rs:200:        let file = File::open(path)?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/patterns/resources.rs:1623:                // let f = File::open(...)?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/daemon/salsa.rs:472:        let file = File::open(path)?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/daemon/salsa.rs:530:            .read_to_end(&mut data)
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/types.rs:1638:    /// `let file = File::open(path)?` — `path` is tainted untrusted data
+~/Code/tldr-code/crates/tldr-cli/src/commands/daemon/stats.rs:216:    let file = fs::File::open(stats_path)?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:1197:                "File::open without contextual error mapping makes failures hard to triage"
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:1200:                "File::open(path).with_context(|| format!(\"opening {}\", path.display()))?"
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:1566:        // Built-in Rust rules: RS001 Mutex, RS002 File::open, RS003
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:1570:            "File::open",
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:2607:/// Check for File::open without context propagation.
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:2614:    if line_text.contains("File::open(")
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:2619:        let column = line_text.find("File::open(").unwrap_or(0) as u32;
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:2625:            api_call: "File::open".to_string(),
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:2626:            message: "File::open used without contextual error mapping".to_string(),
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:3138:        let finding = check_file_open_without_context(rule, "lib.rs", 8, "let f = File::open(p)?;");
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/api_check.rs:3145:            "let f = File::open(p).with_context(|| \"open\".to_string())?;",
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/vuln.rs:637:                    // (e.g. `let file = File::open(path)?` — path is
+~/Code/tldr-code/crates/tldr-cli/src/commands/remaining/vuln.rs:638:                    // tainted, File::open is the sink, no propagation).
+~/Code/tldr-code/crates/tldr-cli/src/commands/bugbot/check.rs:3015:    let file = File::open(path)?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/bugbot/check.rs:3035:    let file = File::open(path)?;
+~/Code/tldr-code/crates/tldr-daemon/src/lib.rs:137:                let n = stream.read(&mut buf).await?;
+~/Code/tldr-code/crates/tldr-cli/src/commands/archived/behavioral.rs:59:    "std::fs::read", "std::fs::write", "std::fs::File::open",

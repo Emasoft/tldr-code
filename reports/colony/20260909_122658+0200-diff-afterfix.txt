@@ -1,0 +1,610 @@
+diff --git a/crates/tldr-core/src/analysis/clones/tokenize.rs b/crates/tldr-core/src/analysis/clones/tokenize.rs
+index 07bfda2..4bc98db 100644
+--- a/crates/tldr-core/src/analysis/clones/tokenize.rs
++++ b/crates/tldr-core/src/analysis/clones/tokenize.rs
+@@ -82,15 +82,14 @@ fn extract_tokens_v2(
+                 return;
+             }
+         }
+-        "typescript" | "javascript" => {
+-            if kind == "template_substitution" {
++        "typescript" | "javascript"
++            if kind == "template_substitution" => {
+                 let mut cursor = node.walk();
+                 for child in node.children(&mut cursor) {
+                     extract_tokens_v2(&child, source, language, tokens);
+                 }
+                 return;
+             }
+-        }
+         _ => {}
+     }
+ 
+diff --git a/crates/tldr-core/src/analysis/clones/types.rs b/crates/tldr-core/src/analysis/clones/types.rs
+index a7210be..3e7699e 100644
+--- a/crates/tldr-core/src/analysis/clones/types.rs
++++ b/crates/tldr-core/src/analysis/clones/types.rs
+@@ -1212,16 +1212,15 @@ fn extract_tokens_recursive(
+                 return;
+             }
+         }
+-        "typescript" | "javascript" => {
++        "typescript" | "javascript"
+             // S8-P2-T2: TypeScript template literals - recurse into template_substitution
+-            if kind == "template_substitution" {
++            if kind == "template_substitution" => {
+                 let mut cursor = node.walk();
+                 for child in node.children(&mut cursor) {
+                     extract_tokens_recursive(&child, source, language, tokens);
+                 }
+                 return;
+             }
+-        }
+         _ => {}
+     }
+ 
+diff --git a/crates/tldr-core/src/analysis/references.rs b/crates/tldr-core/src/analysis/references.rs
+index ee7307f..0cbda57 100644
+--- a/crates/tldr-core/src/analysis/references.rs
++++ b/crates/tldr-core/src/analysis/references.rs
+@@ -2646,8 +2646,7 @@ pub fn is_test_file_path(path: &Path) -> bool {
+         ".js", ".jsx", ".ts", ".tsx", ".cjs", ".mjs", ".cts", ".mts",
+     ];
+     for ext in &js_exts {
+-        if filename.ends_with(ext) {
+-            let stem = &filename[..filename.len() - ext.len()];
++        if let Some(stem) = filename.strip_suffix(ext) {
+             if stem.ends_with(".test")
+                 || stem.ends_with(".spec")
+                 || stem.ends_with(".e2e")
+diff --git a/crates/tldr-core/src/ast/extractor.rs b/crates/tldr-core/src/ast/extractor.rs
+index 522ba91..551b944 100644
+--- a/crates/tldr-core/src/ast/extractor.rs
++++ b/crates/tldr-core/src/ast/extractor.rs
+@@ -675,15 +675,14 @@ fn extract_java_functions(
+                     }
+                 }
+             }
+-            "constructor_declaration" => {
++            "constructor_declaration"
+                 // Constructors are always inside a class, so they are methods
+-                if methods_only {
++                if methods_only => {
+                     if let Some(name_node) = child.child_by_field_name("name") {
+                         let name = get_node_text(&name_node, source);
+                         functions.push(name);
+                     }
+                 }
+-            }
+             _ => {}
+         }
+         extract_java_functions(&child, source, functions, methods_only);
+@@ -1592,12 +1591,11 @@ fn extract_swift_methods(node: &Node, source: &str, methods: &mut Vec<String>) {
+                     }
+                 }
+             }
+-            "init_declaration" => {
++            "init_declaration"
+                 // Swift init() constructors inside classes
+-                if is_inside_class(&child) {
++                if is_inside_class(&child) => {
+                     methods.push("init".to_string());
+                 }
+-            }
+             _ => {}
+         }
+         extract_swift_methods(&child, source, methods);
+diff --git a/crates/tldr-core/src/ast/imports.rs b/crates/tldr-core/src/ast/imports.rs
+index f35f1e1..a5ea7de 100644
+--- a/crates/tldr-core/src/ast/imports.rs
++++ b/crates/tldr-core/src/ast/imports.rs
+@@ -841,8 +841,8 @@ fn extract_ruby_imports_recursive(node: &Node, source: &str, imports: &mut Vec<I
+                         });
+                     }
+                 }
+-                "require_relative" => {
+-                    if !arg_value.is_empty() {
++                "require_relative"
++                    if !arg_value.is_empty() => {
+                         // require_relative './path' - always relative
+                         imports.push(ImportInfo {
+                             module: arg_value,
+@@ -851,7 +851,6 @@ fn extract_ruby_imports_recursive(node: &Node, source: &str, imports: &mut Vec<I
+                             alias: None,
+                         });
+                     }
+-                }
+                 _ => {}
+             }
+         }
+@@ -1408,11 +1407,10 @@ fn extract_lua_require(node: &Node, source: &str) -> Option<ImportInfo> {
+                 }
+             }
+             // Direct string argument without parens: require"socket.dict" or require "mime"
+-            "string" => {
+-                if is_require {
++            "string"
++                if is_require => {
+                     module_name = get_string_content(&child, source);
+                 }
+-            }
+             _ => {}
+         }
+     }
+diff --git a/crates/tldr-core/src/callgraph/builder_v2.rs b/crates/tldr-core/src/callgraph/builder_v2.rs
+index 98de970..c217e25 100644
+--- a/crates/tldr-core/src/callgraph/builder_v2.rs
++++ b/crates/tldr-core/src/callgraph/builder_v2.rs
+@@ -727,8 +727,8 @@ pub fn build_project_call_graph_v2(
+ 
+     // Populate indices from IR
+     for (file_path, file_ir) in &sorted_files {
+-        let file_path: &PathBuf = *file_path;
+-        let file_ir: &super::cross_file_types::FileIR = *file_ir;
++        let file_path: &PathBuf = file_path;
++        let file_ir: &super::cross_file_types::FileIR = file_ir;
+         let module = path_to_module(file_path, &config.language);
+ 
+         for func in &file_ir.funcs {
+@@ -822,8 +822,8 @@ pub fn build_project_call_graph_v2(
+     // as the populate-indices loop above, for the same reason — first
+     // writer wins on the class_index, and HashMap iteration is random.
+     for (file_path, file_ir) in &sorted_files {
+-        let file_path: &PathBuf = *file_path;
+-        let file_ir: &super::cross_file_types::FileIR = *file_ir;
++        let file_path: &PathBuf = file_path;
++        let file_ir: &super::cross_file_types::FileIR = file_ir;
+         for func in &file_ir.funcs {
+             if !func.is_method {
+                 continue;
+diff --git a/crates/tldr-core/src/callgraph/cross_file_types.rs b/crates/tldr-core/src/callgraph/cross_file_types.rs
+index 1013b70..7518add 100644
+--- a/crates/tldr-core/src/callgraph/cross_file_types.rs
++++ b/crates/tldr-core/src/callgraph/cross_file_types.rs
+@@ -249,11 +249,10 @@ impl CallSite {
+ 
+         // Receiver is required for Method calls
+         match self.call_type {
+-            CallType::Method => {
+-                if self.receiver.is_none() {
++            CallType::Method
++                if self.receiver.is_none() => {
+                     return false;
+                 }
+-            }
+             _ => {
+                 // For other call types, receiver should typically be None
+                 // but we don't enforce this as strictly
+diff --git a/crates/tldr-core/src/callgraph/languages/java.rs b/crates/tldr-core/src/callgraph/languages/java.rs
+index 3ef106c..8f5b407 100644
+--- a/crates/tldr-core/src/callgraph/languages/java.rs
++++ b/crates/tldr-core/src/callgraph/languages/java.rs
+@@ -205,10 +205,10 @@ impl JavaHandler {
+                         .map(|n| get_node_text(&n, source).to_string());
+ 
+                     let object_name: Option<String> =
+-                        child.child_by_field_name("object").and_then(|obj| {
++                        child.child_by_field_name("object").map(|obj| {
+                             match obj.kind() {
+-                                "this" => Some("this".to_string()),
+-                                "super" => Some("super".to_string()),
++                                "this" => "this".to_string(),
++                                "super" => "super".to_string(),
+                                 "method_invocation" => {
+                                     // Chained call, e.g. `obj.method1().method2()`: represent
+                                     // the receiver as the inner call so the chain is still
+@@ -217,9 +217,9 @@ impl JavaHandler {
+                                         .child_by_field_name("name")
+                                         .map(|n| get_node_text(&n, source).to_string())
+                                         .unwrap_or_else(|| get_node_text(&obj, source).to_string());
+-                                    Some(format!("{}()", inner_name))
++                                    format!("{}()", inner_name)
+                                 }
+-                                _ => Some(get_node_text(&obj, source).to_string()),
++                                _ => get_node_text(&obj, source).to_string(),
+                             }
+                         });
+ 
+diff --git a/crates/tldr-core/src/callgraph/languages/rust_lang.rs b/crates/tldr-core/src/callgraph/languages/rust_lang.rs
+index 32aa6fb..9b5d99b 100644
+--- a/crates/tldr-core/src/callgraph/languages/rust_lang.rs
++++ b/crates/tldr-core/src/callgraph/languages/rust_lang.rs
+@@ -316,33 +316,30 @@ impl RustLangHandler {
+ 
+                     for i in 0..node.child_count() {
+                         if let Some(child) = node.child(i) {
+-                            match child.kind() {
+-                                "declaration_list" => {
+-                                    // Index methods
+-                                    for j in 0..child.named_child_count() {
+-                                        if let Some(item) = child.named_child(j) {
+-                                            if item.kind() == "function_item" {
+-                                                if let Some(name_node) =
+-                                                    item.child_by_field_name("name")
+-                                                {
+-                                                    let method_name =
+-                                                        get_node_text(&name_node, source)
+-                                                            .to_string();
+-                                                    functions.insert(method_name.clone());
+-
+-                                                    // Also add as Type::method
+-                                                    if let Some(ref tn) = type_name {
+-                                                        functions.insert(format!(
+-                                                            "{}::{}",
+-                                                            tn, method_name
+-                                                        ));
+-                                                    }
++                            if child.kind() == "declaration_list" {
++                                // Index methods
++                                for j in 0..child.named_child_count() {
++                                    if let Some(item) = child.named_child(j) {
++                                        if item.kind() == "function_item" {
++                                            if let Some(name_node) =
++                                                item.child_by_field_name("name")
++                                            {
++                                                let method_name =
++                                                    get_node_text(&name_node, source)
++                                                        .to_string();
++                                                functions.insert(method_name.clone());
++
++                                                // Also add as Type::method
++                                                if let Some(ref tn) = type_name {
++                                                    functions.insert(format!(
++                                                        "{}::{}",
++                                                        tn, method_name
++                                                    ));
+                                                 }
+                                             }
+                                         }
+                                     }
+                                 }
+-                                _ => {}
+                             }
+                         }
+                     }
+diff --git a/crates/tldr-core/src/callgraph/languages/scala.rs b/crates/tldr-core/src/callgraph/languages/scala.rs
+index db66cbb..8f08f38 100644
+--- a/crates/tldr-core/src/callgraph/languages/scala.rs
++++ b/crates/tldr-core/src/callgraph/languages/scala.rs
+@@ -653,11 +653,10 @@ impl CallGraphLanguageSupport for ScalaHandler {
+                                 }
+                                 // In Scala, the function body can be a direct expression
+                                 "call_expression" | "field_expression" | "infix_expression"
+-                                | "literal" => {
+-                                    if body.is_none() && method_name.is_some() {
++                                | "literal"
++                                    if body.is_none() && method_name.is_some() => {
+                                         body = Some(child);
+                                     }
+-                                }
+                                 _ => {}
+                             }
+                         }
+diff --git a/crates/tldr-core/src/callgraph/languages/typescript.rs b/crates/tldr-core/src/callgraph/languages/typescript.rs
+index 318f0e3..a17e3f4 100644
+--- a/crates/tldr-core/src/callgraph/languages/typescript.rs
++++ b/crates/tldr-core/src/callgraph/languages/typescript.rs
+@@ -282,11 +282,10 @@ impl TypeScriptHandler {
+                                     alias = Some(get_node_text(&child, source).to_string());
+                                 }
+                             }
+-                            "call_expression" => {
+-                                if imp.is_none() {
++                            "call_expression"
++                                if imp.is_none() => {
+                                     imp = self.parse_require_call(&child, source);
+                                 }
+-                            }
+                             _ => {}
+                         }
+                     }
+@@ -309,11 +308,10 @@ impl TypeScriptHandler {
+                                     alias = Some(get_node_text(&child, source).to_string());
+                                 }
+                             }
+-                            "call_expression" => {
+-                                if imp.is_none() {
++                            "call_expression"
++                                if imp.is_none() => {
+                                     imp = self.parse_require_call(&child, source);
+                                 }
+-                            }
+                             _ => {}
+                         }
+                     }
+diff --git a/crates/tldr-core/src/callgraph/resolution.rs b/crates/tldr-core/src/callgraph/resolution.rs
+index e0428ee..985d66e 100644
+--- a/crates/tldr-core/src/callgraph/resolution.rs
++++ b/crates/tldr-core/src/callgraph/resolution.rs
+@@ -391,18 +391,16 @@ fn find_best_vartype(
+         }
+ 
+         match &vt.scope {
+-            Some(scope) if scope == caller_name => {
++            Some(scope) if scope == caller_name
+                 // Scoped match: prefer latest line
+-                if best_scoped.is_none_or(|prev| vt.line > prev.line) {
++                && best_scoped.is_none_or(|prev| vt.line > prev.line) => {
+                     best_scoped = Some(vt);
+                 }
+-            }
+-            None => {
++            None
+                 // Module-level match: prefer latest line
+-                if best_module.is_none_or(|prev| vt.line > prev.line) {
++                if best_module.is_none_or(|prev| vt.line > prev.line) => {
+                     best_module = Some(vt);
+                 }
+-            }
+             _ => {
+                 // Different scope, skip
+             }
+diff --git a/crates/tldr-core/src/dfg/extractor.rs b/crates/tldr-core/src/dfg/extractor.rs
+index 0701b64..bfc39d2 100644
+--- a/crates/tldr-core/src/dfg/extractor.rs
++++ b/crates/tldr-core/src/dfg/extractor.rs
+@@ -824,8 +824,8 @@ impl<'a> DfgBuilder<'a> {
+                     // definite-uninitialized in reaching-defs is a false
+                     // positive (e.g. `IO`, `FlatMap`, `Tracing` in
+                     // `IO(FlatMap(this, f, Tracing.calculateTracingEvent(f)))`).
+-                    if matches!(self.language, Language::Scala) {
+-                        if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
++                    if matches!(self.language, Language::Scala)
++                        && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+                             // Recurse into children so any nested identifiers
+                             // (rare for an identifier node) are not lost.
+                             let mut cursor = node.walk();
+@@ -834,7 +834,6 @@ impl<'a> DfgBuilder<'a> {
+                             }
+                             return Ok(());
+                         }
+-                    }
+                     self.add_ref_from_node(node, RefType::Use);
+                 }
+             }
+diff --git a/crates/tldr-core/src/fix/python.rs b/crates/tldr-core/src/fix/python.rs
+index d81f33c..079a21e 100644
+--- a/crates/tldr-core/src/fix/python.rs
++++ b/crates/tldr-core/src/fix/python.rs
+@@ -669,8 +669,7 @@ fn has_import(source: &str, import_line: &str) -> bool {
+             // `import a, os, sys` / `import os as o` — check each
+             // comma-separated name, ignoring any `as <alias>`.
+             if rest.split(',').any(|part| {
+-                part.trim()
+-                    .split_whitespace()
++                part.split_whitespace()
+                     .next()
+                     .map(|name| name == module)
+                     .unwrap_or(false)
+diff --git a/crates/tldr-core/src/fix/rust_lang.rs b/crates/tldr-core/src/fix/rust_lang.rs
+index 342ad0b..c19cbe3 100644
+--- a/crates/tldr-core/src/fix/rust_lang.rs
++++ b/crates/tldr-core/src/fix/rust_lang.rs
+@@ -337,7 +337,7 @@ fn analyze_e0277(error: &ParsedError, source: &str) -> Option<Diagnosis> {
+         if let Some(line_no) = error.line {
+             let lines: Vec<&str> = source.lines().collect();
+             // Search nearby lines for .collect() without .copied()/.cloned()
+-            let search_start = line_no.saturating_sub(3).max(0);
++            let search_start = line_no.saturating_sub(3);
+             let search_end = (line_no + 3).min(lines.len());
+ 
+             for (i, line) in lines[search_start..search_end].iter().enumerate() {
+diff --git a/crates/tldr-core/src/inheritance/patterns.rs b/crates/tldr-core/src/inheritance/patterns.rs
+index 751985f..30396a4 100644
+--- a/crates/tldr-core/src/inheritance/patterns.rs
++++ b/crates/tldr-core/src/inheritance/patterns.rs
+@@ -22,7 +22,7 @@ pub fn detect_abc_protocol(graph: &mut InheritanceGraph) {
+     // For TypeScript: abstract class and interface
+     // For Rust: trait definitions
+ 
+-    for (_name, node) in graph.nodes.iter_mut() {
++    for node in graph.nodes.values_mut() {
+         // Check if bases contain ABC
+         if node.bases.iter().any(|b| b == "ABC" || b == "ABCMeta") {
+             node.is_abstract = Some(true);
+diff --git a/crates/tldr-core/src/metrics/cognitive.rs b/crates/tldr-core/src/metrics/cognitive.rs
+index 3c560dc..be03546 100644
+--- a/crates/tldr-core/src/metrics/cognitive.rs
++++ b/crates/tldr-core/src/metrics/cognitive.rs
+@@ -1187,11 +1187,10 @@ impl<'a> CognitiveCalculator<'a> {
+             "if_modifier" | "unless_modifier" => self.cyclomatic += 1,
+             "while_modifier" | "until_modifier" => self.cyclomatic += 1,
+             "when" if matches!(self.language, Language::Ruby) => self.cyclomatic += 1, // case-arm cognate
+-            "boolean_operator" | "binary_expression" => {
+-                if self.get_logical_operator(node).is_some() {
++            "boolean_operator" | "binary_expression"
++                if self.get_logical_operator(node).is_some() => {
+                     self.cyclomatic += 1;
+                 }
+-            }
+             _ => {}
+         }
+     }
+diff --git a/crates/tldr-core/src/quality/smells.rs b/crates/tldr-core/src/quality/smells.rs
+index ebb9de9..e596909 100644
+--- a/crates/tldr-core/src/quality/smells.rs
++++ b/crates/tldr-core/src/quality/smells.rs
+@@ -2174,7 +2174,7 @@ pub fn detect_refused_bequest_from_callgraph(
+                     fir.calls
+                         .get(&qualified)
+                         .into_iter()
+-                        .chain(fir.calls.get(&method.name).into_iter())
++                        .chain(fir.calls.get(&method.name))
+                         .flatten()
+                         .map(|c| c.target.clone())
+                 })
+diff --git a/crates/tldr-core/src/security/secrets.rs b/crates/tldr-core/src/security/secrets.rs
+index b32a34d..df5f9df 100644
+--- a/crates/tldr-core/src/security/secrets.rs
++++ b/crates/tldr-core/src/security/secrets.rs
+@@ -530,20 +530,18 @@ fn extract_assigned_value(line: &str) -> Option<String> {
+     // Find the assignment operator
+     let after_op = if let Some(idx) = line.find('=') {
+         &line[idx + 1..]
+-    } else if let Some(idx) = line.find(':') {
+-        &line[idx + 1..]
+     } else {
+-        return None;
++        let idx = line.find(':')?;
++        &line[idx + 1..]
+     };
+ 
+     // Find the first quoted string after the operator
+     let trimmed = after_op.trim();
+     let (quote, rest) = if let Some(stripped) = trimmed.strip_prefix('"') {
+         ('"', stripped)
+-    } else if let Some(stripped) = trimmed.strip_prefix('\'') {
+-        ('\'', stripped)
+     } else {
+-        return None;
++        let stripped = trimmed.strip_prefix('\'')?;
++        ('\'', stripped)
+     };
+ 
+     // Find the closing quote
+diff --git a/crates/tldr-core/src/ssa/analysis.rs b/crates/tldr-core/src/ssa/analysis.rs
+index 48fc67f..40e9339 100644
+--- a/crates/tldr-core/src/ssa/analysis.rs
++++ b/crates/tldr-core/src/ssa/analysis.rs
+@@ -1707,9 +1707,9 @@ fn extract_def_from_node(
+                 }
+             }
+         }
+-        Language::Elixir => {
++        Language::Elixir
+             // In Elixir, `x = expr` is a binary_operator with `=` operator
+-            if kind == "binary_operator" {
++            if kind == "binary_operator" => {
+                 if let Some(op) = node.child_by_field_name("operator") {
+                     if node_text(&op, source) == "=" {
+                         if let Some(left) = node.child_by_field_name("left") {
+@@ -1721,7 +1721,6 @@ fn extract_def_from_node(
+                     }
+                 }
+             }
+-        }
+         _ => {}
+     }
+ 
+diff --git a/crates/tldr-core/src/ssa/memory.rs b/crates/tldr-core/src/ssa/memory.rs
+index a3f5700..c52d1a9 100644
+--- a/crates/tldr-core/src/ssa/memory.rs
++++ b/crates/tldr-core/src/ssa/memory.rs
+@@ -592,7 +592,7 @@ fn extract_allocation(source: &str) -> String {
+     if let Some(new_pos) = source.find("new ") {
+         let after_new = &source[new_pos + 4..];
+         if let Some(paren_pos) = after_new.find('(') {
+-            return format!("new {}", &after_new[..paren_pos].trim());
++            return format!("new {}", after_new[..paren_pos].trim());
+         }
+     }
+ 
+diff --git a/crates/tldr-core/src/surface/cpp.rs b/crates/tldr-core/src/surface/cpp.rs
+index f2d2a9f..75381d6 100644
+--- a/crates/tldr-core/src/surface/cpp.rs
++++ b/crates/tldr-core/src/surface/cpp.rs
+@@ -397,10 +397,9 @@ fn parse_class_or_struct_name(line: &str) -> Option<(String, bool)> {
+ 
+     let (keyword, is_struct) = if let Some(index) = line.find("class ") {
+         (index, false)
+-    } else if let Some(index) = line.find("struct ") {
+-        (index, true)
+     } else {
+-        return None;
++        let index = line.find("struct ")?;
++        (index, true)
+     };
+ 
+     let after_keyword = &line[keyword + if is_struct { 7 } else { 6 }..];
+diff --git a/crates/tldr-core/src/surface/kotlin.rs b/crates/tldr-core/src/surface/kotlin.rs
+index 001fe9d..ffcaa09 100644
+--- a/crates/tldr-core/src/surface/kotlin.rs
++++ b/crates/tldr-core/src/surface/kotlin.rs
+@@ -288,13 +288,12 @@ fn effective_kotlin_class_name(class: &ClassInfo, source: &str) -> String {
+                     return (*name).to_string();
+                 }
+             }
+-            "enum" => {
+-                if tokens.get(idx + 1) == Some(&"class") {
++            "enum"
++                if tokens.get(idx + 1) == Some(&"class") => {
+                     if let Some(name) = tokens.get(idx + 2) {
+                         return (*name).to_string();
+                     }
+                 }
+-            }
+             _ => {}
+         }
+     }
+diff --git a/crates/tldr-core/src/surface/ocaml.rs b/crates/tldr-core/src/surface/ocaml.rs
+index 1e51735..56abe16 100644
+--- a/crates/tldr-core/src/surface/ocaml.rs
++++ b/crates/tldr-core/src/surface/ocaml.rs
+@@ -434,15 +434,14 @@ fn walk_for_value_specs(node: Node<'_>, source: &str, out: &mut Vec<ValueSpec>)
+                         .ok()
+                         .map(|s| s.trim().to_string());
+                 }
+-                kind if kind != "val" && kind != ":" => {
++                kind if kind != "val" && kind != ":"
+                     // The first non-`val`/`:`/name child is the type expression.
+-                    if name.is_some() && type_text.is_none() {
++                    && name.is_some() && type_text.is_none() => {
+                         type_text = child
+                             .utf8_text(source.as_bytes())
+                             .ok()
+                             .map(|s| s.trim().to_string());
+                     }
+-                }
+                 _ => {}
+             }
+         }
+diff --git a/crates/tldr-core/src/surface/scala.rs b/crates/tldr-core/src/surface/scala.rs
+index 3734399..0c503ac 100644
+--- a/crates/tldr-core/src/surface/scala.rs
++++ b/crates/tldr-core/src/surface/scala.rs
+@@ -248,8 +248,7 @@ fn is_scala_hidden_at_line(source: &str, line_number: usize) -> bool {
+         .lines()
+         .nth(line_number.saturating_sub(1))
+         .map(|line| {
+-            line.trim_start()
+-                .split_whitespace()
++            line.split_whitespace()
+                 .take_while(|token| !DECL_KEYWORDS.contains(token))
+                 .any(|token| {
+                     token == "private"
+diff --git a/crates/tldr-core/src/types.rs b/crates/tldr-core/src/types.rs
+index 375ed1e..d6ba851 100644
+--- a/crates/tldr-core/src/types.rs
++++ b/crates/tldr-core/src/types.rs
+@@ -1897,7 +1897,8 @@ fn probe_package_json_workspaces(root: &Path) -> Option<Vec<PathBuf>> {
+         arr.iter()
+             .filter_map(|v| v.as_str().map(|s| s.to_string()))
+             .collect()
+-    } else if let Some(obj) = ws.as_object() {
++    } else {
++        let obj = ws.as_object()?;
+         obj.get("packages")
+             .and_then(|p| p.as_array())
+             .map(|arr| {
+@@ -1906,8 +1907,6 @@ fn probe_package_json_workspaces(root: &Path) -> Option<Vec<PathBuf>> {
+                     .collect()
+             })
+             .unwrap_or_default()
+-    } else {
+-        return None;
+     };
+ 
+     if patterns.is_empty() {
+diff --git a/crates/tldr-core/src/wrappers/secure.rs b/crates/tldr-core/src/wrappers/secure.rs
+index e85693b..e6ba259 100644
+--- a/crates/tldr-core/src/wrappers/secure.rs
++++ b/crates/tldr-core/src/wrappers/secure.rs
+@@ -137,7 +137,7 @@ pub fn run_secure(path: &str, lang: Option<&str>, quick: bool) -> TldrResult<Sec
+     // Sort findings by severity (critical first)
+     report
+         .findings
+-        .sort_by(|a, b| severity_rank(&a.severity).cmp(&severity_rank(&b.severity)));
++        .sort_by_key(|a| severity_rank(&a.severity));
+ 
+     // Build summary
+     report.summary = build_summary(&report);

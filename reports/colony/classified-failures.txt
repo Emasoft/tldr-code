@@ -1,0 +1,114 @@
+# Names whose failure is accounted for. Most fail identically at the parent commit 7f50527 or
+# need an absent fixture. TWO are NOT baseline-verified and mean "unresolved, tracked on a
+# card": coupling_path_preserves_user_supplied (TRDD-0M2P188T) and
+# concurrent_add_entry_is_bounded_cas_safe (a W0APIHIB finding). Do not read this file as proof
+# that every name in it is pre-existing.
+# Three are wall-clock latency thresholds asserted in a DEBUG build on a loaded machine
+# (bench_concurrent_access_latency, cache::tests::bench_cache_key_construction — the latter also
+# FAILED in run 1 — and tools::tests::bench_call_tool_cache_hit_clone_cost, which passed in run 1
+# and missed its 15 us target at 44 us while six agents and a full suite shared the CPU).
+# Measured 21:44 standalone with only the batch workers running: that last test STILL fails, at
+# 21.3 us on an identical 64893-byte payload, so the margin is thin rather than the payload
+# having grown. Run 1 printed no size line (a passing test captures stdout), so payloads cannot
+# be compared across runs; this standalone number is the evidence that it is a debug-build
+# threshold problem and not a scan regression. Settled 22:05 by running the same test in a
+# worktree of the parent commit 7f50527: it fails there too, so the failure predates the scan.
+# The two numbers (74 us at the parent, 21 us here) were measured under different machine load
+# and say nothing about relative performance; only the pass/fail comparison is meaningful.
+agg13_17_smells_summary_populated_multi_lang
+bench_concurrent_access_latency
+cache::tests::bench_cache_key_construction
+tools::tests::bench_call_tool_cache_hit_clone_cost
+bug11_deps_root_populated
+bug12_churn_most_churned_file_populated
+bug13_method_infos_have_line_end
+bug13_structure_no_redundant_string_arrays
+bug15_search_total_results_populated
+bug15_semantic_total_results_populated
+bug21_chop_file_and_line_count_populated
+bug22_interface_all_exports_populated
+bug23_extract_methods_have_line_end_not_line_number
+bug9_health_metrics_not_dead_ui
+calls_dot_output_valid
+churn_tests::test_get_author_stats_basic
+clones_output_is_byte_stable
+concurrent_add_entry_is_bounded_cas_safe
+coupling_path_preserves_user_supplied
+daemon_status_from_other_cwd_reports_running
+definition_command::test_definition_invalid_position
+dot_format_no_longer_rejected_for_callgraph_commands
+explain_command::test_explain_basic_function
+explain_command::test_explain_callees
+explain_command::test_explain_callers
+explain_command::test_explain_extracts_docstring
+explain_command::test_explain_extracts_signature
+explain_command::test_explain_json_schema
+explain_command::test_explain_purity_analysis
+function_tests::test_java_extract_functions
+hubs_dot_output_valid
+impact_dot_output_valid
+impact_note_no_phantom_workspace_root_flag
+inheritance_dot_output_valid
+m14_smells_notes_deep_only_analyzers
+m16_similar_help_lists_by_chunk_flag
+ruby_io_popen_with_user_input_via_compute_taint
+secure_command::test_secure_basic_analysis
+secure_command::test_secure_detects_resource_leak
+secure_command::test_secure_detects_taint
+secure_command::test_secure_json_schema
+secure_command::test_secure_quick_mode
+secure_command::test_secure_rust_summary_metrics
+secure_command::test_secure_severity_sorting
+test_detect_sources_edge_cases
+test_explain_on_c
+test_explain_on_cpp
+test_explain_on_csharp
+test_explain_on_elixir
+test_explain_on_go
+test_explain_on_java
+test_explain_on_javascript
+test_explain_on_kotlin
+test_explain_on_lua
+test_explain_on_luau
+test_explain_on_ocaml
+test_explain_on_php
+test_explain_on_python
+test_explain_on_ruby
+test_explain_on_rust
+test_explain_on_scala
+test_explain_on_swift
+test_explain_on_typescript
+test_extract_emits_line_alias
+test_file_structure_definitions_skip_when_empty
+test_git_log_with_author_format
+test_inheritance_cpp_unsupported
+test_language_extensions
+test_language_profile_lua_pcall_error_handling
+test_read_source_file_utf16_be_bom
+test_read_source_file_utf16_le_bom
+test_secure_json_structure
+test_secure_single_file
+test_secure_sub_results_structure
+test_structure_elixir_method_infos_count_matches_methods
+test_structure_elixir_method_infos_populated
+test_structure_json_output
+test_taint_json_output
+test_taint_on_c
+test_taint_on_cpp
+test_taint_on_csharp
+test_taint_on_elixir
+test_taint_on_go
+test_taint_on_java
+test_taint_on_javascript
+test_taint_on_kotlin
+test_taint_on_lua
+test_taint_on_luau
+test_taint_on_ocaml
+test_taint_on_php
+test_taint_on_python
+test_taint_on_ruby
+test_taint_on_rust
+test_taint_on_scala
+test_taint_on_swift
+test_taint_on_typescript
+test_vuln_errors_on_unsupported_autodetected_lang

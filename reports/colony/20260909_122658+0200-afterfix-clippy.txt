@@ -1,0 +1,290 @@
+    Checking tldr-core v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-core)
+error: called `map(..).flatten()` on `Option`
+    --> crates/tldr-core/src/ast/imports.rs:1725:10
+     |
+1725 |           .map(|c| {
+     |  __________^
+1726 | |             // Reject template strings with substitutions — those resolve
+1727 | |             // dynamically and we can't emit a stable module name for them.
+1728 | |             if c.kind() == "template_string" {
+...    |
+1738 | |         })
+1739 | |         .flatten()?;
+     | |__________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#map_flatten
+     = note: `-D clippy::map-flatten` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::map_flatten)]`
+help: try replacing `map` with `and_then` and remove the `.flatten()`
+     |
+1725 ~         .and_then(|c| {
+1726 ~             // Reject template strings with substitutions — those resolve
+1727 +             // dynamically and we can't emit a stable module name for them.
+1728 +             if c.kind() == "template_string" {
+1729 +                 let mut tcursor = c.walk();
+1730 +                 let has_substitution = c
+1731 +                     .children(&mut tcursor)
+1732 +                     .any(|cc| cc.kind() == "template_substitution");
+1733 +                 if has_substitution {
+1734 +                     return None;
+1735 +                 }
+1736 +             }
+1737 +             Some(get_string_content(&c, source))
+1738 ~         })?;
+     |
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> crates/tldr-core/src/ast/parser.rs:326:9
+    |
+326 | /         match crate::fs::oversize::check_size(path) {
+327 | |             crate::fs::oversize::SizeCheck::Oversize {
+328 | |                 size_bytes,
+329 | |                 max_bytes,
+...   |
+341 | |             _ => {}
+342 | |         }
+    | |_________^
+    |
+    = note: you might want to preserve the comments from inside the `match`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+help: try
+    |
+326 ~         if let crate::fs::oversize::SizeCheck::Oversize {
+327 +                 size_bytes,
+328 +                 max_bytes,
+329 +                 ..
+330 +             } = crate::fs::oversize::check_size(path) {
+331 +             return Err(TldrError::FileTooLarge {
+332 +                 path: path.to_path_buf(),
+333 +                 size_mb: (size_bytes as usize).div_ceil(1024 * 1024),
+334 +                 max_mb: (max_bytes as usize).div_ceil(1024 * 1024),
+335 +             });
+336 +         }
+    |
+
+error: parameter is only used in recursion
+   --> crates/tldr-core/src/analysis/clones/extract.rs:160:5
+    |
+160 |     depth: usize,
+    |     ^^^^^ help: if this is intentional, prefix it with an underscore: `_depth`
+    |
+note: parameter used here
+   --> crates/tldr-core/src/analysis/clones/extract.rs:241:66
+    |
+241 |         collect_function_nodes(&child, source, language, result, depth + 1);
+    |                                                                  ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#only_used_in_recursion
+    = note: `-D clippy::only-used-in-recursion` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::only_used_in_recursion)]`
+
+error: writing `&PathBuf` instead of `&Path` involves a new object where a slice will do
+   --> crates/tldr-core/src/analysis/deps.rs:770:12
+    |
+770 |     start: &PathBuf,
+    |            ^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#ptr_arg
+    = note: `-D clippy::ptr-arg` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::ptr_arg)]`
+help: change this to
+    |
+770 ~     start: &Path,
+771 |     deps: &BTreeMap<PathBuf, Vec<PathBuf>>,
+...
+778 |     // Each explicit-stack frame is (node, index of the next neighbor to visit).
+779 ~     let mut frames: Vec<(PathBuf, usize)> = vec![(start.to_path_buf(), 0)];
+780 ~     visited.insert(start.to_path_buf());
+781 ~     rec_stack.push(start.to_path_buf());
+782 ~     rec_set.insert(start.to_path_buf());
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/cognitive.rs:264:5
+    |
+264 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+    = note: `-D clippy::unnecessary-sort-by` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_sort_by)]`
+help: try
+    |
+264 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+264 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/cognitive.rs:320:5
+    |
+320 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+320 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+320 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+    |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/metrics/cognitive.rs:1411:5
+     |
+1411 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+1411 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+1411 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/loc.rs:806:9
+    |
+806 |         vec.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+806 -         vec.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+806 +         vec.sort_by_key(|b| std::cmp::Reverse(b.total_lines));
+    |
+
+error: consider using `sort_by_key`
+  --> crates/tldr-core/src/fix/patch.rs:34:5
+   |
+34 |     sorted_edits.sort_by(|a, b| b.line.cmp(&a.line));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+   |
+34 -     sorted_edits.sort_by(|a, b| b.line.cmp(&a.line));
+34 +     sorted_edits.sort_by_key(|b| std::cmp::Reverse(b.line));
+   |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/churn.rs:1230:5
+     |
+1230 |     result.sort_by(|a, b| b.commits.cmp(&a.commits));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+1230 -     result.sort_by(|a, b| b.commits.cmp(&a.commits));
+1230 +     result.sort_by_key(|b| std::cmp::Reverse(b.commits));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/cohesion.rs:320:5
+    |
+320 |     all_classes.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+320 -     all_classes.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+320 +     all_classes.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/complexity.rs:249:5
+    |
+249 |     all_functions.sort_by(|a, b| b.cyclomatic.cmp(&a.cyclomatic));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+249 -     all_functions.sort_by(|a, b| b.cyclomatic.cmp(&a.cyclomatic));
+249 +     all_functions.sort_by_key(|b| std::cmp::Reverse(b.cyclomatic));
+    |
+
+error: doc list item without indentation
+   --> crates/tldr-core/src/quality/debt.rs:453:5
+    |
+453 | /// Map a debt-minute value to a severity bucket name.
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+    = note: `-D clippy::doc-lazy-continuation` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::doc_lazy_continuation)]`
+help: indent this line
+    |
+453 | ///   Map a debt-minute value to a severity bucket name.
+    |     ++
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/debt.rs:2727:5
+     |
+2727 |     all_issues.sort_by(|a, b| b.debt_minutes.cmp(&a.debt_minutes));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+2727 -     all_issues.sort_by(|a, b| b.debt_minutes.cmp(&a.debt_minutes));
+2727 +     all_issues.sort_by_key(|b| std::cmp::Reverse(b.debt_minutes));
+     |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/debt.rs:2731:5
+     |
+2731 |     sorted_files.sort_by(|a, b| b.total_minutes.cmp(&a.total_minutes));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+2731 -     sorted_files.sort_by(|a, b| b.total_minutes.cmp(&a.total_minutes));
+2731 +     sorted_files.sort_by_key(|b| std::cmp::Reverse(b.total_minutes));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/similarity.rs:271:9
+    |
+271 |         functions.sort_by(|a, b| b.complexity.cmp(&a.complexity));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+271 -         functions.sort_by(|a, b| b.complexity.cmp(&a.complexity));
+271 +         functions.sort_by_key(|b| std::cmp::Reverse(b.complexity));
+    |
+
+error: match expression looks like `matches!` macro
+   --> crates/tldr-core/src/patterns/naming.rs:209:5
+    |
+209 | /     match (actual, expected) {
+210 | |         (
+211 | |             NamingCase::LowerAlpha,
+212 | |             NamingCase::SnakeCase | NamingCase::CamelCase | NamingCase::LowerAlpha,
+...   |
+218 | |         _ => false,
+219 | |     }
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#match_like_matches_macro
+    = note: `-D clippy::match-like-matches-macro` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::match_like_matches_macro)]`
+help: use `matches!` directly
+    |
+209 ~     matches!((actual, expected), (
+210 +             NamingCase::LowerAlpha,
+211 +             NamingCase::SnakeCase | NamingCase::CamelCase | NamingCase::LowerAlpha,
+212 +         ) | (
+213 +             NamingCase::UpperAlpha,
+214 +             NamingCase::PascalCase | NamingCase::UpperSnakeCase | NamingCase::UpperAlpha,
+215 +         ))
+    |
+
+error: could not compile `tldr-core` (lib) due to 17 previous errors
+clippy_exit=101

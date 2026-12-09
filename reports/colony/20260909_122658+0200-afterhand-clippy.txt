@@ -1,0 +1,21 @@
+    Blocking waiting for file lock on build directory
+    Checking tldr-core v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-core)
+    Checking tldr-mcp v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-mcp)
+    Checking tldr-daemon v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-daemon)
+error: writing `&PathBuf` instead of `&Path` involves a new object where a slice will do
+   --> crates/tldr-daemon/src/lib.rs:165:34
+    |
+165 | fn socket_owner_pid(socket_path: &PathBuf) -> Option<u32> {
+    |                                  ^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#ptr_arg
+    = note: `-D clippy::ptr-arg` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::ptr_arg)]`
+help: change this to
+    |
+165 - fn socket_owner_pid(socket_path: &PathBuf) -> Option<u32> {
+165 + fn socket_owner_pid(socket_path: &Path) -> Option<u32> {
+    |
+
+error: could not compile `tldr-daemon` (lib) due to 1 previous error
+clippy_exit=101

@@ -1,0 +1,458 @@
+    Checking tldr-core v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-core)
+    Checking tldr-mcp v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-mcp)
+    Checking tldr-daemon v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-daemon)
+    Checking tldr-cli v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-cli)
+error: empty line after doc comment
+    --> crates/tldr-cli/src/commands/contracts/specs.rs:1237:1
+     |
+1237 | / /// Merge specs from a file into the aggregate.
+...    |
+1270 | |
+     | |_^
+...
+1275 |   fn extract_generic_specs(
+     |   ------------------------ the comment documents this function
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#empty_line_after_doc_comments
+     = note: `-D clippy::empty-line-after-doc-comments` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::empty_line_after_doc_comments)]`
+     = help: if the empty line is unintentional, remove it
+help: if the doc comment should not document function `extract_generic_specs` then comment it out
+     |
+1237 | // /// Merge specs from a file into the aggregate.
+     | ++
+
+error: this creates an owned instance just for comparison
+  --> crates/tldr-cli/src/commands/context.rs:58:37
+   |
+58 |             Some(p) if self.path == PathBuf::from(".") => p.clone(),
+   |                                     ^^^^^^^^^^^^^^^^^^ help: try: `*"."`
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#cmp_owned
+   = note: `-D clippy::cmp-owned` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::cmp_owned)]`
+
+error: this creates an owned instance just for comparison
+   --> crates/tldr-cli/src/commands/context.rs:105:29
+    |
+105 |             && self.path == PathBuf::from(".")
+    |                             ^^^^^^^^^^^^^^^^^^ help: try: `*"."`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#cmp_owned
+
+error: this `match` expression can be replaced with `?`
+   --> crates/tldr-cli/src/commands/context.rs:194:13
+    |
+194 | /             match entry[..idx].rfind(':') {
+195 | |                 Some(prev) => {
+196 | |                     idx = prev;
+197 | |                     continue;
+198 | |                 }
+199 | |                 None => return None,
+200 | |             }
+    | |_____________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+    = note: `-D clippy::question-mark` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::question_mark)]`
+help: try instead
+    |
+194 ~             {
+195 +                 let prev = entry[..idx].rfind(':')?;
+196 +                 idx = prev;
+197 +                 continue;
+198 +             }
+    |
+
+error: this `match` expression can be replaced with `?`
+   --> crates/tldr-cli/src/commands/context.rs:212:9
+    |
+212 | /         match entry[..idx].rfind(':') {
+213 | |             Some(prev) => idx = prev,
+214 | |             None => return None,
+215 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+help: try instead
+    |
+212 ~         {
+213 +             let prev = entry[..idx].rfind(':')?;
+214 +             idx = prev
+215 +         }
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-cli/src/commands/patterns/cohesion.rs:971:5
+    |
+971 |     candidates.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+    = note: `-D clippy::unnecessary-sort-by` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_sort_by)]`
+help: try
+    |
+971 -     candidates.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+971 +     candidates.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+    |
+
+error: manual implementation of `Iterator::find`
+    --> crates/tldr-cli/src/commands/patterns/coupling.rs:1186:5
+     |
+1186 | /     for child in node.children(&mut cursor) {
+1187 | |         if child.kind() == target_kind {
+1188 | |             return Some(child);
+...    |
+1191 | |     None
+     | |________^ help: replace with an iterator: `node.children(&mut cursor).find(|&child| child.kind() == target_kind)`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_find
+     = note: `-D clippy::manual-find` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::manual_find)]`
+
+error: consider using `sort_by_key`
+   --> crates/tldr-cli/src/commands/loc.rs:150:9
+    |
+150 |         entries.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+150 -         entries.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+150 +         entries.sort_by_key(|b| std::cmp::Reverse(b.total_lines));
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-cli/src/commands/daemon/salsa.rs:388:9
+    |
+388 |         entries_by_time.sort_by(|a, b| a.1.cmp(&b.1));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+388 -         entries_by_time.sort_by(|a, b| a.1.cmp(&b.1));
+388 +         entries_by_time.sort_by_key(|a| a.1);
+    |
+
+error: this `if` statement can be collapsed
+    --> crates/tldr-cli/src/commands/contracts/specs.rs:1366:5
+     |
+1366 | /     if matches!(language, Language::Go) && node.kind() == "if_statement" {
+1367 | |         if try_extract_go_if_t_assertion(&node, source, test_func_name, specs) {
+...    |
+1371 | |     }
+     | |_____^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_if
+     = note: `-D clippy::collapsible-if` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::collapsible_if)]`
+help: collapse nested if block
+     |
+1366 ~     if matches!(language, Language::Go) && node.kind() == "if_statement"
+1367 ~         && try_extract_go_if_t_assertion(&node, source, test_func_name, specs) {
+1368 |             // Still recurse: nested if/loop bodies may contain more
+1369 |             // assertions or further FUT calls we need to harvest.
+1370 ~         }
+     |
+
+error: this `match` expression can be replaced with `?`
+    --> crates/tldr-cli/src/commands/contracts/specs.rs:1703:22
+     |
+1703 |           let object = match object {
+     |  ______________________^
+1704 | |             Some(o) => o,
+1705 | |             None => return None,
+1706 | |         };
+     | |_________^ help: try instead: `object?`
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-cli/src/commands/contracts/invariants.rs:464:13
+    |
+464 | /             if !current_test_function.is_empty() {
+465 | |                 if let Some(obs) = extract_observation_from_call(node, source, function_filter) {
+466 | |                     observations.push(obs);
+467 | |                 }
+468 | |             }
+    | |_____________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+    = note: `-D clippy::collapsible-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::collapsible_match)]`
+help: collapse nested if block
+    |
+462 ~         "call"
+463 |             // Also look at standalone calls in test functions
+464 ~             if !current_test_function.is_empty() => {
+465 |                 if let Some(obs) = extract_observation_from_call(node, source, function_filter) {
+466 |                     observations.push(obs);
+467 |                 }
+468 ~             }
+    |
+
+error: this `if` statement can be collapsed
+   --> crates/tldr-cli/src/commands/contracts/verify.rs:336:17
+    |
+336 | /                 if name.ends_with("Tests")
+337 | |                     || name.ends_with(".Tests")
+338 | |                     || name.ends_with("Test")
+339 | |                     || name.ends_with(".Test")
+...   |
+344 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_if
+help: collapse nested if block
+    |
+336 ~                 if (name.ends_with("Tests")
+337 |                     || name.ends_with(".Tests")
+338 |                     || name.ends_with("Test")
+339 ~                     || name.ends_with(".Test")
+340 ~                     || name.ends_with(".Test"))
+341 |                 {
+342 ~                     && !candidates.iter().any(|p| p == &path) {
+343 |                         candidates.push(path);
+344 ~                     }
+    |
+
+error: this `if` statement can be collapsed
+   --> crates/tldr-cli/src/commands/contracts/test_recognizer.rs:459:16
+    |
+459 |           } else if child.kind() == "annotation" || child.kind() == "marker_annotation" {
+    |  ________________^
+460 | |             if annotation_has_name(&child, source, "Test") {
+461 | |                 return true;
+462 | |             }
+463 | |         }
+    | |_________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_if
+help: collapse nested if block
+    |
+459 ~         } else if (child.kind() == "annotation" || child.kind() == "marker_annotation") {
+460 ~             && annotation_has_name(&child, source, "Test") {
+461 |                 return true;
+462 ~             }
+    |
+
+error: unnecessary closure used to substitute value for `Option::None`
+   --> crates/tldr-cli/src/commands/remaining/definition.rs:787:16
+    |
+787 |       let body = node
+    |  ________________^
+788 | |         .child_by_field_name("body")
+789 | |         .or_else(|| Some(node));
+    | |_______________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_lazy_evaluations
+    = note: `-D clippy::unnecessary-lazy-evaluations` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_lazy_evaluations)]`
+help: use `or` instead
+    |
+789 -         .or_else(|| Some(node));
+789 +         .or(Some(node));
+    |
+
+error: this block may be rewritten with the `?` operator
+    --> crates/tldr-cli/src/commands/remaining/vuln.rs:1081:13
+     |
+1081 | /             if let Some(next) = iter.next() {
+1082 | |                 out.push(c);
+1083 | |                 out.push(next);
+1084 | |             } else {
+1085 | |                 return None;
+1086 | |             }
+     | |_____________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+help: replace it with
+     |
+1081 ~             {
+1082 +                 let next = iter.next()?;
+1083 +                 out.push(c);
+1084 +                 out.push(next);
+1085 +             }
+     |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-cli/src/commands/remaining/explain.rs:2175:5
+     |
+2175 |     out.sort_by(|a, b| b.1.cmp(&a.1));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+2175 -     out.sort_by(|a, b| b.1.cmp(&a.1));
+2175 +     out.sort_by_key(|b| std::cmp::Reverse(b.1));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-cli/src/commands/remaining/secure.rs:273:5
+    |
+273 |     all_findings.sort_by(|a, b| severity_order(&a.severity).cmp(&severity_order(&b.severity)));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+273 -     all_findings.sort_by(|a, b| severity_order(&a.severity).cmp(&severity_order(&b.severity)));
+273 +     all_findings.sort_by_key(|a| severity_order(&a.severity));
+    |
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> crates/tldr-cli/src/commands/remaining/secure.rs:442:9
+    |
+442 | /         match check_size(file) {
+443 | |             SizeCheck::Oversize {
+444 | |                 size_bytes,
+445 | |                 max_bytes,
+...   |
+458 | |             _ => {}
+459 | |         }
+    | |_________^
+    |
+    = note: you might want to preserve the comments from inside the `match`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+help: try
+    |
+442 ~         if let SizeCheck::Oversize {
+443 +                 size_bytes,
+444 +                 max_bytes,
+445 +                 is_autogen,
+446 +             } = check_size(file) {
+447 +             skipped += 1;
+448 +             warnings.push(format_oversize_warning(
+449 +                 file,
+450 +                 size_bytes,
+451 +                 max_bytes,
+452 +                 is_autogen,
+453 +             ));
+454 +             continue;
+455 +         }
+    |
+
+error: casting to the same type is unnecessary (`u32` -> `u32`)
+   --> crates/tldr-cli/src/commands/remaining/todo.rs:496:61
+    |
+496 |             .with_location(func.file.display().to_string(), func.line as u32)
+    |                                                             ^^^^^^^^^^^^^^^^ help: try: `func.line`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_cast
+    = note: `-D clippy::unnecessary-cast` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_cast)]`
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/commands/remaining/types.rs:308:5
+    |
+308 | /// missing_contracts + mutable_params) MUST equal `findings.len()`.
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+    = note: `-D clippy::doc-lazy-continuation` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::doc_lazy_continuation)]`
+help: indent this line
+    |
+308 | ///   missing_contracts + mutable_params) MUST equal `findings.len()`.
+    |     ++
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/commands/remaining/types.rs:309:5
+    |
+309 | /// `taint_critical` is a sub-count of `taint_count` (severity refinement,
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+309 | ///   `taint_critical` is a sub-count of `taint_count` (severity refinement,
+    |     ++
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/commands/remaining/types.rs:310:5
+    |
+310 | /// not its own category) and is excluded from that invariant.
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+310 | ///   not its own category) and is excluded from that invariant.
+    |     ++
+
+error: consider using `sort_by_key`
+   --> crates/tldr-cli/src/commands/bugbot/l2/dedup.rs:176:13
+    |
+176 |             group.sort_by(|a, b| severity_rank(&b.severity).cmp(&severity_rank(&a.severity)));
+    |             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+176 -             group.sort_by(|a, b| severity_rank(&b.severity).cmp(&severity_rank(&a.severity)));
+176 +             group.sort_by_key(|b| std::cmp::Reverse(severity_rank(&b.severity)));
+    |
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/output.rs:299:5
+    |
+299 | /// while still skipping fields the JSON consumers rely on (imports,
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+299 | ///     while still skipping fields the JSON consumers rely on (imports,
+    |     ++++
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/output.rs:300:5
+    |
+300 | /// definitions array). Result: roughly 2-3× richer than before, still
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+300 | ///     definitions array). Result: roughly 2-3× richer than before, still
+    |     ++++
+
+error: doc list item without indentation
+   --> crates/tldr-cli/src/output.rs:301:5
+    |
+301 | /// text-stream friendly.
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+help: indent this line
+    |
+301 | ///     text-stream friendly.
+    |     ++++
+
+error: consider using `sort_by_key`
+    --> crates/tldr-cli/src/output.rs:1203:5
+     |
+1203 |     type_counts.sort_by(|a, b| b.1.cmp(&a.1));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+1203 -     type_counts.sort_by(|a, b| b.1.cmp(&a.1));
+1203 +     type_counts.sort_by_key(|b| std::cmp::Reverse(b.1));
+     |
+
+error: could not compile `tldr-cli` (lib) due to 28 previous errors
+clippy_exit=101

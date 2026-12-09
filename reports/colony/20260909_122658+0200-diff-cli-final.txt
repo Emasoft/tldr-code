@@ -1,0 +1,386 @@
+diff --git a/crates/tldr-cli/src/commands/bugbot/l2/dedup.rs b/crates/tldr-cli/src/commands/bugbot/l2/dedup.rs
+index 139d79e..874ceab 100644
+--- a/crates/tldr-cli/src/commands/bugbot/l2/dedup.rs
++++ b/crates/tldr-cli/src/commands/bugbot/l2/dedup.rs
+@@ -173,7 +173,7 @@ pub fn dedup_and_prioritize(findings: Vec<BugbotFinding>, max: usize) -> Vec<Bug
+             result.push(group.remove(0));
+         } else {
+             // Sort group by severity descending
+-            group.sort_by(|a, b| severity_rank(&b.severity).cmp(&severity_rank(&a.severity)));
++            group.sort_by_key(|b| std::cmp::Reverse(severity_rank(&b.severity)));
+ 
+             let mut best = group.remove(0);
+ 
+diff --git a/crates/tldr-cli/src/commands/context.rs b/crates/tldr-cli/src/commands/context.rs
+index 3302605..0a262fe 100644
+--- a/crates/tldr-cli/src/commands/context.rs
++++ b/crates/tldr-cli/src/commands/context.rs
+@@ -55,7 +55,7 @@ impl ContextArgs {
+     /// (med-cleanup-bundle-v1 / M1)
+     fn effective_project(&self) -> PathBuf {
+         match &self.project {
+-            Some(p) if self.path == PathBuf::from(".") => p.clone(),
++            Some(p) if self.path == Path::new(".") => p.clone(),
+             _ => self.path.clone(),
+         }
+     }
+@@ -102,7 +102,7 @@ impl ContextArgs {
+         // the file's immediate parent directory. This keeps the
+         // shorthand useful from any cwd.
+         if derived_file.is_some()
+-            && self.path == PathBuf::from(".")
++            && self.path == Path::new(".")
+             && self.project.is_none()
+         {
+             if let Some(file) = effective_file.as_ref() {
+@@ -191,13 +191,8 @@ fn split_file_func_shorthand(entry: &str) -> Option<(PathBuf, String)> {
+     loop {
+         if idx == 0 || idx + 1 >= entry.len() {
+             // Search further-left colons (idx==0 means leading ':').
+-            match entry[..idx].rfind(':') {
+-                Some(prev) => {
+-                    idx = prev;
+-                    continue;
+-                }
+-                None => return None,
+-            }
++            idx = entry[..idx].rfind(':')?;
++            continue;
+         }
+         let file_part = &entry[..idx];
+         let func_part = &entry[idx + 1..];
+@@ -209,10 +204,7 @@ fn split_file_func_shorthand(entry: &str) -> Option<(PathBuf, String)> {
+         if candidate.is_file() && !func_part.is_empty() && !func_part.starts_with(':') {
+             return Some((candidate, func_part.to_string()));
+         }
+-        match entry[..idx].rfind(':') {
+-            Some(prev) => idx = prev,
+-            None => return None,
+-        }
++        idx = entry[..idx].rfind(':')?;
+     }
+ }
+ 
+diff --git a/crates/tldr-cli/src/commands/contracts/invariants.rs b/crates/tldr-cli/src/commands/contracts/invariants.rs
+index 53bc883..092ce16 100644
+--- a/crates/tldr-cli/src/commands/contracts/invariants.rs
++++ b/crates/tldr-cli/src/commands/contracts/invariants.rs
+@@ -459,12 +459,12 @@ fn extract_observations_recursive(
+                 }
+             }
+         }
+-        "call" => {
++        "call"
+             // Also look at standalone calls in test functions
+-            if !current_test_function.is_empty() {
+-                if let Some(obs) = extract_observation_from_call(node, source, function_filter) {
+-                    observations.push(obs);
+-                }
++            if !current_test_function.is_empty() =>
++        {
++            if let Some(obs) = extract_observation_from_call(node, source, function_filter) {
++                observations.push(obs);
+             }
+         }
+         _ => {}
+diff --git a/crates/tldr-cli/src/commands/contracts/specs.rs b/crates/tldr-cli/src/commands/contracts/specs.rs
+index 97dafc7..2534c77 100644
+--- a/crates/tldr-cli/src/commands/contracts/specs.rs
++++ b/crates/tldr-cli/src/commands/contracts/specs.rs
+@@ -1234,7 +1234,6 @@ fn strip_string_quotes(s: &str) -> String {
+ // Utility Functions
+ // =============================================================================
+ 
+-/// Merge specs from a file into the aggregate.
+ // =============================================================================
+ // Generic Multi-Language Spec Extraction (P12.AGG12-2)
+ // =============================================================================
+@@ -1363,11 +1362,12 @@ fn walk_for_assertion_calls(
+     // `if condition { t.Errorf/Fatal/Fail(...) }` idiom rather than a
+     // dedicated `assertEquals`-shaped helper. Detect that shape and
+     // promote the FUT call inside the condition to a property spec.
+-    if matches!(language, Language::Go) && node.kind() == "if_statement" {
+-        if try_extract_go_if_t_assertion(&node, source, test_func_name, specs) {
+-            // Still recurse: nested if/loop bodies may contain more
+-            // assertions or further FUT calls we need to harvest.
+-        }
++    if matches!(language, Language::Go)
++        && node.kind() == "if_statement"
++        && try_extract_go_if_t_assertion(&node, source, test_func_name, specs)
++    {
++        // Still recurse: nested if/loop bodies may contain more
++        // assertions or further FUT calls we need to harvest.
+     }
+ 
+     // language-specific-bugs-v1 (P14.AGG14-2): Java MockMvc fluent
+@@ -1700,10 +1700,7 @@ fn find_mockmvc_perform_call<'a>(call: Node<'a>, source: &[u8]) -> Option<Node<'
+         let object = current
+             .child_by_field_name("object")
+             .or_else(|| current.child_by_field_name("expression"));
+-        let object = match object {
+-            Some(o) => o,
+-            None => return None,
+-        };
++        let object = object?;
+         if matches!(
+             object.kind(),
+             "method_invocation" | "invocation_expression"
+@@ -2553,6 +2550,7 @@ fn guess_exception_type(call: &Node, source: &[u8]) -> String {
+     "Exception".to_string()
+ }
+ 
++/// Merge specs from a file into the aggregate.
+ fn merge_specs(all_specs: &mut HashMap<String, FunctionSpecs>, new_specs: Vec<FunctionSpecs>) {
+     for new_fs in new_specs {
+         let entry = all_specs
+diff --git a/crates/tldr-cli/src/commands/contracts/test_recognizer.rs b/crates/tldr-cli/src/commands/contracts/test_recognizer.rs
+index 219522a..365b6d9 100644
+--- a/crates/tldr-cli/src/commands/contracts/test_recognizer.rs
++++ b/crates/tldr-cli/src/commands/contracts/test_recognizer.rs
+@@ -456,10 +456,10 @@ fn jvm_has_test_annotation(node: &Node, source: &[u8]) -> bool {
+             if subtree_contains_annotation_named(&child, source, "Test") {
+                 return true;
+             }
+-        } else if child.kind() == "annotation" || child.kind() == "marker_annotation" {
+-            if annotation_has_name(&child, source, "Test") {
+-                return true;
+-            }
++        } else if (child.kind() == "annotation" || child.kind() == "marker_annotation")
++            && annotation_has_name(&child, source, "Test")
++        {
++            return true;
+         }
+     }
+     false
+diff --git a/crates/tldr-cli/src/commands/contracts/verify.rs b/crates/tldr-cli/src/commands/contracts/verify.rs
+index 8541619..879e528 100644
+--- a/crates/tldr-cli/src/commands/contracts/verify.rs
++++ b/crates/tldr-cli/src/commands/contracts/verify.rs
+@@ -333,14 +333,13 @@ fn find_test_dirs(project_path: &Path) -> Vec<PathBuf> {
+                 let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                     continue;
+                 };
+-                if name.ends_with("Tests")
++                if (name.ends_with("Tests")
+                     || name.ends_with(".Tests")
+                     || name.ends_with("Test")
+-                    || name.ends_with(".Test")
++                    || name.ends_with(".Test"))
++                    && !candidates.iter().any(|p| p == &path)
+                 {
+-                    if !candidates.iter().any(|p| p == &path) {
+-                        candidates.push(path);
+-                    }
++                    candidates.push(path);
+                 }
+             }
+         }
+diff --git a/crates/tldr-cli/src/commands/daemon/salsa.rs b/crates/tldr-cli/src/commands/daemon/salsa.rs
+index 2e7010b..6d65f96 100644
+--- a/crates/tldr-cli/src/commands/daemon/salsa.rs
++++ b/crates/tldr-cli/src/commands/daemon/salsa.rs
+@@ -385,7 +385,7 @@ impl QueryCache {
+             .collect();
+ 
+         // Sort by last accessed time (oldest first)
+-        entries_by_time.sort_by(|a, b| a.1.cmp(&b.1));
++        entries_by_time.sort_by_key(|a| a.1);
+ 
+         // Evict oldest entries until we're under BOTH limits
+         for (key, _, _) in entries_by_time {
+diff --git a/crates/tldr-cli/src/commands/loc.rs b/crates/tldr-cli/src/commands/loc.rs
+index 2cedb5f..2fa51eb 100644
+--- a/crates/tldr-cli/src/commands/loc.rs
++++ b/crates/tldr-cli/src/commands/loc.rs
+@@ -147,7 +147,7 @@ fn format_loc_text(report: &LocReport) -> String {
+ 
+         let mut entries: Vec<&tldr_core::metrics::loc::LanguageLocEntry> =
+             report.by_language.values().collect();
+-        entries.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
++        entries.sort_by_key(|b| std::cmp::Reverse(b.total_lines));
+ 
+         let max_lang = entries
+             .iter()
+diff --git a/crates/tldr-cli/src/commands/patterns/cohesion.rs b/crates/tldr-cli/src/commands/patterns/cohesion.rs
+index c624306..b9624c9 100644
+--- a/crates/tldr-cli/src/commands/patterns/cohesion.rs
++++ b/crates/tldr-cli/src/commands/patterns/cohesion.rs
+@@ -968,7 +968,7 @@ pub fn format_cohesion_text(report: &CohesionReport) -> String {
+         .iter()
+         .filter(|c| c.verdict == CohesionVerdict::SplitCandidate)
+         .collect();
+-    candidates.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
++    candidates.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+ 
+     if candidates.is_empty() {
+         output.push_str("  No split candidates found.\n\n");
+diff --git a/crates/tldr-cli/src/commands/patterns/coupling.rs b/crates/tldr-cli/src/commands/patterns/coupling.rs
+index f440162..a5fb02c 100644
+--- a/crates/tldr-cli/src/commands/patterns/coupling.rs
++++ b/crates/tldr-cli/src/commands/patterns/coupling.rs
+@@ -1183,12 +1183,10 @@ fn extract_param_types(
+ /// Lightweight helper for AGG13-6 PHP variable-name extraction.
+ fn first_named_kind<'tree>(node: &Node<'tree>, target_kind: &str) -> Option<Node<'tree>> {
+     let mut cursor = node.walk();
+-    for child in node.children(&mut cursor) {
+-        if child.kind() == target_kind {
+-            return Some(child);
+-        }
+-    }
+-    None
++    let found = node
++        .children(&mut cursor)
++        .find(|&child| child.kind() == target_kind);
++    found
+ }
+ 
+ /// AGG13-6: walk a function body and collect every method invocation
+diff --git a/crates/tldr-cli/src/commands/remaining/definition.rs b/crates/tldr-cli/src/commands/remaining/definition.rs
+index fdf2174..df962ee 100644
+--- a/crates/tldr-cli/src/commands/remaining/definition.rs
++++ b/crates/tldr-cli/src/commands/remaining/definition.rs
+@@ -786,7 +786,7 @@ fn scan_python_scope(
+     // into nested function/class/lambda scopes.
+     let body = node
+         .child_by_field_name("body")
+-        .or_else(|| Some(node));
++        .or(Some(node));
+     if let Some(body) = body {
+         let mut cursor = body.walk();
+         for child in body.children(&mut cursor) {
+diff --git a/crates/tldr-cli/src/commands/remaining/explain.rs b/crates/tldr-cli/src/commands/remaining/explain.rs
+index 5b8bef8..ebfa512 100644
+--- a/crates/tldr-cli/src/commands/remaining/explain.rs
++++ b/crates/tldr-cli/src/commands/remaining/explain.rs
+@@ -2172,7 +2172,7 @@ fn collect_functions_with_bounds(file: &std::path::Path) -> Vec<(String, u32, u3
+     // multiple bounds contain the same line — by ascending line_start
+     // descending end, but in practice find() returns first match so we
+     // sort by descending line_start (innermost wins).
+-    out.sort_by(|a, b| b.1.cmp(&a.1));
++    out.sort_by_key(|b| std::cmp::Reverse(b.1));
+     out
+ }
+ 
+diff --git a/crates/tldr-cli/src/commands/remaining/secure.rs b/crates/tldr-cli/src/commands/remaining/secure.rs
+index d3749f0..32a7d29 100644
+--- a/crates/tldr-cli/src/commands/remaining/secure.rs
++++ b/crates/tldr-cli/src/commands/remaining/secure.rs
+@@ -270,7 +270,7 @@ pub fn run(args: SecureArgs, format: OutputFormat) -> anyhow::Result<()> {
+     }
+ 
+     // Sort findings by severity (critical first)
+-    all_findings.sort_by(|a, b| severity_order(&a.severity).cmp(&severity_order(&b.severity)));
++    all_findings.sort_by_key(|a| severity_order(&a.severity));
+ 
+     // WRAPPER-CROSS-CONSISTENCY-V1 (BUG-15, BUG-16): compute the summary
+     // counters from the FINAL `findings` array via category group-by,
+@@ -439,23 +439,16 @@ fn partition_utf8_clean(candidates: &[PathBuf]) -> (Vec<PathBuf>, Vec<String>, u
+         // O(1) and returns SizeCheck::Unknown for missing files
+         // (which then falls through to the existing read path and is
+         // handled there).
+-        match check_size(file) {
+-            SizeCheck::Oversize {
+-                size_bytes,
+-                max_bytes,
+-                is_autogen,
+-            } => {
+-                skipped += 1;
+-                warnings.push(format_oversize_warning(
+-                    file,
+-                    size_bytes,
+-                    max_bytes,
+-                    is_autogen,
+-                ));
+-                continue;
+-            }
+-            // WithinLimit | Unknown: proceed to the UTF-8 read below.
+-            _ => {}
++        // WithinLimit | Unknown: proceed to the UTF-8 read below.
++        if let SizeCheck::Oversize {
++            size_bytes,
++            max_bytes,
++            is_autogen,
++        } = check_size(file)
++        {
++            skipped += 1;
++            warnings.push(format_oversize_warning(file, size_bytes, max_bytes, is_autogen));
++            continue;
+         }
+ 
+         match read_to_string_tolerant(file) {
+diff --git a/crates/tldr-cli/src/commands/remaining/todo.rs b/crates/tldr-cli/src/commands/remaining/todo.rs
+index 4f8c931..d9d52f6 100644
+--- a/crates/tldr-cli/src/commands/remaining/todo.rs
++++ b/crates/tldr-cli/src/commands/remaining/todo.rs
+@@ -493,7 +493,7 @@ fn run_dead_analysis(path: &Path, language: Language) -> RemainingResult<(Vec<To
+                 PRIORITY_DEAD_CODE,
+                 format!("Unused function: {}", func.name),
+             )
+-            .with_location(func.file.display().to_string(), func.line as u32)
++            .with_location(func.file.display().to_string(), func.line)
+             .with_severity("medium")
+         })
+         .collect();
+diff --git a/crates/tldr-cli/src/commands/remaining/types.rs b/crates/tldr-cli/src/commands/remaining/types.rs
+index 7f5f670..3beafe7 100644
+--- a/crates/tldr-cli/src/commands/remaining/types.rs
++++ b/crates/tldr-cli/src/commands/remaining/types.rs
+@@ -305,9 +305,9 @@ impl SecureFinding {
+ /// FINAL `SecureReport.findings` array via category group-by. The sum of
+ /// all category counters in this struct (taint + leak + bounds + behavioral
+ /// + unsafe_blocks + raw_pointer_ops + unwrap_calls + todo_markers +
+-/// missing_contracts + mutable_params) MUST equal `findings.len()`.
+-/// `taint_critical` is a sub-count of `taint_count` (severity refinement,
+-/// not its own category) and is excluded from that invariant.
++///   missing_contracts + mutable_params) MUST equal `findings.len()`.
++///   `taint_critical` is a sub-count of `taint_count` (severity refinement,
++///   not its own category) and is excluded from that invariant.
+ #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+ pub struct SecureSummary {
+     /// Number of taint-related findings
+diff --git a/crates/tldr-cli/src/commands/remaining/vuln.rs b/crates/tldr-cli/src/commands/remaining/vuln.rs
+index 01a3822..a0ad5ef 100644
+--- a/crates/tldr-cli/src/commands/remaining/vuln.rs
++++ b/crates/tldr-cli/src/commands/remaining/vuln.rs
+@@ -1078,12 +1078,9 @@ fn extract_first_format_string_literal(line: &str) -> Option<String> {
+             // preserve it literally — we do NOT need to interpret escapes
+             // because the keyword search is uppercase-substring with word
+             // boundaries; `\n` and `\t` count as non-word bytes either way.
+-            if let Some(next) = iter.next() {
+-                out.push(c);
+-                out.push(next);
+-            } else {
+-                return None;
+-            }
++            let next = iter.next()?;
++            out.push(c);
++            out.push(next);
+         } else if c == '"' {
+             return Some(out);
+         } else {
+diff --git a/crates/tldr-cli/src/output.rs b/crates/tldr-cli/src/output.rs
+index a80f138..565f51c 100644
+--- a/crates/tldr-cli/src/output.rs
++++ b/crates/tldr-cli/src/output.rs
+@@ -296,9 +296,9 @@ fn format_tree_node(tree: &tldr_core::FileTree, output: &mut String, indent: usi
+ ///   * each file's functions WITH `(line)` and full signature when known
+ ///     (via `definitions[]` if present, falling back to bare names),
+ ///   * each class WITH its inline method list pulled from `method_infos`,
+-/// while still skipping fields the JSON consumers rely on (imports,
+-/// definitions array). Result: roughly 2-3× richer than before, still
+-/// text-stream friendly.
++///     while still skipping fields the JSON consumers rely on (imports,
++///     definitions array). Result: roughly 2-3× richer than before, still
++///     text-stream friendly.
+ pub fn format_structure_text(structure: &tldr_core::CodeStructure) -> String {
+     use std::collections::HashMap;
+ 
+@@ -1200,7 +1200,7 @@ pub fn format_smells_text(report: &tldr_core::SmellsReport) -> String {
+         .iter()
+         .map(|(k, v)| (k.clone(), *v))
+         .collect();
+-    type_counts.sort_by(|a, b| b.1.cmp(&a.1));
++    type_counts.sort_by_key(|b| std::cmp::Reverse(b.1));
+     let breakdown: Vec<String> = type_counts
+         .iter()
+         .map(|(name, count)| format!("{}: {}", name, count))

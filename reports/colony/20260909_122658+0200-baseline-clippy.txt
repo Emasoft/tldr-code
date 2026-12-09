@@ -1,0 +1,937 @@
+    Checking tldr-core v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-core)
+error: this block may be rewritten with the `?` operator
+    --> crates/tldr-core/src/types.rs:1900:12
+     |
+1900 |       } else if let Some(obj) = ws.as_object() {
+     |  ____________^
+1901 | |         obj.get("packages")
+1902 | |             .and_then(|p| p.as_array())
+1903 | |             .map(|arr| {
+...    |
+1910 | |         return None;
+1911 | |     };
+     | |_____^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+     = note: `-D clippy::question-mark` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::question_mark)]`
+help: replace it with
+     |
+1900 ~     } else {
+1901 +         let obj = ws.as_object()?;
+1902 +         obj.get("packages")
+1903 +             .and_then(|p| p.as_array())
+1904 +             .map(|arr| {
+1905 +                 arr.iter()
+1906 +                     .filter_map(|v| v.as_str().map(|s| s.to_string()))
+1907 +                     .collect()
+1908 +             })
+1909 +             .unwrap_or_default()
+1910 ~     };
+     |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/ast/extractor.rs:680:17
+    |
+680 | /                 if methods_only {
+681 | |                     if let Some(name_node) = child.child_by_field_name("name") {
+682 | |                         let name = get_node_text(&name_node, source);
+683 | |                         functions.push(name);
+684 | |                     }
+685 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+    = note: `-D clippy::collapsible-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::collapsible_match)]`
+help: collapse nested if block
+    |
+678 ~             "constructor_declaration"
+679 |                 // Constructors are always inside a class, so they are methods
+680 ~                 if methods_only => {
+681 |                     if let Some(name_node) = child.child_by_field_name("name") {
+...
+684 |                     }
+685 ~                 }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+    --> crates/tldr-core/src/ast/extractor.rs:1597:17
+     |
+1597 | /                 if is_inside_class(&child) {
+1598 | |                     methods.push("init".to_string());
+1599 | |                 }
+     | |_________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+     |
+1595 ~             "init_declaration"
+1596 |                 // Swift init() constructors inside classes
+1597 ~                 if is_inside_class(&child) => {
+1598 |                     methods.push("init".to_string());
+1599 ~                 }
+     |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/ast/imports.rs:845:21
+    |
+845 | /                     if !arg_value.is_empty() {
+846 | |                         // require_relative './path' - always relative
+847 | |                         imports.push(ImportInfo {
+848 | |                             module: arg_value,
+...   |
+852 | |                         });
+853 | |                     }
+    | |_____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+844 ~                 "require_relative"
+845 ~                     if !arg_value.is_empty() => {
+846 |                         // require_relative './path' - always relative
+...
+852 |                         });
+853 ~                     }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+    --> crates/tldr-core/src/ast/imports.rs:1412:17
+     |
+1412 | /                 if is_require {
+1413 | |                     module_name = get_string_content(&child, source);
+1414 | |                 }
+     | |_________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+     |
+1411 ~             "string"
+1412 ~                 if is_require => {
+1413 |                     module_name = get_string_content(&child, source);
+1414 ~                 }
+     |
+
+error: called `map(..).flatten()` on `Option`
+    --> crates/tldr-core/src/ast/imports.rs:1727:10
+     |
+1727 |           .map(|c| {
+     |  __________^
+1728 | |             // Reject template strings with substitutions — those resolve
+1729 | |             // dynamically and we can't emit a stable module name for them.
+1730 | |             if c.kind() == "template_string" {
+...    |
+1740 | |         })
+1741 | |         .flatten()?;
+     | |__________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#map_flatten
+     = note: `-D clippy::map-flatten` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::map_flatten)]`
+help: try replacing `map` with `and_then` and remove the `.flatten()`
+     |
+1727 ~         .and_then(|c| {
+1728 ~             // Reject template strings with substitutions — those resolve
+1729 +             // dynamically and we can't emit a stable module name for them.
+1730 +             if c.kind() == "template_string" {
+1731 +                 let mut tcursor = c.walk();
+1732 +                 let has_substitution = c
+1733 +                     .children(&mut tcursor)
+1734 +                     .any(|cc| cc.kind() == "template_substitution");
+1735 +                 if has_substitution {
+1736 +                     return None;
+1737 +                 }
+1738 +             }
+1739 +             Some(get_string_content(&c, source))
+1740 ~         })?;
+     |
+
+error: you seem to be trying to use `match` for destructuring a single pattern. Consider using `if let`
+   --> crates/tldr-core/src/ast/parser.rs:326:9
+    |
+326 | /         match crate::fs::oversize::check_size(path) {
+327 | |             crate::fs::oversize::SizeCheck::Oversize {
+328 | |                 size_bytes,
+329 | |                 max_bytes,
+...   |
+341 | |             _ => {}
+342 | |         }
+    | |_________^
+    |
+    = note: you might want to preserve the comments from inside the `match`
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#single_match
+    = note: `-D clippy::single-match` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::single_match)]`
+help: try
+    |
+326 ~         if let crate::fs::oversize::SizeCheck::Oversize {
+327 +                 size_bytes,
+328 +                 max_bytes,
+329 +                 ..
+330 +             } = crate::fs::oversize::check_size(path) {
+331 +             return Err(TldrError::FileTooLarge {
+332 +                 path: path.to_path_buf(),
+333 +                 size_mb: (size_bytes as usize).div_ceil(1024 * 1024),
+334 +                 max_mb: (max_bytes as usize).div_ceil(1024 * 1024),
+335 +             });
+336 +         }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+    --> crates/tldr-core/src/analysis/clones/types.rs:1217:13
+     |
+1217 | /             if kind == "template_substitution" {
+1218 | |                 let mut cursor = node.walk();
+1219 | |                 for child in node.children(&mut cursor) {
+1220 | |                     extract_tokens_recursive(&child, source, language, tokens);
+1221 | |                 }
+1222 | |                 return;
+1223 | |             }
+     | |_____________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+     |
+1215 ~         "typescript" | "javascript"
+1216 |             // S8-P2-T2: TypeScript template literals - recurse into template_substitution
+1217 ~             if kind == "template_substitution" => {
+1218 |                 let mut cursor = node.walk();
+ ...
+1222 |                 return;
+1223 ~             }
+     |
+
+error: parameter is only used in recursion
+   --> crates/tldr-core/src/analysis/clones/extract.rs:160:5
+    |
+160 |     depth: usize,
+    |     ^^^^^ help: if this is intentional, prefix it with an underscore: `_depth`
+    |
+note: parameter used here
+   --> crates/tldr-core/src/analysis/clones/extract.rs:241:66
+    |
+241 |         collect_function_nodes(&child, source, language, result, depth + 1);
+    |                                                                  ^^^^^
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#only_used_in_recursion
+    = note: `-D clippy::only-used-in-recursion` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::only_used_in_recursion)]`
+
+error: this `if` can be collapsed into the outer `match`
+  --> crates/tldr-core/src/analysis/clones/tokenize.rs:86:13
+   |
+86 | /             if kind == "template_substitution" {
+87 | |                 let mut cursor = node.walk();
+88 | |                 for child in node.children(&mut cursor) {
+89 | |                     extract_tokens_v2(&child, source, language, tokens);
+90 | |                 }
+91 | |                 return;
+92 | |             }
+   | |_____________^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+   |
+85 ~         "typescript" | "javascript"
+86 ~             if kind == "template_substitution" => {
+87 |                 let mut cursor = node.walk();
+...
+91 |                 return;
+92 ~             }
+   |
+
+error: writing `&PathBuf` instead of `&Path` involves a new object where a slice will do
+   --> crates/tldr-core/src/analysis/deps.rs:770:12
+    |
+770 |     start: &PathBuf,
+    |            ^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#ptr_arg
+    = note: `-D clippy::ptr-arg` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::ptr_arg)]`
+help: change this to
+    |
+770 ~     start: &Path,
+771 |     deps: &BTreeMap<PathBuf, Vec<PathBuf>>,
+...
+778 |     // Each explicit-stack frame is (node, index of the next neighbor to visit).
+779 ~     let mut frames: Vec<(PathBuf, usize)> = vec![(start.to_path_buf(), 0)];
+780 ~     visited.insert(start.to_path_buf());
+781 ~     rec_stack.push(start.to_path_buf());
+782 ~     rec_set.insert(start.to_path_buf());
+    |
+
+error: stripping a suffix manually
+    --> crates/tldr-core/src/analysis/references.rs:2650:24
+     |
+2650 |             let stem = &filename[..filename.len() - ext.len()];
+     |                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+note: the suffix was tested here
+    --> crates/tldr-core/src/analysis/references.rs:2649:9
+     |
+2649 |         if filename.ends_with(ext) {
+     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#manual_strip
+     = note: `-D clippy::manual-strip` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::manual_strip)]`
+help: try using the `strip_suffix` method
+     |
+2649 ~         if let Some(stem) = filename.strip_suffix(ext) {
+2650 ~             if stem.ends_with(".test")
+     |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/cross_file_types.rs:253:17
+    |
+253 | /                 if self.receiver.is_none() {
+254 | |                     return false;
+255 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+252 ~             CallType::Method
+253 ~                 if self.receiver.is_none() => {
+254 |                     return false;
+255 ~                 }
+    |
+
+error: using `Option.and_then(|x| Some(y))`, which is more succinctly expressed as `map(|x| y)`
+   --> crates/tldr-core/src/callgraph/languages/java.rs:208:25
+    |
+208 | /                         child.child_by_field_name("object").and_then(|obj| {
+209 | |                             match obj.kind() {
+210 | |                                 "this" => Some("this".to_string()),
+211 | |                                 "super" => Some("super".to_string()),
+...   |
+224 | |                         });
+    | |__________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#bind_instead_of_map
+    = note: `-D clippy::bind-instead-of-map` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::bind_instead_of_map)]`
+help: use `map` instead
+    |
+208 ~                         child.child_by_field_name("object").map(|obj| {
+209 |                             match obj.kind() {
+210 ~                                 "this" => "this".to_string(),
+211 ~                                 "super" => "super".to_string(),
+212 |                                 "method_invocation" => {
+...
+219 |                                         .unwrap_or_else(|| get_node_text(&obj, source).to_string());
+220 ~                                     format!("{}()", inner_name)
+221 |                                 }
+222 ~                                 _ => get_node_text(&obj, source).to_string(),
+    |
+
+error: you seem to be trying to use `match` for an equality check. Consider using `if`
+   --> crates/tldr-core/src/callgraph/languages/rust_lang.rs:319:29
+    |
+319 | / ...                   match child.kind() {
+320 | | ...                       "declaration_list" => {
+321 | | ...                           // Index methods
+322 | | ...                           for j in 0..child.named_child_count() {
+...   |
+345 | | ...                       _ => {}
+346 | | ...                   }
+    | |_______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#single_match
+help: try
+    |
+319 ~                             if child.kind() == "declaration_list" {
+320 +                                 // Index methods
+321 +                                 for j in 0..child.named_child_count() {
+322 +                                     if let Some(item) = child.named_child(j) {
+323 +                                         if item.kind() == "function_item" {
+324 +                                             if let Some(name_node) =
+325 +                                                 item.child_by_field_name("name")
+326 +                                             {
+327 +                                                 let method_name =
+328 +                                                     get_node_text(&name_node, source)
+329 +                                                         .to_string();
+330 +                                                 functions.insert(method_name.clone());
+331 + 
+332 +                                                 // Also add as Type::method
+333 +                                                 if let Some(ref tn) = type_name {
+334 +                                                     functions.insert(format!(
+335 +                                                         "{}::{}",
+336 +                                                         tn, method_name
+337 +                                                     ));
+338 +                                                 }
+339 +                                             }
+340 +                                         }
+341 +                                     }
+342 +                                 }
+343 +                             }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/languages/scala.rs:657:37
+    |
+657 | / ...                   if body.is_none() && method_name.is_some() {
+658 | | ...                       body = Some(child);
+659 | | ...                   }
+    | |_______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+656 ~                                 | "literal"
+657 ~                                     if body.is_none() && method_name.is_some() => {
+658 |                                         body = Some(child);
+659 ~                                     }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/languages/typescript.rs:286:33
+    |
+286 | / ...                   if imp.is_none() {
+287 | | ...                       imp = self.parse_require_call(&child, source);
+288 | | ...                   }
+    | |_______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+285 ~                             "call_expression"
+286 ~                                 if imp.is_none() => {
+287 |                                     imp = self.parse_require_call(&child, source);
+288 ~                                 }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/languages/typescript.rs:313:33
+    |
+313 | / ...                   if imp.is_none() {
+314 | | ...                       imp = self.parse_require_call(&child, source);
+315 | | ...                   }
+    | |_______________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+312 ~                             "call_expression"
+313 ~                                 if imp.is_none() => {
+314 |                                     imp = self.parse_require_call(&child, source);
+315 ~                                 }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/resolution.rs:396:17
+    |
+396 | /                 if best_scoped.is_none_or(|prev| vt.line > prev.line) {
+397 | |                     best_scoped = Some(vt);
+398 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+394 ~             Some(scope) if scope == caller_name
+395 |                 // Scoped match: prefer latest line
+396 ~                 && best_scoped.is_none_or(|prev| vt.line > prev.line) => {
+397 |                     best_scoped = Some(vt);
+398 ~                 }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/callgraph/resolution.rs:402:17
+    |
+402 | /                 if best_module.is_none_or(|prev| vt.line > prev.line) {
+403 | |                     best_module = Some(vt);
+404 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+400 ~             None
+401 |                 // Module-level match: prefer latest line
+402 ~                 if best_module.is_none_or(|prev| vt.line > prev.line) => {
+403 |                     best_module = Some(vt);
+404 ~                 }
+    |
+
+error: deref which would be done by auto-deref
+   --> crates/tldr-core/src/callgraph/builder_v2.rs:730:35
+    |
+730 |         let file_path: &PathBuf = *file_path;
+    |                                   ^^^^^^^^^^ help: try: `file_path`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#explicit_auto_deref
+    = note: `-D clippy::explicit-auto-deref` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::explicit_auto_deref)]`
+
+error: deref which would be done by auto-deref
+   --> crates/tldr-core/src/callgraph/builder_v2.rs:731:57
+    |
+731 |         let file_ir: &super::cross_file_types::FileIR = *file_ir;
+    |                                                         ^^^^^^^^ help: try: `file_ir`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#explicit_auto_deref
+
+error: deref which would be done by auto-deref
+   --> crates/tldr-core/src/callgraph/builder_v2.rs:825:35
+    |
+825 |         let file_path: &PathBuf = *file_path;
+    |                                   ^^^^^^^^^^ help: try: `file_path`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#explicit_auto_deref
+
+error: deref which would be done by auto-deref
+   --> crates/tldr-core/src/callgraph/builder_v2.rs:826:57
+    |
+826 |         let file_ir: &super::cross_file_types::FileIR = *file_ir;
+    |                                                         ^^^^^^^^ help: try: `file_ir`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#explicit_auto_deref
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/cognitive.rs:264:5
+    |
+264 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+    = note: `-D clippy::unnecessary-sort-by` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_sort_by)]`
+help: try
+    |
+264 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+264 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/cognitive.rs:320:5
+    |
+320 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+320 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+320 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+    |
+
+error: this `if` can be collapsed into the outer `match`
+    --> crates/tldr-core/src/metrics/cognitive.rs:1191:17
+     |
+1191 | /                 if self.get_logical_operator(node).is_some() {
+1192 | |                     self.cyclomatic += 1;
+1193 | |                 }
+     | |_________________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+     |
+1190 ~             "boolean_operator" | "binary_expression"
+1191 ~                 if self.get_logical_operator(node).is_some() => {
+1192 |                     self.cyclomatic += 1;
+1193 ~                 }
+     |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/metrics/cognitive.rs:1412:5
+     |
+1412 |     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+1412 -     functions.sort_by(|a, b| b.cognitive.cmp(&a.cognitive));
+1412 +     functions.sort_by_key(|b| std::cmp::Reverse(b.cognitive));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/metrics/loc.rs:806:9
+    |
+806 |         vec.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+806 -         vec.sort_by(|a, b| b.total_lines.cmp(&a.total_lines));
+806 +         vec.sort_by_key(|b| std::cmp::Reverse(b.total_lines));
+    |
+
+error: this `if` statement can be collapsed
+   --> crates/tldr-core/src/dfg/extractor.rs:827:21
+    |
+827 | /                     if matches!(self.language, Language::Scala) {
+828 | |                         if name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+...   |
+837 | |                     }
+    | |_____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_if
+    = note: `-D clippy::collapsible-if` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::collapsible_if)]`
+help: collapse nested if block
+    |
+827 ~                     if matches!(self.language, Language::Scala)
+828 ~                         && name.chars().next().is_some_and(|c| c.is_ascii_uppercase()) {
+829 |                             // Recurse into children so any nested identifiers
+...
+835 |                             return Ok(());
+836 ~                         }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+    --> crates/tldr-core/src/ssa/analysis.rs:1712:13
+     |
+1712 | /             if kind == "binary_operator" {
+1713 | |                 if let Some(op) = node.child_by_field_name("operator") {
+1714 | |                     if node_text(&op, source) == "=" {
+1715 | |                         if let Some(left) = node.child_by_field_name("left") {
+...    |
+1723 | |             }
+     | |_____________^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+     |
+1710 ~         Language::Elixir
+1711 |             // In Elixir, `x = expr` is a binary_operator with `=` operator
+1712 ~             if kind == "binary_operator" => {
+1713 |                 if let Some(op) = node.child_by_field_name("operator") {
+ ...
+1722 |                 }
+1723 ~             }
+     |
+
+error: redundant reference in `format!` argument
+   --> crates/tldr-core/src/ssa/memory.rs:595:38
+    |
+595 |             return format!("new {}", &after_new[..paren_pos].trim());
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: remove the redundant `&`: `after_new[..paren_pos].trim()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#useless_borrows_in_formatting
+    = note: `-D clippy::useless-borrows-in-formatting` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::useless_borrows_in_formatting)]`
+
+error: this block may be rewritten with the `?` operator
+   --> crates/tldr-core/src/surface/cpp.rs:400:12
+    |
+400 |       } else if let Some(index) = line.find("struct ") {
+    |  ____________^
+401 | |         (index, true)
+402 | |     } else {
+403 | |         return None;
+404 | |     };
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+help: replace it with
+    |
+400 ~     } else {
+401 +         let index = line.find("struct ")?;
+402 +         (index, true)
+403 ~     };
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/surface/kotlin.rs:292:17
+    |
+292 | /                 if tokens.get(idx + 1) == Some(&"class") {
+293 | |                     if let Some(name) = tokens.get(idx + 2) {
+294 | |                         return (*name).to_string();
+295 | |                     }
+296 | |                 }
+    | |_________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+291 ~             "enum"
+292 ~                 if tokens.get(idx + 1) == Some(&"class") => {
+293 |                     if let Some(name) = tokens.get(idx + 2) {
+294 |                         return (*name).to_string();
+295 |                     }
+296 ~                 }
+    |
+
+error: this `if` can be collapsed into the outer `match`
+   --> crates/tldr-core/src/surface/ocaml.rs:439:21
+    |
+439 | /                     if name.is_some() && type_text.is_none() {
+440 | |                         type_text = child
+441 | |                             .utf8_text(source.as_bytes())
+442 | |                             .ok()
+443 | |                             .map(|s| s.trim().to_string());
+444 | |                     }
+    | |_____________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#collapsible_match
+help: collapse nested if block
+    |
+437 ~                 kind if kind != "val" && kind != ":"
+438 |                     // The first non-`val`/`:`/name child is the type expression.
+439 ~                     && name.is_some() && type_text.is_none() => {
+440 |                         type_text = child
+...
+443 |                             .map(|s| s.trim().to_string());
+444 ~                     }
+    |
+
+error: found call to `str::trim_start` before `str::split_whitespace`
+   --> crates/tldr-core/src/surface/scala.rs:251:18
+    |
+251 |               line.trim_start()
+    |  __________________^
+252 | |                 .split_whitespace()
+    | |_________________^ help: remove `trim_start()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#trim_split_whitespace
+    = note: `-D clippy::trim-split-whitespace` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::trim_split_whitespace)]`
+
+error: consider using `sort_by_key`
+  --> crates/tldr-core/src/fix/patch.rs:34:5
+   |
+34 |     sorted_edits.sort_by(|a, b| b.line.cmp(&a.line));
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+   |
+34 -     sorted_edits.sort_by(|a, b| b.line.cmp(&a.line));
+34 +     sorted_edits.sort_by_key(|b| std::cmp::Reverse(b.line));
+   |
+
+error: found call to `str::trim` before `str::split_whitespace`
+   --> crates/tldr-core/src/fix/python.rs:672:22
+    |
+672 |                   part.trim()
+    |  ______________________^
+673 | |                     .split_whitespace()
+    | |_____________________^ help: remove `trim()`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#trim_split_whitespace
+
+error: `line_no.saturating_sub(3)` is never smaller than `0` and has therefore no effect
+   --> crates/tldr-core/src/fix/rust_lang.rs:340:32
+    |
+340 |             let search_start = line_no.saturating_sub(3).max(0);
+    |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ help: try: `line_no.saturating_sub(3)`
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_min_or_max
+    = note: `-D clippy::unnecessary-min-or-max` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::unnecessary_min_or_max)]`
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/wrappers/secure.rs:138:5
+    |
+138 | /     report
+139 | |         .findings
+140 | |         .sort_by(|a, b| severity_rank(&a.severity).cmp(&severity_rank(&b.severity)));
+    | |____________________________________________________________________________________^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+140 -         .sort_by(|a, b| severity_rank(&a.severity).cmp(&severity_rank(&b.severity)));
+140 +         .sort_by_key(|a| severity_rank(&a.severity));
+    |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/churn.rs:1230:5
+     |
+1230 |     result.sort_by(|a, b| b.commits.cmp(&a.commits));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+1230 -     result.sort_by(|a, b| b.commits.cmp(&a.commits));
+1230 +     result.sort_by_key(|b| std::cmp::Reverse(b.commits));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/cohesion.rs:320:5
+    |
+320 |     all_classes.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+320 -     all_classes.sort_by(|a, b| b.lcom4.cmp(&a.lcom4));
+320 +     all_classes.sort_by_key(|b| std::cmp::Reverse(b.lcom4));
+    |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/complexity.rs:249:5
+    |
+249 |     all_functions.sort_by(|a, b| b.cyclomatic.cmp(&a.cyclomatic));
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+249 -     all_functions.sort_by(|a, b| b.cyclomatic.cmp(&a.cyclomatic));
+249 +     all_functions.sort_by_key(|b| std::cmp::Reverse(b.cyclomatic));
+    |
+
+error: doc list item without indentation
+   --> crates/tldr-core/src/quality/debt.rs:453:5
+    |
+453 | /// Map a debt-minute value to a severity bucket name.
+    |     ^
+    |
+    = help: if this is supposed to be its own paragraph, add a blank line
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#doc_lazy_continuation
+    = note: `-D clippy::doc-lazy-continuation` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::doc_lazy_continuation)]`
+help: indent this line
+    |
+453 | ///   Map a debt-minute value to a severity bucket name.
+    |     ++
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/debt.rs:2727:5
+     |
+2727 |     all_issues.sort_by(|a, b| b.debt_minutes.cmp(&a.debt_minutes));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+2727 -     all_issues.sort_by(|a, b| b.debt_minutes.cmp(&a.debt_minutes));
+2727 +     all_issues.sort_by_key(|b| std::cmp::Reverse(b.debt_minutes));
+     |
+
+error: consider using `sort_by_key`
+    --> crates/tldr-core/src/quality/debt.rs:2731:5
+     |
+2731 |     sorted_files.sort_by(|a, b| b.total_minutes.cmp(&a.total_minutes));
+     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+     |
+2731 -     sorted_files.sort_by(|a, b| b.total_minutes.cmp(&a.total_minutes));
+2731 +     sorted_files.sort_by_key(|b| std::cmp::Reverse(b.total_minutes));
+     |
+
+error: consider using `sort_by_key`
+   --> crates/tldr-core/src/quality/similarity.rs:271:9
+    |
+271 |         functions.sort_by(|a, b| b.complexity.cmp(&a.complexity));
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#unnecessary_sort_by
+help: try
+    |
+271 -         functions.sort_by(|a, b| b.complexity.cmp(&a.complexity));
+271 +         functions.sort_by_key(|b| std::cmp::Reverse(b.complexity));
+    |
+
+error: explicit call to `.into_iter()` in function argument accepting `IntoIterator`
+    --> crates/tldr-core/src/quality/smells.rs:2177:32
+     |
+2177 |                         .chain(fir.calls.get(&method.name).into_iter())
+     |                                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     |
+note: this parameter accepts any `IntoIterator`, so you don't need to call `.into_iter()`
+    --> ~/.rustup/toolchains/stable-aarch64-apple-darwin/lib/rustlib/src/rust/library/core/src/iter/traits/iterator.rs:513:12
+     |
+ 513 |         U: [const] IntoIterator<Item = Self::Item>,
+     |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+     = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#useless_conversion
+     = note: `-D clippy::useless-conversion` implied by `-D warnings`
+     = help: to override `-D warnings` add `#[allow(clippy::useless_conversion)]`
+help: consider removing the `.into_iter()`
+     |
+2177 -                         .chain(fir.calls.get(&method.name).into_iter())
+2177 +                         .chain(fir.calls.get(&method.name))
+     |
+
+error: this block may be rewritten with the `?` operator
+   --> crates/tldr-core/src/security/secrets.rs:533:12
+    |
+533 |       } else if let Some(idx) = line.find(':') {
+    |  ____________^
+534 | |         &line[idx + 1..]
+535 | |     } else {
+536 | |         return None;
+537 | |     };
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+help: replace it with
+    |
+533 ~     } else {
+534 +         let idx = line.find(':')?;
+535 +         &line[idx + 1..]
+536 ~     };
+    |
+
+error: this block may be rewritten with the `?` operator
+   --> crates/tldr-core/src/security/secrets.rs:543:12
+    |
+543 |       } else if let Some(stripped) = trimmed.strip_prefix('\'') {
+    |  ____________^
+544 | |         ('\'', stripped)
+545 | |     } else {
+546 | |         return None;
+547 | |     };
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#question_mark
+help: replace it with
+    |
+543 ~     } else {
+544 +         let stripped = trimmed.strip_prefix('\'')?;
+545 +         ('\'', stripped)
+546 ~     };
+    |
+
+error: match expression looks like `matches!` macro
+   --> crates/tldr-core/src/patterns/naming.rs:209:5
+    |
+209 | /     match (actual, expected) {
+210 | |         (
+211 | |             NamingCase::LowerAlpha,
+212 | |             NamingCase::SnakeCase | NamingCase::CamelCase | NamingCase::LowerAlpha,
+...   |
+218 | |         _ => false,
+219 | |     }
+    | |_____^
+    |
+    = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#match_like_matches_macro
+    = note: `-D clippy::match-like-matches-macro` implied by `-D warnings`
+    = help: to override `-D warnings` add `#[allow(clippy::match_like_matches_macro)]`
+help: use `matches!` directly
+    |
+209 ~     matches!((actual, expected), (
+210 +             NamingCase::LowerAlpha,
+211 +             NamingCase::SnakeCase | NamingCase::CamelCase | NamingCase::LowerAlpha,
+212 +         ) | (
+213 +             NamingCase::UpperAlpha,
+214 +             NamingCase::PascalCase | NamingCase::UpperSnakeCase | NamingCase::UpperAlpha,
+215 +         ))
+    |
+
+error: you seem to want to iterate on a map's values
+  --> crates/tldr-core/src/inheritance/patterns.rs:25:26
+   |
+25 |     for (_name, node) in graph.nodes.iter_mut() {
+   |                          ^^^^^^^^^^^^^^^^^^^^^^
+   |
+   = help: for further information visit https://rust-lang.github.io/rust-clippy/rust-1.97.0/index.html#for_kv_map
+   = note: `-D clippy::for-kv-map` implied by `-D warnings`
+   = help: to override `-D warnings` add `#[allow(clippy::for_kv_map)]`
+help: use the corresponding method
+   |
+25 -     for (_name, node) in graph.nodes.iter_mut() {
+25 +     for node in graph.nodes.values_mut() {
+   |
+
+error: could not compile `tldr-core` (lib) due to 52 previous errors
+clippy_exit=101

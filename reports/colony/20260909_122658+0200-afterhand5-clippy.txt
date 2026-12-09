@@ -1,0 +1,4 @@
+    Blocking waiting for file lock on build directory
+    Checking tldr-cli v0.4.1-fork.1 (~/Code/tldr-code/crates/tldr-cli)
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 33.55s
+clippy_exit=0
