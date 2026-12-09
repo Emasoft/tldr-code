@@ -7,8 +7,8 @@
 - **Walks that dropped an unreadable folder in silence now name it** (TRDD-8C9BR81A,
   slug `unreadable-folder-sites-v1`, `crates/tldr-core/src/analysis/importers.rs`,
   `importers/ts_alias.rs`, `callgraph/module_index.rs`, `types.rs`,
-  `crates/tldr-cli/src/commands/contracts/verify.rs`). Nine sites that ignored a failed
-  `read_dir` or an `ignore` error now record the folder in the walk record. Not changed:
+  `crates/tldr-cli/src/commands/contracts/verify.rs`). Eight sites (nine dropped errors) that
+  ignored a failed `read_dir` or an `ignore` error now record the folder in the walk record. Not changed:
   `detect_python_src_root`, the per-entry `flatten()` drops, `walk_tree_folder`, and the
   separate tldr-daemon HTTP crate. The new tests fail under root on purpose, because a
   readable folder would make them pass for no reason.
