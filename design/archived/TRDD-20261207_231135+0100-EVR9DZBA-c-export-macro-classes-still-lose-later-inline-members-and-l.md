@@ -1,10 +1,10 @@
 ---
 trdd-id: EVR9DZBA
 title: C++ export-macro classes still lose later inline members and label methods as functions
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-09T02:23:18+0100
+updated: 2026-12-09T03:24:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -26,6 +26,7 @@ Left open by TRDD-Y5QF9M88 (e74b55ff). (1) In class API Widget : public Base { p
 
 - 2026-12-07T23:11:35+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-12-07 note: e74b55ff was verified on clean copies archived from HEAD ed128617 (reports_dev/verify-y5q, local only), not '592-plus-later' as its commit message says. The two new tldr-core unit tests (test_macro_class_name_and_bases_in_every_misparse_shape, test_extract_calls_export_macro_class_methods) had no red run.
+- 2026-12-09T03:24:10+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column todo).
 
 ## Fix plan 2026-12-09
 
@@ -43,6 +44,7 @@ Third full exhaustive_matrix rerun: 677 passed, 0 failed, exit 0 (HEAD 1ee043f5 
 ## Closing decision (2026-12-09)
 
 D1 recovery limits decided: kept conservative, documented on IR5UHAFK (read from macro_class_later_members). The D2 remainder is also on IR5UHAFK. Done here: D5, D3, D1 for the card shape, D4 tests; wide verify and full exhaustive_matrix green (677). Not done here: D2 remainder and the D1 limits, both carried to IR5UHAFK. The full tldr-cli suite was never run unfiltered; its known-red set is on 2U7D9PNS.
+D2 remainder landed in fa6885bc under TRDD-IR5UHAFK and passed the wider verify (8 tldr-cli test files, exit 0); box 5 ticked on that evidence. D1 limits and item (d) stay as documented on IR5UHAFK.
 
 ## Acceptance
 
@@ -50,4 +52,4 @@ D1 recovery limits decided: kept conservative, documented on IR5UHAFK (read from
 - [x] D3 interface lists bases for macro classes and plain classes (3253d7da)
 - [x] D1 later inline members of a macro class are recovered for the card shape; wider shapes decided conservative, see IR5UHAFK
 - [x] D4 negative tests for plain class and function-local declaration exist (they do not reach the misparse gate, by the worker)
-- [ ] D2 structure labels inline methods of macro classes as method, not function: PARTIAL in 3253d7da, remainder on TRDD-IR5UHAFK, so this card stays open until that remainder lands
+- [x] D2 structure labels inline methods of macro classes as method, not function: PARTIAL in 3253d7da, remainder on TRDD-IR5UHAFK, so this card stays open until that remainder lands
