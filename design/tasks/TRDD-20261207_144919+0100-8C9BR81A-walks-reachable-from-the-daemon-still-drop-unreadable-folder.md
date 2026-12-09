@@ -4,7 +4,7 @@ title: Walks reachable from the daemon still drop unreadable folders silently
 column: todo
 status: tasked
 created: 2026-12-07T14:49:19+0100
-updated: 2026-12-09T10:28:54+0100
+updated: 2026-12-09T11:00:15+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -37,3 +37,4 @@ Update 2026-12-09, commit 43983b54: the spec.md paragraph is done. crates/tldr-c
 Check 2026-12-09, read in the source: review finding (1) is already done. All 8 unreadable_8c9 tests skip when the mode-000 folder stays readable (Locked8c9::new returns None in importers.rs and types.rs; verify.rs:744 and module_index.rs:1891 test read_dir().is_ok() and return). The note above that says it is held back is stale for (1). Still open: (2) run the other suites that reach from_path_with_siblings, collect_child_dirs and dir_has_file_with_extension; (3) a count assertion for one locked folder; (4) a read of the 7fb95232 source diff.
 Suites run 2026-12-09 (reports/8c9br81a-suites/20261209_101743+0100-suites.md): tldr-core lib filters unreadable_8c9 (7), from_path_with_siblings (1), collect_child_dirs (1), dir_has_file_with_extension (1) and tldr-cli lib unreadable_8c9 (1) pass, one run each, nice, load 27-65. No test under crates/tldr-core/tests references the three helpers. Review item 2 stays PARTLY open: the cpp, structure and exhaustive_matrix suites named in it were not run. Items 3 and 4 open.
 Item 3 done 2026-12-09 (importers.rs, rust_bin_files and collect_rs_files tests assert the locked folder is named once; tldr-core lib unreadable_8c9 7 passed as uid 501, one run, loaded host). The other 6 tests have no count assertion. Items 4 (read the 7fb95232 source diff) and the remainder of 2 stay open.
+Item 4 PARTLY done 2026-12-09, read in the source (not git show): walker.rs:430 read_dir_or_record records every read_dir error except NotFound and returns None, callers return early or continue; importers.rs collect_rs_files (323) and types.rs dir_has_file_with_extension (1069) and collect_child_dirs (1159) call it at the top of the function and keep their old result on None (false, empty list, return). No defect seen in those. NOT read: rust_bin_files body, from_path_with_siblings body, ts_alias, module_index build walk, verify.rs find_test_dirs, the CHANGELOG lines. One read, no run beyond the earlier test results.
