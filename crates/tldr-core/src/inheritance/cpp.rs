@@ -392,7 +392,7 @@ fn extract_class_specifier(
 /// (`struct Foo;`) has no `declaration` parent with a `declarator` and stays too.
 /// Fields and parameters (`field_declaration`, `parameter_declaration`) are not
 /// covered here.
-pub fn is_variable_type_specifier(node: &Node) -> bool {
+pub(crate) fn is_variable_type_specifier(node: &Node) -> bool {
     matches!(node.kind(), "class_specifier" | "struct_specifier")
         && node.child_by_field_name("body").is_none()
         && node.parent().is_some_and(|p| {
