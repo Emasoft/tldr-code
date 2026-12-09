@@ -4,7 +4,7 @@ title: Walks reachable from the daemon still drop unreadable folders silently
 column: todo
 status: tasked
 created: 2026-12-07T14:49:19+0100
-updated: 2026-12-07T15:03:03+0100
+updated: 2026-12-09T04:03:12+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,7 @@ Left by TRDD-3RTDMPCX (6585f7f3). The per-request walk record names unreadable f
 ## Notes
 
 2026-12-07: the daemon spec (crates/tldr-cli/src/commands/daemon/spec.md) describes the {result, walk_issues} wrapper in three sections, but its untagged DaemonResponse sketch shows no such shape (the docs worker flagged it). The code parses the wrapper as the Result variant (test in 6585f7f3); the spec sketch should be brought in line and the three paragraphs reduced to one.
+
+## Fix status 2026-12-09
+
+Commit 7fb95232 (partial). Nine sites now record the unreadable folder (importers x2, ts_alias, module_index build walk, types x3, verify). Evidence: 8 new tests red then green, tldr-core lib 5330 ok, tldr-cli lib 1588 ok, scoped_walk_record_v1 16 ok and scoped_walk_client_v1 6 ok, fmt and clippy all-targets clean (result lines read by search, load 16 to 25 one-sample gates). Still open on this card: tldr-daemon HTTP crate (no walk record), the daemon Search arm and text::search_collect, detect_python_src_root (left on purpose, record would depend on readdir order), per-entry flatten drops, walk_tree_folder (propagates the error, path not checked), the spec.md sketch paragraph. Caveats: the new tests fail under root by design; a case-insensitive disk may name one src twice; the ts worker test does not isolate the scope propagation from the read_dir_or_record change; the record caps at MAX_RECORDED_WALK_ISSUES without a marker. target-shared removed.
