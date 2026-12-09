@@ -451,12 +451,9 @@ pub enum DaemonResponse {
         flushed: bool,
     },
     
-    /// Generic JSON result (for analysis commands)
-    Result {
-        status: String,
-        #[serde(flatten)]
-        data: serde_json::Value,
-    },
+    /// Generic JSON result (for analysis commands): holds any JSON value.
+    /// Also parses the walk-issues wrapper `{"result": ..., "walk_issues": [...]}`.
+    Result(serde_json::Value),
     
     /// Error response
     Error {
@@ -474,7 +471,7 @@ pub struct AllSessionsSummary {
 }
 ```
 
-When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
+When the walk of a daemon request could not open a folder, the daemon wraps an analysis answer (the `Result` variant) as `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. The wrapper is itself a JSON value, so a client parses it as the `Result` variant, with the original answer under `result`; `path` is null when the issue names no folder. Any other response variant has no room for the field: it is sent unchanged, and the daemon log gets a warning with the number of unopened folders and the first one. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
 
 ## Commands
 
@@ -702,8 +699,6 @@ tldr daemon query search --json '{"pattern": "fn main"}'
 |-------|---------|-----------|
 | `NotRunning` | "Error: Daemon not running" | 1 |
 | `InvalidMessage` | "Invalid JSON parameters: {reason}" | 1 |
-
-When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
 
 ---
 
@@ -1015,8 +1010,6 @@ fn compute_tcp_port(project: &Path) -> u16 {
 - **Response:** `{...}\n`
 - **Encoding:** UTF-8
 - **Max message size:** 10MB (enforced before allocation)
-
-When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached, and `tldr daemon warm` says which slots it did not cache.
 
 ### Connection Handling
 
