@@ -4,7 +4,7 @@ title: C++ structure still mislabels macro-class and struct inline methods as fu
 column: backburner
 status: tasked
 created: 2026-12-09T00:35:08+0100
-updated: 2026-12-09T00:35:22+0100
+updated: 2026-12-09T02:23:04+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -30,3 +30,7 @@ Left by TRDD-EVR9DZBA (commit 3253d7da), per the fix worker's report reports/EVR
 ## Acceptance conditions
 
 - [ ] (a) to (c) each have a red test and are fixed or named as intentionally unchanged
+
+## Carried from EVR9DZBA (2026-12-09)
+
+D1 limits, by reading macro_class_later_members (callgraph/languages/cpp.rs 222-250): later members are recovered only when the run after the first member is function_definition and comment siblings closed by an ERROR node starting with a closing brace. A field, a declaration, an access label, or any other node in that run makes it return nothing, so those members stay free functions, as before 3253d7da. The namespace case is not tested. This is conservative by design (a free function after a complete class is never taken in) and is not a regression. Fixing it needs a dump of the real node shapes for those cases first.

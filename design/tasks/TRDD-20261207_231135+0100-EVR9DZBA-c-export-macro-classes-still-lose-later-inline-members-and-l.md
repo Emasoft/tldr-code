@@ -4,7 +4,7 @@ title: C++ export-macro classes still lose later inline members and label method
 column: todo
 status: tasked
 created: 2026-12-07T23:11:35+0100
-updated: 2026-12-09T02:22:28+0100
+updated: 2026-12-09T02:23:18+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-07T23:11:35+0100
+implementation-commits: [3253d7da, 30c47dd6]
 ---
 
 # C++ export-macro classes still lose later inline members and label methods as functions
@@ -38,3 +39,15 @@ Decision on the two new pub items: extract_base_class_clause stays pub (tldr-cli
 Full exhaustive_matrix rerun at HEAD 14e7211d, working tree not archive, gate one sample 33.96, load reached about 80 during the run: 668 passed, 9 failed, all HANG 30s (resources x lua/python/typescript/rust/cpp, search x lua/python/rust, secure x elixir), different set from the first run. By pattern a load flake, but the file has not been seen green as a whole: that needs a quiet-host run. Output reports_dev/verify-evr9/matrix-full.txt. target-shared removed.
 Correction: the first full rerun had 9 failures but 8 HANG lines and 8 panics at exhaustive_matrix.rs:231; test_resources_on_rust failure cause not read. Second full rerun (HEAD, --test-threads 4, start gate one sample 29.8, load fell to 18 by the end): 671 passed, 6 failed, all diagnostics x csharp/kotlin/lua/luau/ocaml/python, all HANG 30s. The 18 diagnostics_on tests rerun alone at load 16 to 18: 18 passed in 10.6s. By these runs the hangs follow load and differ per run; no run of the whole file has been green and no run on base fc82129f of these names exists, so load is the likely cause, not proven. Outputs reports_dev/verify-evr9/matrix-full2.txt, matrix-diag.txt. target-shared removed.
 Third full exhaustive_matrix rerun: 677 passed, 0 failed, exit 0 (HEAD 1ee043f5 working tree, --test-threads 4, start gate one sample 30.3, load 48 at the end, finished in 217.9s). The first two full runs hung under load with different test sets each time, so the hangs were not a fixed set of tests; load is the likely cause. Run shape differs from the default-thread runs. No run on base fc82129f. Output reports_dev/verify-evr9/matrix-full3.txt. target-shared removed. Open: D1 recovery limits only.
+
+## Closing decision (2026-12-09)
+
+D1 recovery limits decided: kept conservative, documented on IR5UHAFK (read from macro_class_later_members). The D2 remainder is also on IR5UHAFK. Done here: D5, D3, D1 for the card shape, D4 tests; wide verify and full exhaustive_matrix green (677). Not done here: D2 remainder and the D1 limits, both carried to IR5UHAFK. The full tldr-cli suite was never run unfiltered; its known-red set is on 2U7D9PNS.
+
+## Acceptance
+
+- [x] D5 variable declarations naming a type yield no type node (3253d7da, tests red then green)
+- [x] D3 interface lists bases for macro classes and plain classes (3253d7da)
+- [x] D1 later inline members of a macro class are recovered for the card shape; wider shapes decided conservative, see IR5UHAFK
+- [x] D4 negative tests for plain class and function-local declaration exist (they do not reach the misparse gate, by the worker)
+- [ ] D2 structure labels inline methods of macro classes as method, not function: PARTIAL in 3253d7da, remainder on TRDD-IR5UHAFK, so this card stays open until that remainder lands
