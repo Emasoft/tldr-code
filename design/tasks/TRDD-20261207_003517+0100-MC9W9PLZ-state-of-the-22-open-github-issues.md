@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-07T00:35:18+0100
+updated: 2026-12-09T10:02:53+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -29,3 +29,7 @@ Closing an issue needs the owner. Fixed on main, not released: 15 to 22, 24 to 2
 
 - [ ] Each issue is rerun with the built binary and its result recorded here
 - [ ] The owner has said which issues to close
+
+## Rerun 2026-12-09
+
+Reruns on the HEAD debug build (target/debug/tldr, mtime 09:40, newer than the last crates/ commit 43983b54), one run each at load 35-44, synthetic fixtures, no timing claims. Reports: reports/mc9w9plz-issue-rerun/20261209_095056+0100-issues-15-22.md and 20261209_094614+0100-issues-24-35.md. Symptom gone: 15 16 17 18 19 20 22 24 25 26 27 28 31 32 (24 and 31 share one run). Issue 17 is graded on the hint text only; the NAME DIR form is still not accepted. Issue 22: the large-tree slowness part is untested. NOT shown: 21 (needs a 37,700-file git root, not built) and 35 (the parent-root search timed out at 120 s, so the missed hit was neither seen nor fixed): the earlier claim here that 35 is fixed on main is unverified. Not rerun: 23, 29, 30, 33, 34, 5. Verified by the main agent: issues 28, 31 and 17 bodies match the reproducers used. No issue was closed or commented.
