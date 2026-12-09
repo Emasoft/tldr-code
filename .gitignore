@@ -79,8 +79,7 @@ tldr-test/
 *.class
 META-INF/
 
-# janitor: report dirs carry private data (paths, hostnames, pasted secrets)
-/reports/
+# reports/ is git-tracked and sanitized (owner rule 2026-11-15); only reports_dev/ is ignored
 /reports_dev/
 
 # local dev scratch (workflow scripts, batch plans); never part of the distribution
