@@ -1133,7 +1133,13 @@ mod tests {
             let _guard = scope.enter();
             rust_bin_files(tmp.path());
         }
-        assert!(names_8c9(&scope.take(), "locked"));
+        let issues = scope.take();
+        assert!(names_8c9(&issues, "locked"));
+        let named = issues
+            .iter()
+            .filter(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with("locked")))
+            .count();
+        assert_eq!(named, 1, "one locked folder must be named once");
     }
 
     #[cfg(unix)]
@@ -1151,7 +1157,13 @@ mod tests {
             let _guard = scope.enter();
             collect_rs_files(&bin, &mut out);
         }
-        assert!(names_8c9(&scope.take(), "locked"));
+        let issues = scope.take();
+        assert!(names_8c9(&issues, "locked"));
+        let named = issues
+            .iter()
+            .filter(|issue| issue.path.as_ref().is_some_and(|p| p.ends_with("locked")))
+            .count();
+        assert_eq!(named, 1, "one locked folder must be named once");
     }
 
     /// The package walk of `ts_alias` runs inside the rayon fan-out of
