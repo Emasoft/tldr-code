@@ -4,7 +4,7 @@ title: Walks reachable from the daemon still drop unreadable folders silently
 column: todo
 status: tasked
 created: 2026-12-07T14:49:19+0100
-updated: 2026-12-09T11:01:23+0100
+updated: 2026-12-09T11:02:32+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -39,3 +39,4 @@ Suites run 2026-12-09 (reports/8c9br81a-suites/20261209_101743+0100-suites.md): 
 Item 3 done 2026-12-09 (importers.rs, rust_bin_files and collect_rs_files tests assert the locked folder is named once; tldr-core lib unreadable_8c9 7 passed as uid 501, one run, loaded host). The other 6 tests have no count assertion. Items 4 (read the 7fb95232 source diff) and the remainder of 2 stay open.
 Item 4 PARTLY done 2026-12-09, read in the source (not git show): walker.rs:430 read_dir_or_record records every read_dir error except NotFound and returns None, callers return early or continue; importers.rs collect_rs_files (323) and types.rs dir_has_file_with_extension (1069) and collect_child_dirs (1159) call it at the top of the function and keep their old result on None (false, empty list, return). No defect seen in those. NOT read: rust_bin_files body, from_path_with_siblings body, ts_alias, module_index build walk, verify.rs find_test_dirs, the CHANGELOG lines. One read, no run beyond the earlier test results.
 Item 4 read, second part 2026-12-09: importers.rs rust_bin_files (293) and types.rs from_path_with_siblings (385) also call read_dir_or_record first and fall back to the old result on None (continue, or the C classification); no defect seen. As already listed open, the entries.flatten() calls still drop a per-ENTRY error silently. Still NOT read: module_index build_with_workspace_roots walk, verify.rs find_test_dirs (294-378), ts_alias package walk, CHANGELOG lines.
+Item 4 read, third part 2026-12-09: every site of 7fb95232 now read in the source (CHANGELOG lines excepted). verify.rs find_test_dirs (294-378) records an unreadable src, Src and the project root through read_dir_or_record, and the is_dir() checks on the fixed test names are untouched; ts_alias packages() (243-279) records the unreadable folder and continues; module_index build_with_workspace_roots (191+) records every walk Err through WalkIssue::from_ignore and continues. Observations, none a defect found: (a) module_index records ALL ignore-walk errors, unlike walker::ok_or_record which skips loops and broken links, so the two may differ on a dangling symlink; whether from_ignore filters was not read; (b) verify.rs and the others still drop a per-ENTRY error with filter_map(ok)/flatten (already listed open); (c) read once, no run beyond the earlier tests. Item 4 is done except the CHANGELOG lines and observation (a).
