@@ -150,11 +150,11 @@ fn parse_scanned(scanned: &ScannedFile, language: &str) -> (PathBuf, FileParseRe
 /// needed files, wherever they are. Returns the files in the order of `files` (the same
 /// list `build_indices_parallel` would give), or `Err(warnings)` when it stopped: the
 /// skipped-file warnings of every file that cannot be read, sorted.
-fn parse_files_until_cap(
+fn parse_files_until_cap_counted(
     files: &[ScannedFile],
     language: &str,
     early: &super::focus::EarlySkip,
-) -> Result<Vec<(PathBuf, FileParseResult)>, Vec<String>> {
+) -> (Result<Vec<(PathBuf, FileParseResult)>, Vec<String>>, usize) {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     let needed = AtomicUsize::new(0);
@@ -176,9 +176,11 @@ fn parse_files_until_cap(
             Some(result)
         })
         .collect();
+    // The number of files actually parsed (the `Some` entries), counted before `results` is moved.
+    let parsed = results.iter().filter(|result| result.is_some()).count();
     if !stop.load(Ordering::Relaxed) {
         // No stop: every file was parsed, in the order of `files`.
-        return Ok(results.into_iter().flatten().collect());
+        return (Ok(results.into_iter().flatten().collect()), parsed);
     }
     // Stopped: the unparsed files must still be reported when they cannot be read,
     // as the full parse would have (a read is far cheaper than a parse), so the
@@ -195,7 +197,25 @@ fn parse_files_until_cap(
         })
         .collect();
     warnings.sort();
-    Err(warnings)
+    (Err(warnings), parsed)
+}
+
+/// search-callgraph-scope-v1 (TRDD-YH1U942P): parse the scanned files of a FOCUSED build,
+/// but stop as soon as the number of files known to need call resolution is above
+/// `early.max_files`: the graph is then skipped whatever the rest of the project holds
+/// (see [`super::focus::EarlySkip`]), so the rest is never parsed.
+///
+/// The files are parsed in parallel and in no particular order, so the file at which it
+/// stops varies, but whether it stops does not: the stop needs only more than `max_files`
+/// needed files, wherever they are. Returns the files in the order of `files` (the same
+/// list `build_indices_parallel` would give), or `Err(warnings)` when it stopped: the
+/// skipped-file warnings of every file that cannot be read, sorted.
+fn parse_files_until_cap(
+    files: &[ScannedFile],
+    language: &str,
+    early: &super::focus::EarlySkip,
+) -> Result<Vec<(PathBuf, FileParseResult)>, Vec<String>> {
+    parse_files_until_cap_counted(files, language, early).0
 }
 
 /// Merge parsed files into the function and class indices and the `FileIR` list
@@ -1705,5 +1725,39 @@ def run():
             !resolved_calls.resolved.is_empty() || !resolved_calls.unresolved.is_empty(),
             "Should have processed some calls"
         );
+    }
+
+    #[test]
+    fn early_stop_parses_only_max_files_plus_one_files_single_thread() {
+        // search-callgraph-scope-v1 (TRDD-YH1U942P): on one thread the parse stops right
+        // after max_files + 1 needed files, so the remaining files are never parsed.
+        let dir = TempDir::new().unwrap();
+        let mut files = Vec::new();
+        for i in 0..12 {
+            let path = dir.path().join(format!("f{i}.py"));
+            std::fs::write(&path, "def target():\n    return 1\n").unwrap();
+            let meta = std::fs::metadata(&path).unwrap();
+            files.push(ScannedFile {
+                path,
+                mtime: meta.modified().unwrap(),
+                size: meta.len(),
+            });
+        }
+        let focus = crate::callgraph::types::CallGraphFocus {
+            names: std::iter::once("target".to_string()).collect(),
+            files: std::iter::once(PathBuf::from("f0.py")).collect(),
+            max_files: 2,
+        };
+        let early =
+            crate::callgraph::focus::EarlySkip::new(&focus).expect("focus has names and files");
+        let pool = rayon::ThreadPoolBuilder::new()
+            .num_threads(1)
+            .build()
+            .unwrap();
+        let (res, parsed) =
+            pool.install(|| parse_files_until_cap_counted(&files, "python", &early));
+        assert!(res.is_err(), "the parse must stop early");
+        assert_eq!(parsed, 3, "stops after max_files + 1 needed files");
+        assert!(parsed < 12);
     }
 }
