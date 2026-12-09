@@ -465,10 +465,9 @@ fn definition_kinds(file: &str) -> Vec<(String, String)> {
 /// cpp-export-macro-members-v1 (TRDD-EVR9DZBA), defect 2: `structure` labels an inline
 /// method of a macro class `method`, as it does for a plain class (the control).
 ///
-/// Not pinned here, still open: the FIRST member with a body right after `public:`
-/// (`W2::Go`) is misparsed as a `declaration` and gets no definition at all, and an
-/// inline method of a plain C++ `struct` (`PS::Do`) is labelled `function` because
-/// `struct_specifier` is not a class scope in `is_inside_class_or_impl`.
+/// `W2::Go` (the first member with a body right after `public:`, misparsed as a
+/// `declaration`) and `PS::Do` (an inline method of a plain C++ `struct`) are pinned in
+/// `cpp_structure_labels_v1.rs` (TRDD-IR5UHAFK).
 #[test]
 fn test_structure_labels_inline_methods_of_macro_class_method() {
     let d = TempDir::new().expect("tempdir");

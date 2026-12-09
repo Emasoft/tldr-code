@@ -182,7 +182,10 @@ impl CppHandler {
     /// this the first inline method of an export-macro class had no call-graph node. Later
     /// members escape the misparse body entirely (the first `}` closes it) and become
     /// top-level siblings; `macro_class_later_members` recovers them.
-    fn misparse_inline_method<'a>(node: &Node<'a>, source: &[u8]) -> Option<(String, Node<'a>)> {
+    pub(crate) fn misparse_inline_method<'a>(
+        node: &Node<'a>,
+        source: &[u8],
+    ) -> Option<(String, Node<'a>)> {
         if node.kind() != "declaration" {
             return None;
         }
@@ -219,7 +222,7 @@ impl CppHandler {
     ///
     /// cpp-export-macro-members-v1 (TRDD-EVR9DZBA) WHY: only the first such member was
     /// recovered (`misparse_inline_method`); `Stop` came out as a free function.
-    fn macro_class_later_members<'a>(node: &Node<'a>, source: &[u8]) -> Vec<Node<'a>> {
+    pub(crate) fn macro_class_later_members<'a>(node: &Node<'a>, source: &[u8]) -> Vec<Node<'a>> {
         let mut members = Vec::new();
         let mut next = node.next_sibling();
         while let Some(sib) = next {

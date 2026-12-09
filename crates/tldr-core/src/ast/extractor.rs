@@ -1471,6 +1471,23 @@ fn extract_cpp_macro_misparse_class_name(node: &Node, source: &str) -> Option<St
     crate::inheritance::cpp::macro_prefixed_class_name(node, source)
 }
 
+/// True when an ancestor of `node` is the misparse of a C++ export-macro class.
+///
+/// cpp-structure-labels-v1 (TRDD-IR5UHAFK): gates the `declaration`-shaped inline method
+/// so the same shape anywhere else is never taken for a method.
+fn has_cpp_macro_misparse_ancestor(node: &Node, source: &str) -> bool {
+    let mut current = node.parent();
+    while let Some(parent) = current {
+        if matches!(parent.kind(), "function_definition" | "declaration")
+            && extract_cpp_macro_misparse_class_name(&parent, source).is_some()
+        {
+            return true;
+        }
+        current = parent.parent();
+    }
+    false
+}
+
 /// Extract C++ methods: function_definition nodes inside class/struct bodies.
 /// Only counts methods with actual bodies (function_definition), not forward
 /// declarations or `= default`/`= delete` stubs.
@@ -2396,7 +2413,14 @@ pub fn extract_definition_entries<'tree>(
     language: Language,
 ) -> Vec<DefinitionEntry<'tree>> {
     let mut entries: Vec<DefinitionEntry> = Vec::new();
-    collect_definition_entries(tree.root_node(), source, language, &mut entries);
+    let mut claimed: HashSet<usize> = HashSet::new();
+    collect_definition_entries(
+        tree.root_node(),
+        source,
+        language,
+        &mut entries,
+        &mut claimed,
+    );
     // One numbering implementation for `kind == "call"` names: apply it to
     // the infos and copy back (zip is order-stable and only names move).
     let mut infos: Vec<DefinitionInfo> = entries.iter().map(|e| e.info.clone()).collect();
@@ -2435,6 +2459,9 @@ fn collect_definition_entries<'tree>(
     source: &str,
     language: Language,
     entries: &mut Vec<DefinitionEntry<'tree>>,
+    // cpp-structure-labels-v1: node ids of top-level C++ functions that are later
+    // members of a misparsed export-macro class (labelled `method`).
+    claimed: &mut HashSet<usize>,
 ) {
     let kind = node.kind();
 
@@ -2511,6 +2538,29 @@ fn collect_definition_entries<'tree>(
         is_func = false;
         is_class = false;
     }
+    // cpp-structure-labels-v1 (TRDD-IR5UHAFK) WHY: in `class API W : public B { public:
+    // void Run() {..} void Stop() {..} };` tree-sitter reads `Run` (the first member with a
+    // body after an access label) as a `declaration` with an `initializer_list` body, so it
+    // got no definition at all, and the first `}` closes the misparse so `Stop` and later
+    // members become top-level `function_definition`s labelled `function`. Both use the
+    // call-graph matchers for the same shapes; nothing else in a file is taken in.
+    use crate::callgraph::languages::cpp::CppHandler;
+    let cpp_misparse_method: Option<String> =
+        if language == Language::Cpp && kind == "declaration" && cpp_macro_class.is_none() {
+            CppHandler::misparse_inline_method(&node, source.as_bytes())
+                .map(|(name, _body)| name)
+                .filter(|_| has_cpp_macro_misparse_ancestor(&node, source))
+        } else {
+            None
+        };
+    if cpp_misparse_method.is_some() {
+        is_func = true;
+    }
+    if cpp_macro_class.is_some() {
+        for member in CppHandler::macro_class_later_members(&node, source.as_bytes()) {
+            claimed.insert(member.id());
+        }
+    }
 
     // VAL-001: In C, `struct_specifier` / `enum_specifier` without a `body`
     // field is a bare type reference (parameter type like `struct sockaddr *a`,
@@ -2524,6 +2574,7 @@ fn collect_definition_entries<'tree>(
     if (is_func || is_class) && !is_bodyless_c_specifier {
         if let Some(name) = cpp_macro_class
             .clone()
+            .or_else(|| cpp_misparse_method.clone())
             .or_else(|| get_definition_node_name(node, source, language))
         {
             // symbol-fidelity-v1: `line_start` is the first line of the
@@ -2563,7 +2614,10 @@ fn collect_definition_entries<'tree>(
                 }
             } else {
                 // Check if inside a class/impl => method
-                if is_inside_class_or_impl(&node, source, language) {
+                // cpp-structure-labels-v1: `claimed` holds the later members of a
+                // misparsed macro class, hoisted to top level (see that block above).
+                if is_inside_class_or_impl(&node, source, language) || claimed.contains(&node.id())
+                {
                     "method"
                 } else if is_go_method_with_receiver(&node, language) {
                     // cross-language-extraction-v2 P2.BUG-1: Go methods are
@@ -2616,7 +2670,7 @@ fn collect_definition_entries<'tree>(
     // Recurse into children
     let mut cursor = node.walk();
     for child in node.children(&mut cursor) {
-        collect_definition_entries(child, source, language, entries);
+        collect_definition_entries(child, source, language, entries, claimed);
     }
 }
 
@@ -4068,6 +4122,7 @@ fn is_inside_class_or_impl(node: &Node, source: &str, language: Language) -> boo
                 | "class_declaration"
                 | "abstract_class_declaration"  // TS (VAL-001)
                 | "class_specifier"   // C++
+                // cpp-structure-labels-v1: C++ `struct_specifier` is checked below.
                 | "class"             // Ruby
                 | "class_body"
                 | "impl_item"
@@ -4079,6 +4134,11 @@ fn is_inside_class_or_impl(node: &Node, source: &str, language: Language) -> boo
                 | "object_declaration" // Kotlin
         ) || (kind == "module" && module_is_class)
         // Ruby module
+        // cpp-structure-labels-v1 (TRDD-IR5UHAFK) WHY: an inline method of a plain C++
+        // `struct` was labelled `function` while the same member of a `class` gave
+        // `method`. Gated on C++ so C (and any other grammar with `struct_specifier`)
+        // keeps its old output.
+            || (kind == "struct_specifier" && language == Language::Cpp)
         {
             return true;
         }
