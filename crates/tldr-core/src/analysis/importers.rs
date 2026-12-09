@@ -1092,16 +1092,17 @@ mod tests {
 
     #[cfg(unix)]
     impl Locked8c9 {
-        fn new(dir: PathBuf) -> Self {
+        fn new(dir: PathBuf) -> Option<Self> {
             use std::os::unix::fs::PermissionsExt;
             std::fs::create_dir_all(&dir).unwrap();
             std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
             let locked = Locked8c9(dir);
-            assert!(
-                std::fs::read_dir(&locked.0).is_err(),
-                "mode 000 did not make the folder unreadable (running as root?)"
-            );
-            locked
+            // Skipped on purpose: when the folder stays readable (root) the test cannot prove anything.
+            if std::fs::read_dir(&locked.0).is_ok() {
+                eprintln!("skipping: mode-000 folder is still readable (running as root?)");
+                return None;
+            }
+            Some(locked)
         }
     }
 
@@ -1124,7 +1125,9 @@ mod tests {
     #[test]
     fn unreadable_8c9_rust_bin_files_names_the_folder() {
         let tmp = tempfile::tempdir().unwrap();
-        let _locked = Locked8c9::new(tmp.path().join("locked"));
+        let Some(_locked) = Locked8c9::new(tmp.path().join("locked")) else {
+            return;
+        };
         let scope = crate::walker::WalkScope::new();
         {
             let _guard = scope.enter();
@@ -1139,7 +1142,9 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let bin = tmp.path().join("bin");
         std::fs::create_dir(&bin).unwrap();
-        let _locked = Locked8c9::new(bin.join("locked"));
+        let Some(_locked) = Locked8c9::new(bin.join("locked")) else {
+            return;
+        };
         let scope = crate::walker::WalkScope::new();
         let mut out = Vec::new();
         {
@@ -1165,7 +1170,9 @@ mod tests {
             )
             .unwrap();
         }
-        let _locked = Locked8c9::new(tmp.path().join(".locked"));
+        let Some(_locked) = Locked8c9::new(tmp.path().join(".locked")) else {
+            return;
+        };
         let scope = crate::walker::WalkScope::new();
         {
             let _guard = scope.enter();
