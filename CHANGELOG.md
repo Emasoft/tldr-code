@@ -4,6 +4,13 @@
 
 ### Fixed
 
+- **C++ structure labels inline methods of macro classes and plain structs as method**
+  (TRDD-IR5UHAFK, slug `cpp-structure-labels-v1`, `crates/tldr-core/src/ast/extractor.rs`,
+  `crates/tldr-core/src/callgraph/languages/cpp.rs`). An inline method of a plain C++
+  `struct` was labelled `function`; the first member after an access label of an
+  export-macro class had no definition and its later members were labelled `function`. The
+  struct rule is gated on C++, so C keeps its output. Provisional: exhaustive_matrix and the
+  other suites that read definitions have not been run on it.
 - **C++ export-macro classes keep every inline member; variable types are not classes**
   (TRDD-EVR9DZBA, slug `cpp-export-macro-members-v1`,
   `crates/tldr-core/src/callgraph/languages/cpp.rs`, `crates/tldr-core/src/inheritance/cpp.rs`,
