@@ -1,0 +1,39 @@
+---
+trdd-id: XBNG9QF5
+title: Outlines print secret values from env, data and config files
+column: todo
+status: tasked
+created: 2026-12-11T00:43:44+0100
+updated: 2026-12-11T00:44:02+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: security
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-11T00:43:44+0100
+---
+
+# Outlines print secret values from env, data and config files
+
+## Approval log
+
+- 2026-12-11T00:43:44+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Exposure
+
+- Measured 2026-12-10 with fake values on the installed tldr: 'structure' prints values of .env (signature), .json, .yaml, .toml, every .csv cell, and '#' comment lines of text files as headings. The new build also does so for .jsonc and .json5.
+- .env is deliberate and tested: dotfiles.rs:155 puts the value into signature.
+- Config outlines still leak in these shapes (traced, not all run): a stray quote pairing with a real opener on one line; a quote after an unquoted ' #' or ' ;'; an unquoted wrapped value line read as a key; a value line shaped [..].
+
+## Owner decisions
+
+- Open: should .env, JSON, YAML, TOML and CSV outlines show names only? It changes tested behaviour, so it waits for the owner.
+
+## Acceptance
+
+- [ ] Each shape above has a fake-value test showing the value absent from name and signature, or this card records that the owner keeps it.
+- [ ] README and SKILL.md say which outputs can contain values.
