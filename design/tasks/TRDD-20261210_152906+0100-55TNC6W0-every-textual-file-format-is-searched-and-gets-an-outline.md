@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T21:10:37+0100
+updated: 2026-12-10T21:30:07+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -64,3 +64,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Outline scaffold committed 56115958 (tests and both clippy runs pass; scanners empty). Quoted-key json5 sample gives its keys. Next: fill the config, build, blocks, tex and diff scanners, then LaTeX macro definitions and folder outlines.
 - Before committing the scanners: config.rs puts the whole line, values included, into signature (.npmrc and .gitconfig route to it): keep values out of signature and test with an obviously fake value. Add CHANGELOG and SKILL.md entries for the new mappings and scanners.
 - Outline code must not be committed until these value leaks are closed with fake-value tests: unspaced trailing backslash continuation in .properties .service and .gitconfig; diff hunk names carry the source text after the closing @@; URL credentials containing = { or ; survive because def() cuts the name before redacting. Also: do not cut file names or dollar-brace variables.
+- OPEN value leaks, block calling outlines secret-free (2026-12-10 review): (a) committed dotfiles.rs:155 puts every .env value into the signature; (b) extractor.rs:174 falls back to scan_toc on the raw file when a scanner returns nothing, so comment lines become headings; (c) config.rs can still emit value text as a key (PEM or base64 tail, quote opening on a continued line, single-quoted blocks). Its quote rule can also hide all keys after one stray quote, and its key charset drops .reg, locale and scoped .npmrc keys. Fix with a fresh worker after the current one hands back; narrow the CHANGELOG sentence 'values stay out' until then.
