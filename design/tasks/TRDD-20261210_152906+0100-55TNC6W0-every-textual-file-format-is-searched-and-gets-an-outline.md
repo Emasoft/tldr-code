@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T23:34:02+0100
+updated: 2026-12-10T23:49:36+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -76,3 +76,4 @@ Red test (worker run, per harness review): tldr-cli extensionless_targets_v1 str
 COMMIT BLOCKER (traced, not run): with the any-position triple rule, lines k = it''' then secret = ''' then fakevalue = x let the stray triple be closed by the real opener, so fakevalue is listed as a key. Fix fail-closed: a triple not at a value start hides all keys to end of file; test that sequence. Also fix the stale 'Text TOC heading' comment above the Makefile test.
 REPRODUCED with fake values (leak-inch.conf): lines size = 5" / secret = " / fakevalue = x / " list fakevalue as a key. This widens the blocker above to any stray quote. Fix replaces the triple-only rule: list no further keys after the first line that leaves any quote open.
 Still open after the stop-at-open-quote rule (traced by review, not run): a quote behind an unquoted ' #' or ' ;' is not counted (k = a ; " then fakevalue = x lists fakevalue), and a stray quote can pair with a real opener on the same line. Also open: the cut outline is silent, add a warning naming the line where listing stopped, with a test. Accepted as fail-closed: a one-line empty triple hides all later entries.
+Stop-at-open-quote rule in the tree; by report reports/outline-scanners/20261210_234202+0100-quotes.md: 57, 2 and 11 tests pass, clippy and fmt exit 0, inch sample clean. To do: direct scan_quotes tests for escaped quote, inner apostrophe in a triple and comment-shaped close; add the limit to SKILL.md.
