@@ -105,13 +105,19 @@ fn mode_args(mode: &str) -> Vec<&'static str> {
     }
 }
 
-/// The control: a DIRECTORY root does open its files, so the FIFOs do catch a
-/// search that reads siblings. Without this the test below could pass vacuously.
+/// The control: a DIRECTORY search with `--lang python` takes the sibling FIFOs named `*.py`
+/// (the extension filter), so it opens them and hangs. Without this the test below could pass vacuously.
 #[test]
 fn control_directory_search_opens_the_fifos_and_hangs() {
     let tmp = fixture();
     let mut args = mode_args("regex");
-    args.extend_from_slice(&[tmp.path().to_str().unwrap(), "-f", "json"]);
+    args.extend_from_slice(&[
+        tmp.path().to_str().unwrap(),
+        "--lang",
+        "python",
+        "-f",
+        "json",
+    ]);
     let (code, _out) = run_with_deadline(&args, Duration::from_secs(4));
     assert_eq!(
         code, None,
@@ -126,10 +132,16 @@ fn named_file_search_never_opens_its_siblings() {
     let tmp = fixture();
     for name in [".zshrc", "tool", "notes.out", "script.py"] {
         let target = tmp.path().join(name);
-        for mode in ["regex", "bm25", "hybrid"] {
+        for (mode, lang) in ["regex", "bm25", "hybrid"]
+            .into_iter()
+            .flat_map(|m| [(m, None), (m, Some("python"))])
+        {
             for no_callgraph in [false, true] {
                 let mut args = mode_args(mode);
                 args.push(target.to_str().unwrap());
+                if let Some(lang) = lang {
+                    args.extend_from_slice(&["--lang", lang]);
+                }
                 args.extend_from_slice(&["-k", "1000", "-f", "json"]);
                 if no_callgraph {
                     args.push("--no-callgraph");
@@ -143,6 +155,11 @@ fn named_file_search_never_opens_its_siblings() {
                 );
                 let v: serde_json::Value = serde_json::from_str(&out)
                     .expect("stdout must be a JSON report (see ctx and stdout)");
+                assert_eq!(
+                    v["total_files_searched"].as_u64(),
+                    Some(1),
+                    "{ctx}: the named file must be the only file searched; report: {v}"
+                );
                 assert!(
                     v["total_results"].as_u64().unwrap_or(0) >= 1,
                     "{ctx}: the named file must be searched; report: {v}"

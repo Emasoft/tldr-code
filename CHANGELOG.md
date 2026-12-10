@@ -4,6 +4,18 @@
 
 ### Fixed
 
+- **`search` without `--lang` selects files by content, not by extension**
+  (TRDD-55TNC6W0). A folder search took only the extension lists of the languages, so a
+  Latin-1 `.tex`, a UTF-16 text or an unlisted extension was skipped. Now `--regex`, ranked and
+  `--hybrid` search every non-binary file. `--lang X` also takes X's sibling spellings
+  (json: `.jsonl` `.ndjson` `.jsonc` `.json5`; python `.pyi` `.pyw`; bash `.zsh` `.ksh`;
+  markdown `.mdx`; latex `.ltx` `.dtx` `.def` `.fd` `.clo` `.bib` `.bst` `.ins` `.aux`; ruby `.rake`;
+  scala `.sc`). The `tldr search` command (also through its
+  daemon) decodes non-UTF-8 text, with or without `--lang`. The MCP and daemon pattern search
+  (the public `search_with_skips`) are unchanged; the MCP BM25 index also decodes non-UTF-8 text
+  and takes the sibling spellings. Hidden files are still skipped in folder searches; a dangling
+  link or a symlink to a directory is still reported as skipped (without `--lang`).
+
 - **`search` now names the function a hit is in for C, C++, Ruby and Elixir**
   (TRDD-DJCKBEKH). Hits in their functions and methods came back as whole-file `module`
   cards. A search over all languages also classifies each file by its own language now,

@@ -268,6 +268,26 @@ impl Language {
         }
     }
 
+    /// Extensions a `--lang` SEARCH takes: [`Self::extensions`] plus the sibling
+    /// spellings of the same format (search-all-text-v1).
+    pub fn search_extensions(&self) -> Vec<&'static str> {
+        let mut exts = self.extensions().to_vec();
+        let more: &[&str] = match self {
+            Language::Json => &[".jsonl", ".ndjson", ".jsonc", ".json5"],
+            Language::Python => &[".pyi", ".pyw"],
+            Language::Bash => &[".zsh", ".ksh"],
+            Language::Markdown => &[".mdx"],
+            Language::Latex => &[
+                ".ltx", ".dtx", ".def", ".fd", ".clo", ".bib", ".bst", ".ins", ".aux",
+            ],
+            Language::Ruby => &[".rake"],
+            Language::Scala => &[".sc"],
+            _ => &[],
+        };
+        exts.extend_from_slice(more);
+        exts
+    }
+
     /// Detect language from file extension
     pub fn from_extension(ext: &str) -> Option<Self> {
         // Normalize extension to lowercase with leading dot

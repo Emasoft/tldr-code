@@ -312,13 +312,22 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `search` — enriched BM25 search with function-level context cards
   (`-k/--top-k`, `-l/--lang`, `--regex`, `--hybrid PAT`, `--no-callgraph`); flag-like queries
   such as `tldr search '--port' src/` are taken verbatim (no `--` escape needed).
-  `--regex` on a directory WITHOUT `--lang` searches every supported language/format present
-  (code, Markdown, YAML, JSON, ... — one call, no per-language repeats) and reports them in
-  `languages_searched` (also when nothing matched); `--lang X` restricts to one language.
-  BM25 and `--hybrid` still use ONE language (`--lang`, else auto-detected). A directory walk
-  skips a file with an unmapped extension. It searches a file with NO extension only when its
-  `#!` line names a searched language (sh/bash/zsh, Python, Node/Deno, Ruby); hidden files and
-  symlinks without an extension stay out. A file named as PATH is searched unless it is binary.
+  `--regex` on a directory WITHOUT `--lang` searches EVERY non-binary file whatever its
+  extension, selected by content (search-all-text-v1; hidden files and hidden folders are still
+  skipped in folder searches), and reports the languages it recognised in `languages_searched`
+  (also when nothing matched). `--lang X` restricts to X and its sibling spellings (json also
+  takes .jsonl .ndjson .jsonc .json5; python .pyi .pyw; bash .zsh .ksh; markdown .mdx;
+  latex .ltx .dtx .def .fd .clo .bib .bst .ins .aux; ruby .rake; scala .sc). Ranked (BM25) and
+  `--hybrid` without `--lang` select files
+  the same way. Without `--lang`, a directory walk skips a binary file (NUL or control bytes,
+  or a known binary signature with bytes that are not UTF-8: PNG, PDF, ZIP, ELF, GIF, JPEG,
+  gzip) and a FIFO. UTF-16 and UTF-32 with a BOM are text; a short UTF-16 file of odd length
+  is broken and listed in `warnings`. Without `--lang`, a symlink it cannot read, or one that points
+  to a directory, is also listed in `warnings`. The `tldr search` command (also through its
+  daemon) decodes non-UTF-8 text (Latin-1), with or without `--lang`; the MCP and daemon
+  pattern search are unchanged (the MCP BM25 index also decodes). With `--lang X`, a file with
+  NO extension is taken only when its `#!` line names X. A file named as PATH is searched
+  unless it is binary.
   `--regex`/`--hybrid` cards add `matches: [{line, text}]` (the matching lines, max 20 per
   card) and `match_count` (matching lines the card received before that cap, among the matches
   collected; not a tree-wide total); text mode prints `L<n>: <line>` under the signature;

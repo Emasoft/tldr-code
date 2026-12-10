@@ -138,13 +138,12 @@ impl SmartSearchArgs {
             }
         });
 
-        // search-all-langs-v1 (issue #18): `--regex` on a directory without `--lang`
-        // searches every supported language/format, not the one language detected
-        // above (that one still drives the call-graph enrichment). A named file
-        // root keeps its current handling (it bypasses the language filter in
-        // tldr-core), and BM25 / `--hybrid` index one language, so they are
-        // unchanged.
-        let all_langs = self.regex && self.lang.is_none() && self.path.is_dir();
+        // search-all-text-v1: without `--lang`, a search of a directory selects its
+        // files by content, every textual file whatever its extension (ranked,
+        // `--hybrid` and `--regex` alike). A named file root keeps its current
+        // handling (it bypasses the language filter in tldr-core). With `--lang`
+        // the modes match the extensions of one language as before, and decode non-UTF-8 text.
+        let all_langs = self.lang.is_none() && self.path.is_dir();
 
         writer.progress(&format!(
             "Smart searching for '{}' in {} ({})...",
@@ -157,17 +156,19 @@ impl SmartSearchArgs {
             }
         ));
 
-        let search_mode = if all_langs {
-            SearchMode::RegexAllLangs(self.query.clone())
-        } else if self.regex {
-            SearchMode::Regex(self.query.clone())
-        } else if let Some(ref pattern) = self.hybrid {
-            SearchMode::Hybrid {
+        let search_mode = match (all_langs, self.regex, self.hybrid.as_ref()) {
+            (true, true, _) => SearchMode::RegexAllLangs(self.query.clone()),
+            (false, true, _) => SearchMode::Regex(self.query.clone()),
+            (true, false, Some(pattern)) => SearchMode::HybridAllText {
                 query: self.query.clone(),
                 pattern: pattern.clone(),
-            }
-        } else {
-            SearchMode::Bm25
+            },
+            (false, false, Some(pattern)) => SearchMode::Hybrid {
+                query: self.query.clone(),
+                pattern: pattern.clone(),
+            },
+            (true, false, None) => SearchMode::Bm25AllText,
+            (false, false, None) => SearchMode::Bm25,
         };
 
         let options = EnrichedSearchOptions {

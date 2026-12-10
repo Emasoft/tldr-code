@@ -272,12 +272,26 @@ pub(crate) fn search_collect(
         // searched, and (issue 28) the skip is reported, not silent.
         let mut script_language = None;
         if is_named_root_file(&entry) {
-            if named_file_is_binary(path) {
+            // Public `search` (include_scripts false) keeps its named-file rule; the
+            // all-text walks use the content rule of `walked_file_is_binary`.
+            let binary = if include_scripts {
+                walked_file_is_binary(path)
+            } else {
+                named_file_is_binary(path)
+            };
+            if binary {
                 skips
                     .warnings
                     .push(crate::fs::skipped_file_warning(path, "binary file"));
                 continue;
             }
+        } else if extensions.is_none() && include_scripts {
+            // search-all-text-v1: with no extension list, a walked file is taken by
+            // its content; is_all_text_candidate never opens a FIFO or socket.
+            if !is_all_text_candidate(path) {
+                continue;
+            }
+            script_language = walked_script_language(&entry, |_| true);
         } else if let Some(exts) = extensions {
             let has_match = path
                 .extension()
@@ -317,6 +331,7 @@ pub(crate) fn search_collect(
             &regex,
             context_lines,
             max_results.saturating_sub(results.len()),
+            include_scripts,
         )?;
 
         if let Some(reason) = skip_reason {
@@ -427,6 +442,151 @@ pub(crate) fn should_include_entry(
     true
 }
 
+/// Text of a file's bytes whatever their encoding (search-all-text-v1): UTF-16
+/// with a BOM is decoded, anything else is read as UTF-8 with bad bytes replaced.
+pub(crate) fn decode_text(bytes: &[u8]) -> String {
+    let utf32 = |rest: &[u8], little_endian: bool| {
+        rest.as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| {
+                let unit = if little_endian {
+                    u32::from_le_bytes([c[0], c[1], c[2], c[3]])
+                } else {
+                    u32::from_be_bytes([c[0], c[1], c[2], c[3]])
+                };
+                char::from_u32(unit).unwrap_or('\u{FFFD}')
+            })
+            .collect::<String>()
+    };
+    let utf16 = |rest: &[u8], little_endian: bool| {
+        let units: Vec<u16> = rest
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| {
+                if little_endian {
+                    u16::from_le_bytes([c[0], c[1]])
+                } else {
+                    u16::from_be_bytes([c[0], c[1]])
+                }
+            })
+            .collect();
+        String::from_utf16_lossy(&units)
+    };
+    match bytes {
+        [0xFF, 0xFE, 0x00, 0x00, rest @ ..] => utf32(rest, true),
+        [0x00, 0x00, 0xFE, 0xFF, rest @ ..] => utf32(rest, false),
+        [0xFF, 0xFE, rest @ ..] => utf16(rest, true),
+        [0xFE, 0xFF, rest @ ..] => utf16(rest, false),
+        _ => String::from_utf8_lossy(bytes).into_owned(),
+    }
+}
+
+/// True when a walked file is binary (search-all-text-v1). A UTF-32 or UTF-16 BOM makes it
+/// text, except a short UTF-16 file of odd length, which is broken. Otherwise it is binary
+/// when it begins with a known binary signature and its bytes are not UTF-8, or when the
+/// sniff rejects its first bytes after bad UTF-8 is replaced (NUL and control bytes).
+pub(crate) fn walked_file_is_binary(path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(file) = fs::File::open(path) else {
+        return false;
+    };
+    let mut buf = Vec::new();
+    if file
+        .take(crate::fs::sniff::BINARY_SAMPLE_MAX as u64)
+        .read_to_end(&mut buf)
+        .is_err()
+    {
+        return false;
+    }
+    // UTF-32 BOM: text, decode_text reads it. It starts with the UTF-16 BOM, so test it first.
+    if buf.starts_with(&[0xFF, 0xFE, 0x00, 0x00]) || buf.starts_with(&[0x00, 0x00, 0xFE, 0xFF]) {
+        return false;
+    }
+    // UTF-16 BOM: the file must be whole 16-bit units. A short file of odd length is broken
+    // UTF-16 and is skipped; a long one is cut by the sample, so it is text.
+    if buf.starts_with(&[0xFF, 0xFE]) || buf.starts_with(&[0xFE, 0xFF]) {
+        return buf.len() < crate::fs::sniff::BINARY_SAMPLE_MAX && buf.len() % 2 != 0;
+    }
+    // A known binary signature marks a file binary only when its bytes are not UTF-8: a
+    // text file may begin with %PDF- or GIF8, and the sniff below can pass real binaries.
+    const BINARY_MAGIC: [&[u8]; 7] = [
+        b"\x89PNG",
+        b"%PDF-",
+        b"PK\x03\x04",
+        b"\x7fELF",
+        b"GIF8",
+        b"\xff\xd8\xff",
+        b"\x1f\x8b",
+    ];
+    if matches!(std::str::from_utf8(&buf), Err(e) if e.error_len().is_some())
+        && BINARY_MAGIC.iter().any(|magic| buf.starts_with(magic))
+    {
+        return true;
+    }
+    let text = String::from_utf8_lossy(&buf);
+    // Replacement characters are 3 bytes, so the decoded text can outgrow the
+    // sample and the sniff would cut a character in half: cut on a boundary.
+    let mut end = text.len().min(crate::fs::sniff::BINARY_SAMPLE_MAX);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    crate::fs::sniff::is_probably_binary(&text.as_bytes()[..end])
+}
+
+/// Reads a file as search text. Without `decode_any` this is `fs::read_to_string`.
+/// With it (search-all-text-v1) the bytes are decoded: valid UTF-8 as is, UTF-16
+/// with a BOM by `decode_text`, other text lossily. A binary file is an
+/// `InvalidData` error, which `search_file` reports as not valid UTF-8.
+pub(crate) fn read_search_text(file_path: &Path, decode_any: bool) -> std::io::Result<String> {
+    if !decode_any {
+        return fs::read_to_string(file_path);
+    }
+    let bytes = fs::read(file_path)?;
+    let utf16_bom = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    if utf16_bom && walked_file_is_binary(file_path) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "not valid UTF-8",
+        ));
+    }
+    if !utf16_bom {
+        if let Ok(text) = std::str::from_utf8(&bytes) {
+            return Ok(text.to_string());
+        }
+        if walked_file_is_binary(file_path) {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                "not valid UTF-8",
+            ));
+        }
+    }
+    Ok(decode_text(&bytes))
+}
+
+/// All-text selection (no `--lang`): a regular file that is not binary, or a link
+/// that cannot be read, or a broken UTF-16 file, which `search_file` then reports as
+/// skipped (issue 28).
+/// FIFOs and sockets are never opened.
+pub(crate) fn is_all_text_candidate(path: &Path) -> bool {
+    match fs::metadata(path) {
+        Ok(m) if m.is_file() => !walked_file_is_binary(path) || starts_with_utf16_bom(path),
+        Ok(m) => m.is_dir() && path.is_symlink(),
+        Err(_) => true,
+    }
+}
+
+/// True when the file begins with a UTF-16 BOM (either byte order).
+fn starts_with_utf16_bom(path: &Path) -> bool {
+    use std::io::Read;
+    let mut head = [0u8; 2];
+    fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut head))
+        .is_ok()
+        && (head == [0xFF, 0xFE] || head == [0xFE, 0xFF])
+}
+
 /// Search a single file for matches.
 ///
 /// Returns `(matches, skip_reason)`: `skip_reason` is `Some` when the file could
@@ -437,9 +597,10 @@ fn search_file(
     regex: &Regex,
     context_lines: usize,
     max_matches: usize,
+    decode_any: bool,
 ) -> TldrResult<(Vec<SearchMatch>, Option<String>)> {
     // Read file content
-    let content = match fs::read_to_string(file_path) {
+    let content = match read_search_text(file_path, decode_any) {
         Ok(c) => c,
         Err(e) => {
             // Skip binary files or files with encoding issues

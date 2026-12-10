@@ -58,6 +58,19 @@ pub enum SearchMode {
     /// back to computing locally.
     RegexAllLangs(String),
 
+    /// BM25 over every textual file under the root, selected by content
+    /// (search-all-text-v1): the mode the CLI uses on a directory when `--lang`
+    /// is not given. `Bm25` indexes the files of one language.
+    Bm25AllText,
+
+    /// `Hybrid` with its regex half over every textual file (search-all-text-v1).
+    HybridAllText {
+        /// BM25 query string (natural language or code terms).
+        query: String,
+        /// Regex pattern (same syntax as `regex` crate).
+        pattern: String,
+    },
+
     /// Hybrid: BM25 + Regex fusion via Reciprocal Rank Fusion (RRF).
     ///
     /// Runs both BM25 (with `query`) and Regex (with `pattern`), intersects
@@ -549,25 +562,48 @@ fn bm25_search_capped(idx: &Bm25Index, query: &str, raw_limit: usize) -> (Vec<Bm
     (found, capped)
 }
 
-/// Every extension any supported language or format uses: the union of
-/// `Language::scan_extensions()` over `Language::all()` (so the JS/TS and C/C++
-/// sibling spellings are included), plus the `.jsonl` / `.ndjson` spellings that
-/// `Language::from_extension` maps to Json but `extensions()` leaves out.
-///
-/// search-all-langs-v1 (issue #18): the file filter of `--regex` without `--lang`.
-/// An allow-list, not "no filter", so binaries, images and archives are not read
-/// and do not flood the report with `not valid UTF-8` skip warnings; an extension
-/// no supported language owns is not searched, and a file with no extension only
-/// when its `#!` line names a language (`text::walked_script_language`).
-fn all_language_extensions() -> HashSet<String> {
-    let mut exts: HashSet<String> = Language::all()
-        .iter()
-        .flat_map(|l| l.scan_extensions().iter())
-        .map(|e| e.to_string())
-        .collect();
-    exts.insert(".jsonl".to_string());
-    exts.insert(".ndjson".to_string());
-    exts
+/// The BM25 index of a fresh walk: every textual file when `all_text`
+/// (search-all-text-v1: `Bm25AllText` and `HybridAllText`), else the files of
+/// `language`. Returns the index and the skipped-file lines of the walk.
+fn bm25_index_for(
+    root: &Path,
+    language: Language,
+    all_text: bool,
+) -> crate::TldrResult<(Bm25Index, Vec<String>)> {
+    if all_text {
+        Bm25Index::from_project_all_text(root, language)
+    } else {
+        Bm25Index::from_project_with_skips(root, language)
+    }
+}
+
+/// search-all-text-v1: the skip lines of a Hybrid run. The regex half and the BM25
+/// half's walks cover the same textual files. A regex list that hit its cap already
+/// names its count, so it is kept as it is; otherwise the BM25 `Skipped` lines it lacks
+/// are added, and the list is capped once so that its lines and its count agree.
+fn merge_hybrid_skips(regex: SkipReport, bm25: (Vec<String>, usize)) -> SkipReport {
+    let is_summary = |line: &str| line.starts_with("... and ");
+    let is_skip = |line: &str| line.starts_with("Skipped ");
+    if regex.warnings.iter().any(|line| is_summary(line)) {
+        return SkipReport {
+            files_skipped: regex.files_skipped.max(bm25.1),
+            ..regex
+        };
+    }
+    let (mut skip_lines, other): (Vec<String>, Vec<String>) =
+        regex.warnings.into_iter().partition(|line| is_skip(line));
+    for line in bm25.0.into_iter().filter(|line| is_skip(line)) {
+        if !skip_lines.contains(&line) {
+            skip_lines.push(line);
+        }
+    }
+    let (mut warnings, count) = text::cap_skip_warnings(skip_lines);
+    warnings.extend(other);
+    SkipReport {
+        warnings,
+        files_skipped: regex.files_skipped.max(bm25.1).max(count),
+        ..regex
+    }
 }
 
 /// Perform regex search on a project and return raw matches, file count and
@@ -575,7 +611,7 @@ fn all_language_extensions() -> HashSet<String> {
 ///
 /// Reuses `text::search_collect()`. With `all_langs == false` the file filter is
 /// the extensions of `language`; with `all_langs == true` (search-all-langs-v1,
-/// issue #18) it is every supported language/format (`all_language_extensions`)
+/// issue #18) it is every non-binary file, selected by content (search-all-text-v1)
 /// and `SkipReport::languages` lists the languages of the files searched.
 /// Returns `(matches, total_files_searched, skips)`; `total_files_searched`
 /// never counts a file that was skipped, so `total_files_searched +
@@ -588,10 +624,10 @@ fn do_regex_search(
     all_langs: bool,
 ) -> crate::TldrResult<(Vec<SearchMatch>, usize, SkipReport)> {
     let extensions: HashSet<String> = if all_langs {
-        all_language_extensions()
+        HashSet::new()
     } else {
         language
-            .extensions()
+            .search_extensions()
             .iter()
             .map(|e| e.to_string())
             .collect()
@@ -602,7 +638,7 @@ fn do_regex_search(
     let (matches, skipped) = text::search_collect(
         pattern,
         root,
-        Some(&extensions),
+        if all_langs { None } else { Some(&extensions) },
         0, // no context lines needed
         raw_limit,
         usize::MAX, // match the BM25 behavior of scanning all files
@@ -631,8 +667,12 @@ fn do_regex_search(
         .filter(|e| {
             // why (issues 25, 27, 33): a file named as the search root bypasses
             // the extension filter (as in `text::search`), unless it is binary.
+            if all_langs && !text::is_named_root_file(e) {
+                // search-all-text-v1: the content predicate of `search_collect`.
+                return text::is_all_text_candidate(e.path());
+            }
             if text::is_named_root_file(e) {
-                return !text::named_file_is_binary(e.path());
+                return !text::walked_file_is_binary(e.path());
             }
             e.path()
                 .extension()
@@ -1238,8 +1278,10 @@ pub fn search_with_inner(
     // corpus. Pre-compute the tokenization here and route to the literal
     // regex path on the fallback. This preserves BM25 semantics for
     // distinctive queries while keeping short-token queries useful.
-    let bm25_falls_back_to_literal = matches!(options.search_mode, SearchMode::Bm25)
-        && Tokenizer::new().tokenize(query).is_empty()
+    let bm25_falls_back_to_literal = matches!(
+        options.search_mode,
+        SearchMode::Bm25 | SearchMode::Bm25AllText
+    ) && Tokenizer::new().tokenize(query).is_empty()
         && !query.trim().is_empty();
 
     // Stage 1 & 2: BM25/Regex dispatch -- get raw results
@@ -1252,14 +1294,15 @@ pub fn search_with_inner(
     // attached to the final cards by `attach_match_lines`.
     let mut regex_hits: Vec<SearchMatch> = Vec::new();
     let (raw_results, total_files) = match &options.search_mode {
-        SearchMode::Bm25 if bm25_falls_back_to_literal => {
+        SearchMode::Bm25 | SearchMode::Bm25AllText if bm25_falls_back_to_literal => {
             // Fall back to literal substring search via regex with all
             // metacharacters escaped. mode_prefix surfaces the fallback in
             // the report so downstream consumers can see what happened.
             mode_prefix = "literal-fallback";
             let escaped = regex::escape(query.trim());
+            let all_text = matches!(options.search_mode, SearchMode::Bm25AllText);
             let (matches, total, run_skips) =
-                do_regex_search(&escaped, root, language, top_k, false)?;
+                do_regex_search(&escaped, root, language, top_k, all_text)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: query.to_string(),
@@ -1283,10 +1326,11 @@ pub fn search_with_inner(
             regex_hits = matches;
             (results, total)
         }
-        SearchMode::Bm25 => {
+        SearchMode::Bm25 | SearchMode::Bm25AllText => {
             mode_prefix = "bm25";
+            let all_text = matches!(options.search_mode, SearchMode::Bm25AllText);
             match bm25_index {
-                Some(idx) => {
+                Some(idx) if !all_text => {
                     // Reuse pre-built index
                     let total = idx.document_count();
                     if idx.is_empty() {
@@ -1311,11 +1355,11 @@ pub fn search_with_inner(
                     cap_hit = capped;
                     (found, total)
                 }
-                None => {
+                _ => {
                     // Build fresh index
                     // why (TRDD-J67Z5SR9): a named file that cannot be indexed (binary,
                     // unreadable) is reported in `warnings`, not as a bare empty answer.
-                    let (index, bm25_skips) = Bm25Index::from_project_with_skips(root, language)?;
+                    let (index, bm25_skips) = bm25_index_for(root, language, all_text)?;
                     let (bm25_warnings, bm25_skipped) = text::cap_skip_warnings(bm25_skips);
                     let total = index.document_count();
                     if index.is_empty() {
@@ -1336,6 +1380,10 @@ pub fn search_with_inner(
                         });
                     }
                     let raw_limit = top_k.saturating_mul(5).max(50);
+                    // search-all-text-v1: a walked file that could not be read is reported
+                    // here, as the regex walk reports it (issue 28).
+                    skips.warnings = bm25_warnings;
+                    skips.files_skipped = bm25_skipped;
                     let (found, capped) = bm25_search_capped(&index, query, raw_limit);
                     cap_hit = capped;
                     (found, total)
@@ -1375,13 +1423,19 @@ pub fn search_with_inner(
         SearchMode::Hybrid {
             query: hybrid_query,
             pattern,
+        }
+        | SearchMode::HybridAllText {
+            query: hybrid_query,
+            pattern,
         } => {
             mode_prefix = "hybrid(bm25+regex)";
+            let all_text = matches!(options.search_mode, SearchMode::HybridAllText { .. });
 
             // --- BM25 retrieval ---
             let raw_limit = top_k.saturating_mul(5).max(50);
+            let mut hybrid_bm25_skips: (Vec<String>, usize) = (Vec::new(), 0);
             let (bm25_results, total_files, bm25_capped) = match bm25_index {
-                Some(idx) => {
+                Some(idx) if !all_text => {
                     let total = idx.document_count();
                     if idx.is_empty() {
                         return Ok(EnrichedSearchReport {
@@ -1399,10 +1453,10 @@ pub fn search_with_inner(
                     let (found, capped) = bm25_search_capped(idx, hybrid_query, raw_limit);
                     (found, total, capped)
                 }
-                None => {
+                _ => {
                     // why (TRDD-J67Z5SR9): a named file that cannot be indexed (binary,
                     // unreadable) is reported in `warnings`, not as a bare empty answer.
-                    let (index, bm25_skips) = Bm25Index::from_project_with_skips(root, language)?;
+                    let (index, bm25_skips) = bm25_index_for(root, language, all_text)?;
                     let (bm25_warnings, bm25_skipped) = text::cap_skip_warnings(bm25_skips);
                     let total = index.document_count();
                     if index.is_empty() {
@@ -1418,6 +1472,7 @@ pub fn search_with_inner(
                             ..Default::default()
                         });
                     }
+                    hybrid_bm25_skips = (bm25_warnings, bm25_skipped);
                     let (found, capped) = bm25_search_capped(&index, hybrid_query, raw_limit);
                     (found, total, capped)
                 }
@@ -1426,7 +1481,8 @@ pub fn search_with_inner(
 
             // --- Regex retrieval ---
             let (regex_matches, _regex_total, run_skips) =
-                do_regex_search(pattern, root, language, top_k, false)?;
+                do_regex_search(pattern, root, language, top_k, all_text)?;
+            let run_skips = merge_hybrid_skips(run_skips, std::mem::take(&mut hybrid_bm25_skips));
             if regex_matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: hybrid_query.clone(),
@@ -1487,9 +1543,13 @@ pub fn search_with_inner(
 
     // Determine the query string for the report
     let report_query = match &options.search_mode {
-        SearchMode::Bm25 => query.to_string(),
+        SearchMode::Bm25 | SearchMode::Bm25AllText => query.to_string(),
         SearchMode::Regex(pattern) | SearchMode::RegexAllLangs(pattern) => pattern.clone(),
         SearchMode::Hybrid {
+            query: hybrid_query,
+            ..
+        }
+        | SearchMode::HybridAllText {
             query: hybrid_query,
             ..
         } => hybrid_query.clone(),
@@ -1526,7 +1586,10 @@ pub fn search_with_inner(
     // BM25-style scores, and Hybrid mode's scores have a documented
     // RRF upper bound (2/(k+1) ≈ 0.0328) that downstream tests assert
     // against — boosting in those modes would violate the contract.
-    if matches!(options.search_mode, SearchMode::Bm25) {
+    if matches!(
+        options.search_mode,
+        SearchMode::Bm25 | SearchMode::Bm25AllText
+    ) {
         if let Some(needle) = boost_query_for(&report_query) {
             // Pass 1: boost results that already have a matching name.
             // Test-file fixtures (e.g. `tests/test_config.py::Flask`)

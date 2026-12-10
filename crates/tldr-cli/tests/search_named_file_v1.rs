@@ -454,8 +454,12 @@ fn all_languages_regex_search_takes_shebang_scripts_only() {
     let tmp = shebang_dir();
     let (v, code) = search_json(tmp.path(), &["--no-callgraph"]);
     assert_eq!(code, Some(0), "exit code");
-    assert_eq!(result_files(&v), ["copy.sh", "run", "tool"], "report: {v}");
-    assert_eq!(v["total_files_searched"].as_u64(), Some(3), "report: {v}");
+    assert_eq!(
+        result_files(&v),
+        ["LICENSE", "copy.sh", "run", "tool"],
+        "report: {v}"
+    );
+    assert_eq!(v["total_files_searched"].as_u64(), Some(4), "report: {v}");
     assert_eq!(
         v["languages_searched"],
         serde_json::json!(["bash", "python"]),

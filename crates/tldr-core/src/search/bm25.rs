@@ -16,7 +16,6 @@
 //! - avgdl: average document length
 
 use std::collections::{HashMap, HashSet};
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -24,7 +23,8 @@ use walkdir::WalkDir;
 
 use super::tokenizer::Tokenizer;
 use crate::search::text::{
-    is_named_root_file, is_search_skip_dir, named_file_is_binary, walked_script_language,
+    is_all_text_candidate, is_named_root_file, is_search_skip_dir, read_search_text,
+    walked_file_is_binary, walked_script_language,
 };
 use crate::types::Language;
 use crate::TldrResult;
@@ -320,9 +320,27 @@ impl Bm25Index {
         root: &Path,
         language: Language,
     ) -> TldrResult<(Self, Vec<String>)> {
+        Self::from_project_selected(root, language, false)
+    }
+
+    /// Like [`Bm25Index::from_project_with_skips`], but every textual file under
+    /// `root` is indexed, selected by content and not by the extensions of
+    /// `language` (search-all-text-v1: `Bm25AllText` and `HybridAllText`).
+    pub fn from_project_all_text(
+        root: &Path,
+        language: Language,
+    ) -> TldrResult<(Self, Vec<String>)> {
+        Self::from_project_selected(root, language, true)
+    }
+
+    fn from_project_selected(
+        root: &Path,
+        language: Language,
+        all_text: bool,
+    ) -> TldrResult<(Self, Vec<String>)> {
         let mut index = Self::default();
         let mut skips: Vec<String> = Vec::new();
-        let extensions: HashSet<&str> = language.extensions().iter().copied().collect();
+        let extensions: HashSet<&str> = language.search_extensions().into_iter().collect();
 
         // walk-determinism-v2 (T5 ripple of 1491e826): sort by full path so
         // documents are indexed in lexicographic order instead of OS readdir
@@ -372,11 +390,17 @@ impl Bm25Index {
             // directory are filtered by the language's extensions.
             let named_root = is_named_root_file(&entry);
             if named_root {
-                if named_file_is_binary(path) {
+                if walked_file_is_binary(path) {
                     skips.push(crate::fs::skipped_file_warning(
                         &dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf()),
                         "binary file",
                     ));
+                    continue;
+                }
+            } else if all_text {
+                // search-all-text-v1: a walked file is taken by its content.
+                // is_all_text_candidate never opens a FIFO or socket.
+                if !is_all_text_candidate(path) {
                     continue;
                 }
             } else {
@@ -394,7 +418,7 @@ impl Bm25Index {
             }
 
             // Read and index file
-            match fs::read_to_string(path) {
+            match read_search_text(path, true) {
                 Ok(content) => {
                     let relative = path
                         .strip_prefix(root)
@@ -404,12 +428,12 @@ impl Bm25Index {
 
                     index.add_document(&relative, &content);
                 }
-                // A walked file that cannot be read stays unreported (directory
-                // searches do not change); the named file was asked for, so its
-                // skip is reported. Invalid UTF-8 and a permission error carry the
-                // reasons `--regex` gives; any other read error is reported with the
-                // OS message (`--regex` fails the whole run on those).
-                Err(e) if named_root => {
+                // A walked file that cannot be read is reported only by the all-text walk (no
+                // `--lang`: a dangling link, a symlink to a directory); a `--lang` walk stays
+                // silent, as before. The named file is always reported. Invalid UTF-8 and a
+                // permission error carry the reasons `--regex` gives; any other read error is
+                // reported with the OS message (for a named file, `--regex` fails the run).
+                Err(e) if named_root || all_text => {
                     let reason = match e.kind() {
                         std::io::ErrorKind::InvalidData => "not valid UTF-8".to_string(),
                         std::io::ErrorKind::PermissionDenied => "permission denied".to_string(),
