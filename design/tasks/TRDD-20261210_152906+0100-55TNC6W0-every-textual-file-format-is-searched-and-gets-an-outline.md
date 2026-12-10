@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T16:48:20+0100
+updated: 2026-12-10T16:52:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -38,3 +38,8 @@ Measured 2026-12-10, folder 'search --regex' over 57 one-line files on a debug b
 - Ranked search reads every file whole with no size limit: measure memory and speed before any install.
 - MCP ranked search still selects by extension.
 - Then the outline parsers (structure empty for 33 of 38 formats) and a sweep of the extensions that exist on disk.
+CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the working tree (merge_hybrid_skips runs before the early return and dedupes and caps; search_root_v1 asserts total_files_searched; tests exist for UTF-32, a magic-prefixed binary and broken UTF-16; SKILL.md describes the rules).
+- Still open from review (inferred, not run): --hybrid may report one unreadable link twice because the two walks name its path differently; test for exactly one warning.
+- Still open from review: merge_hybrid_skips drops the BM25 '... and N more' line when only that half was capped.
+- Stale test comment: bm25_without_regex_is_not_widened in search_all_langs_v1.rs says BM25 indexes one language.
+- The --lang FIFO hang, the whole-file read, MCP ranked search, the parsers and the extension sweep remain open.
