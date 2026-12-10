@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T00:51:02+0100
+updated: 2026-12-11T00:53:30+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -79,3 +79,4 @@ Still open after the stop-at-open-quote rule (traced by review, not run): a quot
 Stop-at-open-quote rule in the tree; by report reports/outline-scanners/20261210_234202+0100-quotes.md: 57, 2 and 11 tests pass, clippy and fmt exit 0, inch sample clean. To do: direct scan_quotes tests for escaped quote, inner apostrophe in a triple and comment-shaped close; add the limit to SKILL.md.
 DECISION 2026-12-11 (main agent, owner may overturn): config outlines keep key names, best effort, because section headers only would show nothing for .properties, .npmrc and flat .conf files, against the order that every textual format gets an outline. This replaces AWAITING OWNER. The leak conditions above now gate push, install and closing this card, not the local commit. Remaining value exposure is tracked on TRDD-XBNG9QF5.
 Outline scanners committed c2a6c716. Still to do: direct scan_quotes tests, SKILL.md note on the open-quote limit, a warning naming the line where a config outline stopped.
+OWED on c2a6c716: lint, the ast::outline tests and extensionless_targets_v1 have not run on its final source (ubs:ignore comments came after). Run when no worker is editing, and say if the tree then holds ANSI edits.
