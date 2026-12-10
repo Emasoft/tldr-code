@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T00:48:34+0100
+updated: 2026-12-11T00:51:02+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T15:29:06+0100
-implementation-commits: [78260ea5, 56115958]
+implementation-commits: [78260ea5, 56115958, c2a6c716]
 ---
 
 # Every textual file format is searched and gets an outline
