@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T21:46:59+0100
+updated: 2026-12-10T21:57:26+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -68,3 +68,5 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - CORRECTION 2026-12-10, measured with fake values: the INSTALLED tldr already prints .env values (signature) and turns '# ...' comment lines into headings; other scan_toc heading rules (all caps, underlined, numbered, section word) likely do the same. Item (c) and the CHANGELOG sentence 'Assignment values stay out' both block committing the outline code. Hiding .env values changes behaviour that has its own tests (dotfiles.rs): update tests, docs and CHANGELOG with it. Accept the worker hand-back only with fmt, a test count and clippy run after its last edit.
 - AWAITING OWNER 2026-12-10: config outlines either keep key names (known limit: an unquoted wrapped value line containing '=' can show as a key) or show section headers only. Either way a config file with no result must return an empty outline, never fall back to the raw heading scan (extractor.rs:169-174), with a fake-value test on a file without sections. Escaped-quote and space-separated single-quote cases are handled in the uncommitted config.rs (test results not read by the main agent). The .env change also awaits the owner's objection.
 - Commit conditions added 2026-12-10: (1) a config file with no definitions returns an empty outline, no raw heading fallback; (2) fake-value tests for a triple single-quoted block and for a second unclosed single quote after a closed pair.
+- Exposure list 2026-12-10: installed tldr structure prints values of .env .json .yaml .toml (measured, fake values; no fix decided for json yaml toml), see the csv probe in reports_dev/outline-verify. The raw heading fallback also hits .tfvars and other scanners that find nothing: those must return empty too. Separate security card still to be opened.
+- Worker handback 2026-12-10 (ast::outline 55 tests passed, by its report). Still blocks commit: a triple-quoted value whose body holds one quote character closes early and the next line shows as a key (traced, not run). Recommended: after any triple-quote opener emit nothing until the matching triple run, or drop config keys per the pending owner choice. Several continuation tests use '==' lines that pass without the feature. The raw-fallback fix is with a new worker.
