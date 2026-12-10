@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-08T21:00:04+0100
+updated: 2026-12-10T08:49:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -33,7 +33,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 - [ ] The first Unreleased block of CHANGELOG.md, which already shipped, has its version heading
 - [ ] The daemon and MCP suites run on the tree that holds commit 18e9911f
 - [ ] The middle_man and inappropriate_intimacy passes of smells --deep have a test for -l
-- [ ] The CHANGELOG claim that -f compact prints one line in every analysis command is narrowed to the commands that were run
+- [x] The CHANGELOG claim that -f compact prints one line in every analysis command is narrowed to the commands that were run
 - [ ] The tldr_secrets sentence in docs/MCP.md and its copy matches the skip fields, and SKILL.md shows --lang for vuln and secure
 - [ ] The tie-breaks of 4673d923 have a test
 - [ ] The six suites of a47cb0e7, make lint and cargo fmt --all --check pass on a tree without other uncommitted edits
