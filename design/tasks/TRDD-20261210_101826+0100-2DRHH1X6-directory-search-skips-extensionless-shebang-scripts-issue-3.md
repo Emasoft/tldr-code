@@ -4,7 +4,7 @@ title: Directory search skips extensionless shebang scripts (issue 36)
 column: todo
 status: tasked
 created: 2026-12-10T10:18:26+0100
-updated: 2026-12-10T10:40:56+0100
+updated: 2026-12-10T10:44:46+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,4 @@ GitHub issue 36. Reproduced 2026-12-10 on a release build of 1ff11507: a script 
 ## Decisions
 
 2026-12-10 (agent): a folder search takes an extensionless REGULAR file only when its #! line names a searched language (Bash, Python, JavaScript, Ruby), in regex, BM25 and hybrid. Files that sniff as Text or XML, hidden files and symlinks without an extension stay out. The raw pattern search of tldr-mcp and the tldr-daemon crate takes a caller extension list and is unchanged. This reverses decision (c) of J67Z5SR9 (agent decision, folder searches do not change) for shebang scripts only. The named-file half of issue 36 was already fixed by J67Z5SR9: found 1 file on a build of 1ff11507.
+2026-12-10 (agent, from review): known limit, an extensionless regular file that cannot be opened is left out with no warning and no files_skipped entry, because it cannot be classified. The parser hint for a walked file accepts the same four shebang languages as the walk.
