@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-10T19:06:28+0100
+updated: 2026-12-10T19:13:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -98,3 +98,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 
 - Under host load about 100-200 on 14 cores, two read searches with the governed build exited 'tldr: busy — 1 jobs queued, retry' while a throttled 5 MB structure job of a test run was active. Suite structure_max_depth_v1 sets no TLDR_GOVERNOR_DIR, so it shares the machine-wide queue; its 3 of 4 failures are probably this contention (inferred, rerun pending). Consequence for an install: agents on a loaded host would see exit 75 on ordinary reads.
 - CORRECTION to the line above: the refused searches ran the older governed build 1ff11507, and the slot holders were not identified (no governor status taken); the throttled 5 MB job was seen earlier, not at that moment. This session's own test runs share the queue, so the refusals may be partly self-inflicted. Not established as an install problem; an isolated TLDR_GOVERNOR_DIR run would separate it.
+- structure_max_depth_v1 on the outline scaffold diff: failed twice in parallel (exit 101, 'tldr: busy'), passed once with --test-threads=1 (exit 0, reports_dev/outline/index.txt), while another tldr job of the same worker ran during part of it. This supports the tests contending with each other for the machine-wide queue; it does not rule out other load. The suite sets no TLDR_GOVERNOR_DIR.
