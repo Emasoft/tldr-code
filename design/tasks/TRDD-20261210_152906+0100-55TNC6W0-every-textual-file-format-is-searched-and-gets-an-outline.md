@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T19:13:11+0100
+updated: 2026-12-10T19:41:05+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -59,3 +59,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - CORRECTION 2026-12-10, supersedes the 'still selects by extension' wording above for pattern search: the CLI daemon Search command passes no extension list (daemon.rs:1627), and the MCP and tldr-daemon pattern searches filter only by extensions the caller sends. Their real gap is that they read with read_to_string, so non-UTF-8 text is not decoded. MCP ranked (BM25) search does select by extension.
 - Second gap of the pattern searches: they stop at 1000 files (the CLI daemon passes max_files 1000 at daemon.rs:1627; MCP defaults max_files to 1000), so large folders are searched only in part. After the scaffold lands, re-measure outlines for all ten newly mapped extensions: pyi pyw zsh ksh jsonc json5 mdx ltx dtx rake.
 - Before committing the outline scaffold: add tests that assert the language of the ten newly mapped extensions; compare 'structure -f json' of heading-bearing samples under each new extension with the old Text result (an unknown extension), so no outline is lost; run make lint on the workspace (so far only tldr-core was linted); finish the structure_max_depth_v1 clean serial run.
+- Decision 2026-12-10 (main agent): keep the ten new extension mappings. Measured on artificial probes: the grammar gives definitions for pyi pyw jsonc ltx dtx rake zsh; the lost entries are plain-text heuristic hits on comment lines, not document structure. Open: ksh, json5 and mdx probes showed no gain; re-test with realistic multi-line files.
