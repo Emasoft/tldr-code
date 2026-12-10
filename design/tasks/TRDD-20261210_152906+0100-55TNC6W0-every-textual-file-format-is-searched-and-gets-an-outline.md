@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T17:34:47+0100
+updated: 2026-12-10T18:07:17+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -49,3 +49,6 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Open after 78260ea5: merge_hybrid_skips adds no BM25-only lines when the regex list is capped, drops the BM25 summary when only that half is capped, and has no unit test.
 - Open after 78260ea5: public search_with_skips (MCP and daemon pattern search) still selects by extension and does not decode, against the owner order for all textual formats.
 - Open after 78260ea5: no daemon test seen for a ranked or hybrid search without --lang (not a full sweep of the tests); the directory-FIFO hang control now uses --lang python, and the FIFO skip without --lang is asserted in search_all_text_v1 only.
+- Measured 2026-12-10 on debug build 78260ea5, host load 80-210 on 14 cores: ranked search of crates/ (1189 files) 157 s wall, 10.9 s CPU, 88 MB max RSS; ranked search of the whole repo (reports_dev 3.2 GB inside) hit a 900 s timeout after 6.6 s CPU. Cause not isolated (governor throttle or the new whole-file reads). No release build measured. Not ready to install; the owner condition 'after the full check passes' is also unmet.
+- Measured 2026-12-10 with realistic samples, tldr structure: 0 definitions for bib cls diff ini jsonc ltx proto pyi r sty zsh Dockerfile Makefile; .mdx gives 2; .jsonl returns a stream summary. This replaces the 33-of-38 figure from one-line placeholders. LaTeX files give 0 even with newcommand and def, which no planned family covers.
+- Outline plan: module ast/outline with families config, build, blocks, tex, diff behind the Text branch of get_code_structure; from_extension adds pyi pyw zsh ksh jsonc json5 mdx ltx dtx rake (def fd clo sc left out as ambiguous; extensions() unchanged, they drive directory walks).
