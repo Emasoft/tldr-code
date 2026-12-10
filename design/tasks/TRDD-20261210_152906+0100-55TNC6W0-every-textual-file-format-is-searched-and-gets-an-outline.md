@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T16:52:49+0100
+updated: 2026-12-10T17:01:28+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -43,3 +43,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Still open from review: merge_hybrid_skips drops the BM25 '... and N more' line when only that half was capped.
 - Stale test comment: bm25_without_regex_is_not_widened in search_all_langs_v1.rs says BM25 indexes one language.
 - The --lang FIFO hang, the whole-file read, MCP ranked search, the parsers and the extension sweep remain open.
+- Correction: only four items were fully done. The hybrid skip merge is partly open (files_skipped is still the max of the halves). Also open: .sty, .cls and .jsonl outlines are empty though they have a language; hidden files stay skipped; UTF-16 without a BOM is dropped silently; no FIFO control for searches without --lang.
