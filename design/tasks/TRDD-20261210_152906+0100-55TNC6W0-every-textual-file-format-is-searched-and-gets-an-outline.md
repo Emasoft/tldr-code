@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T21:32:53+0100
+updated: 2026-12-10T21:45:00+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -66,3 +66,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Outline code must not be committed until these value leaks are closed with fake-value tests: unspaced trailing backslash continuation in .properties .service and .gitconfig; diff hunk names carry the source text after the closing @@; URL credentials containing = { or ; survive because def() cuts the name before redacting. Also: do not cut file names or dollar-brace variables.
 - OPEN value leaks, block calling outlines secret-free (2026-12-10 review): (a) committed dotfiles.rs:155 puts every .env value into the signature; (b) extractor.rs:174 falls back to scan_toc on the raw file when a scanner returns nothing, so comment lines become headings; (c) config.rs can still emit value text as a key (PEM or base64 tail, quote opening on a continued line, single-quoted blocks). Its quote rule can also hide all keys after one stray quote, and its key charset drops .reg, locale and scoped .npmrc keys. Fix with a fresh worker after the current one hands back; narrow the CHANGELOG sentence 'values stay out' until then.
 - CORRECTION 2026-12-10, measured with fake values: the INSTALLED tldr already prints .env values (signature) and turns '# ...' comment lines into headings; other scan_toc heading rules (all caps, underlined, numbered, section word) likely do the same. Item (c) and the CHANGELOG sentence 'Assignment values stay out' both block committing the outline code. Hiding .env values changes behaviour that has its own tests (dotfiles.rs): update tests, docs and CHANGELOG with it. Accept the worker hand-back only with fmt, a test count and clippy run after its last edit.
+- AWAITING OWNER 2026-12-10: config outlines either keep key names (known limit: an unquoted wrapped value line containing '=' can show as a key) or show section headers only. Either way a config file with no result must return an empty outline, never fall back to the raw heading scan (extractor.rs:169-174), with a fake-value test on a file without sections. Escaped-quote and space-separated single-quote cases are handled in the uncommitted config.rs (test results not read by the main agent). The .env change also awaits the owner's objection.
