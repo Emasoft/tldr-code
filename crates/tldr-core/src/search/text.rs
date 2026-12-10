@@ -123,6 +123,7 @@ pub fn search(
         max_results,
         max_files,
         ignore_spec,
+        false,
     )
     .map(|(matches, _)| matches)
 }
@@ -153,12 +154,45 @@ pub fn search_with_skips(
         max_results,
         max_files,
         ignore_spec,
+        false,
     )?;
     Ok((matches, skips.warnings))
 }
 
+/// The language of a WALKED file that has no extension and whose `#!` line names an
+/// interpreter of a language the filter wants; `None` otherwise.
+///
+/// why (issue 36, search-shebang-walk-v1): a folder search filtered by extension
+/// only, so a script such as `bin/deploy` was never searched and the report did
+/// not say so. `wants` answers for one extension of the filter (with its dot).
+///
+/// Only regular files are opened: opening a FIFO with no writer blocks forever.
+/// No file is read unless the filter can accept one of the shebang languages.
+pub(crate) fn walked_script_language(
+    entry: &walkdir::DirEntry,
+    wants: impl Fn(&str) -> bool,
+) -> Option<crate::types::Language> {
+    use crate::types::Language;
+    const SCRIPT_LANGUAGES: [Language; 4] = [
+        Language::Bash,
+        Language::Python,
+        Language::JavaScript,
+        Language::Ruby,
+    ];
+    if !entry.file_type().is_file() || entry.path().extension().is_some() {
+        return None;
+    }
+    let wanted = |language: &Language| language.extensions().iter().any(|ext| wants(ext));
+    if !SCRIPT_LANGUAGES.iter().any(&wanted) {
+        return None;
+    }
+    crate::fs::sniff_language(entry.path())
+        .filter(|language| SCRIPT_LANGUAGES.contains(language) && wanted(language))
+}
+
 /// Shared walk behind `search` and `search_with_skips`; also reports how many
 /// skipped entries the enriched file count must subtract.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn search_collect(
     pattern: &str,
     root: &Path,
@@ -167,6 +201,7 @@ pub(crate) fn search_collect(
     max_results: usize,
     max_files: usize,
     ignore_spec: Option<&IgnoreSpec>,
+    include_scripts: bool,
 ) -> TldrResult<(Vec<SearchMatch>, SearchSkips)> {
     // Compile regex pattern
     let regex = Regex::new(pattern).map_err(|e| TldrError::ParseError {
@@ -235,6 +270,7 @@ pub(crate) fn search_collect(
         // list omits it (.jsonl -> Json = .json only) would skip the very file
         // asked for: 0 files searched, exit 0. A named binary is still not
         // searched, and (issue 28) the skip is reported, not silent.
+        let mut script_language = None;
         if is_named_root_file(&entry) {
             if named_file_is_binary(path) {
                 skips
@@ -253,7 +289,12 @@ pub(crate) fn search_collect(
                 .unwrap_or(false);
 
             if !has_match {
-                continue;
+                if include_scripts {
+                    script_language = walked_script_language(&entry, |ext| exts.contains(ext));
+                }
+                if script_language.is_none() {
+                    continue;
+                }
             }
         }
 
@@ -285,7 +326,7 @@ pub(crate) fn search_collect(
             // Same filters as the enriched count walk (the named-binary case
             // `continue`d above), so the enriched count must subtract it.
             skips.counted_files += 1;
-        } else if let Some(lang) = crate::types::Language::from_path(path) {
+        } else if let Some(lang) = crate::types::Language::from_path(path).or(script_language) {
             skips.languages.insert(lang.as_str());
         }
 

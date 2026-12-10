@@ -366,25 +366,101 @@ fn unknown_content_stays_text() {
     }
 }
 
-/// Decision (c): a DIRECTORY search does not classify extensionless files. An
-/// extensionless python-shebang script next to `a.py` is not searched from the
-/// folder root (no language hint reaches it); named on the command line it is.
+/// search-shebang-walk-v1 (issue 36): a DIRECTORY search takes a file with no
+/// extension when its `#!` line names a searched language.
 #[test]
-fn directory_search_does_not_pick_up_an_extensionless_script() {
+fn directory_search_picks_up_a_python_shebang_script() {
     let (tmp, _target) = fixture("tool", PY_SCRIPT);
     for mode in ["regex", "bm25", "hybrid"] {
         let (v, code) = search_mode_json(mode, tmp.path(), &["--lang", "python"]);
         assert_eq!(code, Some(0), "{mode}: exit code");
         assert_eq!(
             v["total_files_searched"].as_u64(),
-            Some(1),
-            "{mode}: only a.py is searched from the folder; report: {v}"
+            Some(2),
+            "{mode}: a.py and tool are searched; report: {v}"
         );
         assert!(
-            !v["results"].to_string().contains("NEEDLE_helper"),
-            "{mode}: the extensionless script must not be searched from a folder; report: {v}"
+            card_names(&v).iter().any(|n| n == "NEEDLE_helper:function"),
+            "{mode}: the script must get a function card; report: {v}"
         );
     }
+}
+
+/// Bash scripts with and without an extension, a Python script, a file with no
+/// shebang, a binary file and (on unix) a FIFO.
+fn shebang_dir() -> TempDir {
+    let tmp = TempDir::new().unwrap();
+    let write = |name: &str, content: &[u8]| {
+        std::fs::write(tmp.path().join(name), content).unwrap();
+    };
+    write("run", b"#!/bin/bash\nNEEDLE_run() {\n  echo NEEDLE\n}\n");
+    write(
+        "copy.sh",
+        b"#!/bin/bash\nNEEDLE_copy() {\n  echo NEEDLE\n}\n",
+    );
+    write("tool", PY_SCRIPT);
+    write("LICENSE", b"NEEDLE licence text\n");
+    write("blob", b"#!/bin/bash\n\0NEEDLE\0\n");
+    // A FIFO with no writer blocks whoever opens it: the walk must not.
+    #[cfg(unix)]
+    assert!(Command::new("mkfifo")
+        .arg(tmp.path().join("pipe"))
+        .status()
+        .unwrap()
+        .success());
+    tmp
+}
+
+/// Sorted, de-duplicated file names of the result cards.
+fn result_files(v: &serde_json::Value) -> Vec<String> {
+    let mut files: Vec<String> = v["results"]
+        .as_array()
+        .expect("results array")
+        .iter()
+        .map(|r| {
+            Path::new(r["file"].as_str().expect("file"))
+                .file_name()
+                .expect("file name")
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect();
+    files.sort();
+    files.dedup();
+    files
+}
+
+#[test]
+fn directory_search_picks_up_a_bash_shebang_script() {
+    let tmp = shebang_dir();
+    for mode in ["regex", "bm25", "hybrid"] {
+        let (v, code) = search_mode_json(mode, tmp.path(), &["--lang", "bash"]);
+        assert_eq!(code, Some(0), "{mode}: exit code");
+        assert_eq!(result_files(&v), ["copy.sh", "run"], "{mode}: report: {v}");
+        assert_eq!(
+            v["total_files_searched"].as_u64(),
+            Some(2),
+            "{mode}: report: {v}"
+        );
+        assert!(
+            card_names(&v).iter().any(|n| n == "NEEDLE_run:function"),
+            "{mode}: the script must get a function card; report: {v}"
+        );
+    }
+}
+
+#[test]
+fn all_languages_regex_search_takes_shebang_scripts_only() {
+    let tmp = shebang_dir();
+    let (v, code) = search_json(tmp.path(), &["--no-callgraph"]);
+    assert_eq!(code, Some(0), "exit code");
+    assert_eq!(result_files(&v), ["copy.sh", "run", "tool"], "report: {v}");
+    assert_eq!(v["total_files_searched"].as_u64(), Some(3), "report: {v}");
+    assert_eq!(
+        v["languages_searched"],
+        serde_json::json!(["bash", "python"]),
+        "report: {v}"
+    );
 }
 
 /// An unreadable named file is reported in BM25 and hybrid with the reason

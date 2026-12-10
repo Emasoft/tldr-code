@@ -556,8 +556,9 @@ fn bm25_search_capped(idx: &Bm25Index, query: &str, raw_limit: usize) -> (Vec<Bm
 ///
 /// search-all-langs-v1 (issue #18): the file filter of `--regex` without `--lang`.
 /// An allow-list, not "no filter", so binaries, images and archives are not read
-/// and do not flood the report with `not valid UTF-8` skip warnings; a file with
-/// no extension, or an extension no supported language owns, is not searched.
+/// and do not flood the report with `not valid UTF-8` skip warnings; an extension
+/// no supported language owns is not searched, and a file with no extension only
+/// when its `#!` line names a language (`text::walked_script_language`).
 fn all_language_extensions() -> HashSet<String> {
     let mut exts: HashSet<String> = Language::all()
         .iter()
@@ -606,6 +607,7 @@ fn do_regex_search(
         raw_limit,
         usize::MAX, // match the BM25 behavior of scanning all files
         None,       // no ignore spec (match BM25 behavior)
+        true,       // search-shebang-walk-v1: extensionless scripts are searched
     )?;
     // Count unique files in the results as an approximation of files searched.
     // This undercounts (files with 0 matches are not counted), but avoids
@@ -640,6 +642,8 @@ fn do_regex_search(
                     extensions.contains(&with_dot) || extensions.contains(ext)
                 })
                 .unwrap_or(false)
+                // issue 36: the same extensionless scripts `search_collect` takes.
+                || text::walked_script_language(e, |ext| extensions.contains(ext)).is_some()
         })
         .count();
     // why (issue 28): a file that passed the filters but could not be read was
@@ -1813,18 +1817,31 @@ fn extract_structure_entries(
     language: Language,
     named_root: bool,
 ) -> TldrResult<Vec<StructureEntry>> {
-    // why (TRDD-J67Z5SR9): a named file whose extension names no language (an
-    // extensionless script, classified by its shebang in the CLI) would not parse
-    // at all from its path, so it got one module card. Hand the search language to
-    // the parser as a hint for THAT file only. Never for a file found by walking a
-    // directory: a directory search holds files of several languages and the
-    // language is the directory's, not theirs. `Text` has no grammar to hint.
-    let lang_hint =
-        if named_root && Language::from_path(path).is_none() && language != Language::Text {
-            Some(language)
-        } else {
-            None
-        };
+    // why (TRDD-J67Z5SR9, issue 36): a file with no extension would not parse from
+    // its path, so it got one module card. A NAMED file takes the search language
+    // (classified by its shebang in the CLI). A script found by walking a
+    // directory takes the language of ITS OWN shebang, for the parser and the node
+    // rules alike, because a directory search holds several languages. `Text` has
+    // no grammar to hint.
+    let walked_script = if !named_root && path.extension().is_none() {
+        crate::fs::sniff_language(path).filter(|l| {
+            matches!(
+                l,
+                Language::Bash | Language::Python | Language::JavaScript | Language::Ruby
+            )
+        })
+    } else {
+        None
+    };
+    let language = walked_script.unwrap_or(language);
+    let lang_hint = if (named_root || walked_script.is_some())
+        && Language::from_path(path).is_none()
+        && language != Language::Text
+    {
+        Some(language)
+    } else {
+        None
+    };
     let (tree, source, _) = parse_file_with_lang(path, lang_hint)?;
     let root_node = tree.root_node();
     let mut entries = Vec::new();

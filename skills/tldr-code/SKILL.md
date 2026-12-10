@@ -315,8 +315,10 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   `--regex` on a directory WITHOUT `--lang` searches every supported language/format present
   (code, Markdown, YAML, JSON, ... — one call, no per-language repeats) and reports them in
   `languages_searched` (also when nothing matched); `--lang X` restricts to one language.
-  BM25 and `--hybrid` still use ONE language (`--lang`, else auto-detected). A file with no
-  extension or an unmapped one is not searched in a directory walk, but a file named as PATH is.
+  BM25 and `--hybrid` still use ONE language (`--lang`, else auto-detected). A directory walk
+  skips a file with an unmapped extension. It searches a file with NO extension only when its
+  `#!` line names a searched language (sh/bash/zsh, Python, Node/Deno, Ruby); hidden files and
+  symlinks without an extension stay out. A file named as PATH is searched unless it is binary.
   `--regex`/`--hybrid` cards add `matches: [{line, text}]` (the matching lines, max 20 per
   card) and `match_count` (matching lines the card received before that cap, among the matches
   collected; not a tree-wide total); text mode prints `L<n>: <line>` under the signature;

@@ -23,7 +23,9 @@ use serde::{Deserialize, Serialize};
 use walkdir::WalkDir;
 
 use super::tokenizer::Tokenizer;
-use crate::search::text::{is_named_root_file, is_search_skip_dir, named_file_is_binary};
+use crate::search::text::{
+    is_named_root_file, is_search_skip_dir, named_file_is_binary, walked_script_language,
+};
 use crate::types::Language;
 use crate::TldrResult;
 
@@ -312,8 +314,8 @@ impl Bm25Index {
     ///
     /// why (TRDD-J67Z5SR9): a file named as the search root is indexed whatever
     /// its extension, as `text::search` does for `--regex`; the language only
-    /// filters the files of a DIRECTORY root, whose walk is unchanged (and which
-    /// never adds a skip line).
+    /// filters the files of a DIRECTORY root (its extensions, plus extensionless
+    /// scripts whose `#!` line names it), and that walk never adds a skip line.
     pub fn from_project_with_skips(
         root: &Path,
         language: Language,
@@ -378,17 +380,15 @@ impl Bm25Index {
                     continue;
                 }
             } else {
-                // Check extension
-                let ext = path
-                    .extension()
-                    .and_then(|e| e.to_str())
-                    .map(|e| format!(".{}", e));
-
-                if let Some(ext) = &ext {
-                    if !extensions.contains(ext.as_str()) {
-                        continue;
+                // Check extension; a script with no extension is taken by its
+                // `#!` line (issue 36, search-shebang-walk-v1).
+                let wanted = match path.extension().and_then(|e| e.to_str()) {
+                    Some(e) => extensions.contains(format!(".{}", e).as_str()),
+                    None => {
+                        walked_script_language(&entry, |ext| extensions.contains(ext)).is_some()
                     }
-                } else {
+                };
+                if !wanted {
                     continue;
                 }
             }

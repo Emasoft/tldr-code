@@ -4,6 +4,14 @@
 
 ### Fixed
 
+- **A folder `search` now searches scripts that have no extension** (issue 36, TRDD-2DRHH1X6,
+  slug `search-shebang-walk-v1`, `crates/tldr-core/src/search/{text,enriched,bm25}.rs`).
+  A file with no extension is searched when its `#!` line names a searched language (sh, bash,
+  zsh, Python, Node/Deno, Ruby), in `--regex`, BM25 and `--hybrid`, and gets function cards.
+  Files with no shebang, hidden files and symlinks without an extension are still not searched.
+  An extensionless file that cannot be read is also left out, with no warning.
+  The raw pattern search of the MCP server and of the tldr-daemon crate, which take an explicit
+  extension list, is unchanged.
 - **Walks that dropped an unreadable folder in silence now name it** (TRDD-8C9BR81A,
   slug `unreadable-folder-sites-v1`, `crates/tldr-core/src/analysis/importers.rs`,
   `importers/ts_alias.rs`, `callgraph/module_index.rs`, `types.rs`,
