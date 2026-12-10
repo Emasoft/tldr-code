@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-10T19:20:33+0100
+updated: 2026-12-10T19:25:45+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -100,3 +100,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - CORRECTION to the line above: the refused searches ran the older governed build 1ff11507, and the slot holders were not identified (no governor status taken); the throttled 5 MB job was seen earlier, not at that moment. This session's own test runs share the queue, so the refusals may be partly self-inflicted. Not established as an install problem; an isolated TLDR_GOVERNOR_DIR run would separate it.
 - structure_max_depth_v1 on the outline scaffold diff: failed twice in parallel (exit 101, 'tldr: busy'), passed once with --test-threads=1 (exit 0, reports_dev/outline/index.txt), while another tldr job of the same worker ran during part of it. This supports the tests contending with each other for the machine-wide queue; it does not rule out other load. The suite sets no TLDR_GOVERNOR_DIR.
 - OPEN against the queue goal and any install: in both parallel runs of structure_max_depth_v1 the freshly built tldr refused 3 of 4 concurrent calls as busy on a loaded host, instead of serving them in turn within the queue timeout. Whether this is the queue admitting too few jobs under outside load or the suite's own long job holding slots is not isolated (an isolated TLDR_GOVERNOR_DIR run would tell).
+- CORRECTION to the OPEN line above: the refused calls did queue; each waited up to the 90 s default (gate.rs:29) and then gave up as designed, probably behind the suite's own heavily throttled 5 MB job (inferred). The suite passes with --test-threads=1, also in a clean serial rerun (exit 0). The open point is that throttled jobs can outlast the queue wait on a loaded host. A private TLDR_GOVERNOR_DIR run would exclude only other processes' slot holders, not outside CPU load or the suite's own long job.
