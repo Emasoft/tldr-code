@@ -192,6 +192,7 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `structure` `[s]` — functions, classes, imports per file, **plus anonymous callbacks**
   (see *Anonymous callbacks* below) (`--max-results N` 0=unlimited; `--max-depth N`
   narrows the markup node tree only — code symbols are never filtered)
+      Single files of the outline families (config, build, block, TeX and diff formats) also get outline rows, and `.pyi` `.pyw` `.zsh` `.ksh` `.jsonc` `.json5` `.mdx` `.ltx` `.dtx` `.rake` parse with their grammar.
 - `extract` `[e]` — complete module info for one file
 - `imports` — parse import statements from a file (`--legacy-array` for the old bare-array JSON)
 - `importers` — files that import a given module (`--limit`)

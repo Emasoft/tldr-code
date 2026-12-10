@@ -7,9 +7,9 @@
 //! 1. `tldr structure LICENSE` — an extensionless prose file resolves to
 //!    language "text" via the sniffer (no shebang, no XML declaration →
 //!    Text) and reports the TOC headings the `ast::toc` scanner finds.
-//! 2. `tldr structure` / `tldr imports` on a Makefile — Text TOC heading
-//!    (`# Variables` comment is an ATX heading) plus the path scanner's
-//!    reference for `config/other.mk`.
+//! 2. `tldr structure` / `tldr imports` on a Makefile — outline rows for
+//!    `CC` and `build`; the `# Variables` comment is not an outline entry,
+//!    and the path scanner's reference for `config/other.mk`.
 //! 3. `tldr imports <root>/.bashrc` — a shebang-sniffed Bash target whose
 //!    `source ./lib/env.sh` line is the import edge (language "bash").
 //! 4. `tldr impact <root>/lib/env.sh` — the sniffed extensionless target
@@ -157,11 +157,11 @@ fn structure_on_extensionless_license_reports_text_with_toc() {
 }
 
 // =============================================================================
-// structure + imports: Makefile (Text TOC heading + path reference)
+// structure + imports: Makefile (outline + path reference)
 // =============================================================================
 
 #[test]
-fn structure_on_makefile_reports_text_with_heading() {
+fn structure_on_makefile_reports_text_with_outline() {
     let dir = build_extensionless_project();
     let root = dir.path();
 
@@ -175,9 +175,16 @@ fn structure_on_makefile_reports_text_with_heading() {
     assert_eq!(json["language"], "text", "got {json}");
     let defs = json["files"][0]["definitions"].as_array().unwrap();
     assert!(
-        defs.iter()
-            .any(|d| d["kind"] == "heading" && d["name"] == "Variables"),
-        "`# Variables` comment must be an ATX heading: {defs:?}"
+        defs.iter().any(|d| d["name"] == "CC"),
+        "`CC` variable must be an outline entry: {defs:?}"
+    );
+    assert!(
+        defs.iter().any(|d| d["name"] == "build"),
+        "`build` target must be an outline entry: {defs:?}"
+    );
+    assert!(
+        !defs.iter().any(|d| d["name"] == "Variables"),
+        "`# Variables` comment must not be an outline entry: {defs:?}"
     );
 }
 

@@ -10,8 +10,6 @@ mod config;
 mod diff;
 mod tex;
 
-// used by the family scanners
-#[allow(dead_code)]
 pub(crate) struct Line<'a> {
     pub no: u32,
     pub start: usize,
@@ -19,8 +17,6 @@ pub(crate) struct Line<'a> {
     pub text: &'a str,
 }
 
-// used by the family scanners
-#[allow(dead_code)]
 pub(crate) fn lines(source: &str) -> Vec<Line<'_>> {
     let mut out = Vec::new();
     let mut offset = 0usize;
@@ -43,21 +39,62 @@ pub(crate) fn lines(source: &str) -> Vec<Line<'_>> {
     out
 }
 
-// used by the family scanners
-#[allow(dead_code)]
 pub(crate) fn def(kind: &str, name: &str, line: &Line<'_>) -> DefinitionInfo {
+    // credentials go first, so a `=` or `{` inside a password cannot hide the secret from the redaction
+    let redacted = redact_url_credentials(name);
+    // a file path keeps every character; a block name keeps its `=` (nginx `location = /x {`)
+    let name = if kind == "file" {
+        redacted
+    } else {
+        name_head(&redacted, kind != "block").trim_end().to_string() // ubs:ignore - compares a row kind, not a secret
+    };
     DefinitionInfo {
-        name: name.to_string(),
+        name: name.clone(),
         kind: kind.to_string(),
         line_start: line.no,
         line_end: line.no,
         definition_line: Some(line.no),
         byte_start: Some(line.start as u64),
         byte_end: Some(line.end as u64),
-        signature: line.text.trim().chars().take(80).collect(),
+        signature: name,
         container: None,
         depth: None,
     }
+}
+
+/// The part of a name before its first `{` (a `${` variable keeps it), before `;`, and before `=` when `cut_eq` is set.
+fn name_head(name: &str, cut_eq: bool) -> &str {
+    let mut prev: Option<char> = None;
+    for (idx, c) in name.char_indices() {
+        let brace = "{".contains(c) && !prev.is_some_and(|p| "$".contains(p));
+        if brace || ";".contains(c) || (cut_eq && "=".contains(c)) {
+            return &name[..idx];
+        }
+        prev = Some(c);
+    }
+    name
+}
+
+/// Removes URL credentials: `scheme://user:secret@host/` becomes `scheme://host/`, dropping the authority up to its last `@`.
+pub(crate) fn redact_url_credentials(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(pos) = rest.find("://") {
+        let (head, tail) = rest.split_at(pos + 3);
+        out.push_str(head);
+        let end = tail
+            .find(|c: char| "\"]}>".contains(c) || c.is_whitespace())
+            .unwrap_or(tail.len());
+        let (authority, after) = tail.split_at(end);
+        out.push_str(
+            authority
+                .rsplit_once('@')
+                .map_or(authority, |(_, host)| host),
+        );
+        rest = after;
+    }
+    out.push_str(rest);
+    out
 }
 
 /// Scan a textual file by its name and extension into outline definitions; None when no family matches.
@@ -71,7 +108,15 @@ pub fn scan(path: &Path, source: &str) -> Option<Vec<DefinitionInfo>> {
     let name = file_name.as_str();
     if matches!(
         ext,
-        "ini" | "cfg" | "conf" | "properties" | "editorconfig" | "service" | "desktop" | "reg"
+        "ini"
+            | "cfg"
+            | "conf"
+            | "properties"
+            | "editorconfig"
+            | "service"
+            | "desktop"
+            | "reg"
+            | "gitconfig"
     ) || matches!(
         name,
         ".editorconfig" | ".gitconfig" | ".npmrc" | "setup.cfg"
@@ -137,6 +182,7 @@ mod tests {
             "x.ini",
             "x.diff",
             "x.proto",
+            "x.gitconfig",
             "Makefile",
             "Dockerfile",
         ] {
