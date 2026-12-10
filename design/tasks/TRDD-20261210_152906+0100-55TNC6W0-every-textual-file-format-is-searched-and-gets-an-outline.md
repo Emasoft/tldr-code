@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T23:05:56+0100
+updated: 2026-12-10T23:21:43+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -73,3 +73,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 Config outline, from reading scan_quotes (not run): a single-quote triple preceded by [ ( or , does not open (starts_value is false), so inner lines can show as key names. Likely fix, open a triple on any run of three or more. Blocks the outline commit.
 Correction to the quote gap above: any SINGLE quote, lone or triple, is detected only at line start or after whitespace, = or :. So it is also missed after [ ( , { or a prefix such as r. Fix and fake-value tests must cover lone and triple quotes in those positions; a triple-only fix is not enough.
 Red test (worker run, per harness review): tldr-cli extensionless_targets_v1 structure_on_makefile_reports_text_with_heading, 10 passed 1 failed. The Makefile now gets a build outline (CC, build) instead of the '# Variables' comment heading. Decision: keep the new outline, update the old expectation. Blocks the outline commit.
+COMMIT BLOCKER (traced, not run): with the any-position triple rule, lines k = it''' then secret = ''' then fakevalue = x let the stray triple be closed by the real opener, so fakevalue is listed as a key. Fix fail-closed: a triple not at a value start hides all keys to end of file; test that sequence. Also fix the stale 'Text TOC heading' comment above the Makefile test.
