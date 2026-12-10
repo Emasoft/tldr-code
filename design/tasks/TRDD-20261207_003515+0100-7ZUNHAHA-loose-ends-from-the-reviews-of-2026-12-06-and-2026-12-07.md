@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-10T12:35:39+0100
+updated: 2026-12-10T14:19:42+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -83,3 +83,4 @@ CORRECTION of the box 3 probe above: middle_man DOES fire from the CLI. My fixtu
 ## Extensionless scripts and the structure cache
 
 2026-12-10: not tested, a folder search with a structure cache (daemon) over extensionless shebang scripts (fix 3cfa1147). The name-boost pass in search/enriched.rs reads cache.by_file and gets no entries for such a file.
+2026-12-10: after the card-kind fix 71667b51, enriched_cache_test (4), hybrid_search_test (8), search_root_v1 (2) and search_named_file_daemon_v1 (2) pass.
