@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-10T09:24:24+0100
+updated: 2026-12-10T09:34:11+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -73,3 +73,4 @@ Doc items landed per worker report (reports/H5A8IN11/20261208_205728+0100-doc-it
 
 compact_single_line_v1 (runs daemon status and daemon list) also passes: 3 passed, 0 failed. 18e9911f touches only callgraph/builder_v2.rs, type_resolver.rs and CHANGELOG.md, so it changes no daemon or MCP test file. Other test files that may start the daemon were not searched for.
 Box 3 (-l tests for middle_man and inappropriate_intimacy) NOT ticked, probe on target/debug/tldr: smells <dir> --deep -l python|javascript --smell-type middle-man and inappropriate-intimacy each report 0 findings on small fixtures made to trigger them (a class with 4 delegating methods; two classes calling each other 6 times each way through a local instance). So no positive control exists and a test asserting only 'empty under the other language' would prove nothing. Cause not isolated: the unit tests in quality/smells.rs build FileIR by hand; whether the call graph built by the CLI sets the call_type and receiver_type these two detectors need was not read. Possible bug: neither smell may ever fire from the CLI.
+CORRECTION of the box 3 probe above: middle_man DOES fire from the CLI. My fixtures could never trigger it: the JS class was named Proxy (excluded by name, smells.rs EXCLUDED_PATTERNS) and both delegated through self.t / this.t, which the detector treats as self. With class OrderForwarder whose 4 methods each call t.x() on a parameter, smells --deep -l python --smell-type middle-man reports 1 finding; the same shape in JavaScript reports 0 (cause not read). So a -l test for middle_man can use the Python fixture as positive control and -l javascript as the exclusion. inappropriate_intimacy is still unproven either way: its detector was not read against the fixture.
