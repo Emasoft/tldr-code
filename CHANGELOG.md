@@ -4,6 +4,10 @@
 
 ### Fixed
 
+- **`search` now names the function a hit is in for C, C++, Ruby and Elixir**
+  (TRDD-DJCKBEKH). Hits in their functions and methods came back as whole-file `module`
+  cards. A search over all languages also classifies each file by its own language now,
+  which gives OCaml files function cards there too.
 - **A folder `search` now searches scripts that have no extension** (issue 36, TRDD-2DRHH1X6,
   slug `search-shebang-walk-v1`, `crates/tldr-core/src/search/{text,enriched,bm25}.rs`).
   A file with no extension is searched when its `#!` line names a searched language (sh, bash,

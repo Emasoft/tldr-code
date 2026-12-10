@@ -1842,11 +1842,35 @@ fn extract_structure_entries(
     } else {
         None
     };
-    let (tree, source, _) = parse_file_with_lang(path, lang_hint)?;
+    let (tree, source, parsed_language) = parse_file_with_lang(path, lang_hint)?;
     let root_node = tree.root_node();
     let mut entries = Vec::new();
 
-    collect_structure_nodes(root_node, &source, language, &mut entries);
+    // why (TRDD-DJCKBEKH): C, C++, Ruby and Elixir name their definitions in ways
+    // `collect_structure_nodes` cannot see (declarators, Ruby node kinds, Elixir
+    // `call` nodes), so every hit became a module card. Take the structure
+    // extractor's definitions, which the cached path already serves. Keyed on the
+    // language that PARSED the file: an all-language search passes another one.
+    if matches!(
+        parsed_language,
+        Language::C | Language::Cpp | Language::Ruby | Language::Elixir
+    ) {
+        for def in
+            crate::ast::extractor::extract_definition_entries(&tree, &source, parsed_language)
+        {
+            let preview = extract_code_preview(def.node, &source, &def.info.signature, 5);
+            entries.push(StructureEntry {
+                name: def.info.name,
+                kind: def.info.kind,
+                line_start: def.info.line_start,
+                line_end: def.info.line_end,
+                signature: def.info.signature,
+                preview,
+            });
+        }
+    } else {
+        collect_structure_nodes(root_node, &source, parsed_language, &mut entries);
+    }
     // anonymous-callback-definitions-v1: same call-scoped numbering the extractor applies, run
     // through the SAME function. The cached search path reuses `DefinitionInfo` straight from the
     // structure cache while this uncached path re-derives entries, and
@@ -3583,6 +3607,40 @@ def thing():
             got, want,
             "search entries must agree with the structure extractor"
         );
+    }
+
+    #[test]
+    fn test_uncached_c_cpp_ruby_elixir_definitions_get_entries() {
+        let cases: [(&str, &str, &[&str]); 5] = [
+            ("a.c", "int needle_fn(void) {\n  return 1;\n}\n", &["needle_fn"]),
+            (
+                "a.cpp",
+                "class Box {\n public:\n  int needle_m() { return 1; }\n};\nint needle_fn() { return 1; }\n",
+                &["needle_m", "needle_fn"],
+            ),
+            (
+                "a.rb",
+                "def needle_fn\n  1\nend\n\nclass Box\n  def needle_m\n    2\n  end\nend\n",
+                &["needle_fn", "needle_m"],
+            ),
+            (
+                "a.ex",
+                "defmodule A do\n  def needle_fn() do\n    1\n  end\nend\n",
+                &["needle_fn"],
+            ),
+            ("a.ml", "let needle_fn () = 1\n", &["needle_fn"]),
+        ];
+        for (file, source, wanted) in cases {
+            let dir = TempDir::new().unwrap();
+            let path = dir.path().join(file);
+            fs::write(&path, source).unwrap();
+            // Another search language on purpose: the file's own must decide.
+            let entries = extract_structure_entries(&path, Language::Python, false).unwrap();
+            let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+            for name in wanted {
+                assert!(names.contains(name), "{file}: no {name} in {names:?}");
+            }
+        }
     }
 
     // =========================================================================
