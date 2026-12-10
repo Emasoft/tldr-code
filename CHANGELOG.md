@@ -1515,8 +1515,11 @@
   scope, so it can pick a variable of the same name from an earlier function.
 - **`-f compact` prints one line in more commands** (compact-single-line-v1, TRDD-F6EFGFTG).
   `vuln`, `taint`, `reaching-defs`, `cohesion`, `temporal`, `resources`, `diff`, some `available`
-  queries, `stats`, and the `daemon` and `cache` commands printed indented JSON. Not every command
-  was run, so this is not a claim about all of them.
+  queries, `stats`, and the `daemon` and `cache` commands printed indented JSON. The test
+  `compact_single_line_v1.rs` runs `vuln`, `taint`, `reaching-defs`, `cohesion`, `temporal`,
+  `resources`, `diff`, `available --killed-by`, `secure`, `tree`, `structure`, `daemon status`,
+  `daemon list`, `cache stats`, `stats`, `explain -o` and `definition -O`; other commands are not
+  covered by it.
 - **Call graphs build much faster** (callgraph-index-v1, TRDD-09L9RYLR,
   `crates/tldr-core/src/callgraph/`). Each unresolved call used to scan every function of the
   project, and each Go file rebuilt the list of all modules. In debug builds a Python tree took 6 s
