@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T21:57:26+0100
+updated: 2026-12-10T22:51:23+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -70,3 +70,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Commit conditions added 2026-12-10: (1) a config file with no definitions returns an empty outline, no raw heading fallback; (2) fake-value tests for a triple single-quoted block and for a second unclosed single quote after a closed pair.
 - Exposure list 2026-12-10: installed tldr structure prints values of .env .json .yaml .toml (measured, fake values; no fix decided for json yaml toml), see the csv probe in reports_dev/outline-verify. The raw heading fallback also hits .tfvars and other scanners that find nothing: those must return empty too. Separate security card still to be opened.
 - Worker handback 2026-12-10 (ast::outline 55 tests passed, by its report). Still blocks commit: a triple-quoted value whose body holds one quote character closes early and the next line shows as a key (traced, not run). Recommended: after any triple-quote opener emit nothing until the matching triple run, or drop config keys per the pending owner choice. Several continuation tests use '==' lines that pass without the feature. The raw-fallback fix is with a new worker.
+Config outline, from reading scan_quotes (not run): a single-quote triple preceded by [ ( or , does not open (starts_value is false), so inner lines can show as key names. Likely fix, open a triple on any run of three or more. Blocks the outline commit.
