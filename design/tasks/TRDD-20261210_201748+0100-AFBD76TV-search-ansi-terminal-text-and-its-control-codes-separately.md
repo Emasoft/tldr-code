@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: todo
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-10T20:17:48+0100
+updated: 2026-12-10T20:23:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -38,3 +38,7 @@ Also: such files must never be classed as binary; structure and body show visibl
 ## Approval log
 
 - 2026-12-10T20:17:48+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Measurements
+
+- 2026-12-10: uncommitted-era build of 56115958 finds text in a .ans file with BEL, BS, SO/SI, CSI and 8-bit bytes; a .ans file containing one NUL byte is skipped as binary, so NUL in scrollback must be handled. The installed ~/.cargo/bin/tldr (Sep 24) searches 0 files for .ans.
