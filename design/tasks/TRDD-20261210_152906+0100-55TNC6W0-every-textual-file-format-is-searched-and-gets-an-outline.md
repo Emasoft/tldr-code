@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T19:46:12+0100
+updated: 2026-12-10T20:05:50+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T15:29:06+0100
-implementation-commits: [78260ea5]
+implementation-commits: [78260ea5, 56115958]
 ---
 
 # Every textual file format is searched and gets an outline
@@ -61,3 +61,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Before committing the outline scaffold: add tests that assert the language of the ten newly mapped extensions; compare 'structure -f json' of heading-bearing samples under each new extension with the old Text result (an unknown extension), so no outline is lost; run make lint on the workspace (so far only tldr-core was linted); finish the structure_max_depth_v1 clean serial run.
 - Decision 2026-12-10 (main agent): keep the ten new extension mappings. Measured on artificial probes: the grammar gives definitions for pyi pyw jsonc ltx dtx rake zsh; the lost entries are plain-text heuristic hits on comment lines, not document structure. Open: ksh, json5 and mdx probes showed no gain; re-test with realistic multi-line files.
 - CORRECTION to the mapping decision, measured in JSON 2026-12-10: on one-line code probes pyi pyw jsonc ltx dtx rake zsh ksh went from no definitions to one; mdx unchanged; json5 none both ways. On heading-shaped probes the non-Markdown types lose plain-text heading matches (lines such as '# Title', '1. Scope', 'INTRODUCTION', not only comments). Decision stands: keep.
+- Outline scaffold committed 56115958 (tests and both clippy runs pass; scanners empty). Quoted-key json5 sample gives its keys. Next: fill the config, build, blocks, tex and diff scanners, then LaTeX macro definitions and folder outlines.
