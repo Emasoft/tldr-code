@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T20:23:24+0100
+updated: 2026-12-10T21:10:37+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -63,3 +63,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - CORRECTION to the mapping decision, measured in JSON 2026-12-10: on one-line code probes pyi pyw jsonc ltx dtx rake zsh ksh went from no definitions to one; mdx unchanged; json5 none both ways. On heading-shaped probes the non-Markdown types lose plain-text heading matches (lines such as '# Title', '1. Scope', 'INTRODUCTION', not only comments). Decision stands: keep.
 - Outline scaffold committed 56115958 (tests and both clippy runs pass; scanners empty). Quoted-key json5 sample gives its keys. Next: fill the config, build, blocks, tex and diff scanners, then LaTeX macro definitions and folder outlines.
 - Before committing the scanners: config.rs puts the whole line, values included, into signature (.npmrc and .gitconfig route to it): keep values out of signature and test with an obviously fake value. Add CHANGELOG and SKILL.md entries for the new mappings and scanners.
+- Outline code must not be committed until these value leaks are closed with fake-value tests: unspaced trailing backslash continuation in .properties .service and .gitconfig; diff hunk names carry the source text after the closing @@; URL credentials containing = { or ; survive because def() cuts the name before redacting. Also: do not cut file names or dollar-brace variables.
