@@ -298,7 +298,7 @@ impl Language {
         };
 
         match ext.as_str() {
-            ".py" => Some(Language::Python),
+            ".py" | ".pyi" | ".pyw" => Some(Language::Python),
             ".ts" | ".tsx" => Some(Language::TypeScript),
             ".js" | ".jsx" | ".mjs" | ".cjs" => Some(Language::JavaScript),
             ".go" => Some(Language::Go),
@@ -314,19 +314,19 @@ impl Language {
             ".cpp" | ".cc" | ".cxx" | ".c++" | ".hpp" | ".hh" | ".hxx" | ".h++" => {
                 Some(Language::Cpp)
             }
-            ".rb" => Some(Language::Ruby),
+            ".rb" | ".rake" => Some(Language::Ruby),
             ".kt" | ".kts" => Some(Language::Kotlin),
             // Formats extension (2025-09): data/config/markup/web/shell.
             // `.jsonl`/`.ndjson` map to Json — they stream one JSON document
             // per row (ast::jsonl) with a size-policy exemption.
-            ".json" | ".jsonl" | ".ndjson" => Some(Language::Json),
+            ".json" | ".jsonl" | ".ndjson" | ".jsonc" | ".json5" => Some(Language::Json),
             ".yaml" | ".yml" => Some(Language::Yaml),
             ".toml" => Some(Language::Toml),
             ".xml" | ".svg" | ".xsd" | ".xsl" => Some(Language::Xml),
             ".html" | ".htm" | ".xhtml" => Some(Language::Html),
             ".css" => Some(Language::Css),
-            ".sh" | ".bash" => Some(Language::Bash),
-            ".tex" | ".sty" | ".cls" => Some(Language::Latex),
+            ".sh" | ".bash" | ".zsh" | ".ksh" => Some(Language::Bash),
+            ".tex" | ".sty" | ".cls" | ".ltx" | ".dtx" => Some(Language::Latex),
             // Log batch: `.log` resolves to Language::Log. There is NO
             // tree-sitter grammar for logs — parsing never happens through
             // `ParserPool` (see `parse_file_with_lang`'s Log branch); the
@@ -337,7 +337,7 @@ impl Language {
             // structure runs on a README fell back to directory autodetect
             // and mislabeled the file (measured: `tldr structure README.md`
             // reported "rust"); `from_path` now resolves it directly.
-            ".md" | ".markdown" => Some(Language::Markdown),
+            ".md" | ".markdown" | ".mdx" => Some(Language::Markdown),
             // Plain-text batch: `.txt`/`.text` resolve to Language::Text.
             // There is NO tree-sitter grammar for prose — parsing never
             // happens through `ParserPool` beyond the structural placeholder
@@ -3957,6 +3957,24 @@ mod tests {
     fn test_language_from_extension_case_insensitive() {
         assert_eq!(Language::from_extension(".PY"), Some(Language::Python));
         assert_eq!(Language::from_extension(".Ts"), Some(Language::TypeScript));
+    }
+
+    #[test]
+    fn from_extension_maps_sibling_spellings() {
+        assert_eq!(Language::from_extension(".pyi"), Some(Language::Python));
+        assert_eq!(Language::from_extension(".pyw"), Some(Language::Python));
+        assert_eq!(Language::from_extension(".zsh"), Some(Language::Bash));
+        assert_eq!(Language::from_extension(".ksh"), Some(Language::Bash));
+        assert_eq!(Language::from_extension(".jsonc"), Some(Language::Json));
+        assert_eq!(Language::from_extension(".json5"), Some(Language::Json));
+        assert_eq!(Language::from_extension(".mdx"), Some(Language::Markdown));
+        assert_eq!(Language::from_extension(".ltx"), Some(Language::Latex));
+        assert_eq!(Language::from_extension(".dtx"), Some(Language::Latex));
+        assert_eq!(Language::from_extension(".rake"), Some(Language::Ruby));
+        assert_eq!(Language::from_extension(".def"), None);
+        assert_eq!(Language::from_extension(".fd"), None);
+        assert_eq!(Language::from_extension(".clo"), None);
+        assert_eq!(Language::from_extension(".sc"), None);
     }
 
     #[test]

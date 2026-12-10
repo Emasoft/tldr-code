@@ -38,6 +38,7 @@ pub mod imports;
 pub mod jsonl;
 pub mod logs;
 pub mod ooxml;
+pub mod outline;
 pub mod parser;
 pub mod sqlscan;
 pub mod toc;

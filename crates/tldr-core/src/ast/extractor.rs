@@ -166,6 +166,10 @@ pub fn get_code_structure(
             crate::ast::dotfiles::parse_env_file(&source)
         } else if crate::ast::dotfiles::is_ignore_path(&file_name) {
             crate::ast::dotfiles::parse_ignore_file(&source)
+        } else if let Some(defs) =
+            crate::ast::outline::scan(root, &source).filter(|d| !d.is_empty())
+        {
+            defs
         } else {
             crate::ast::toc::scan_toc(&source)
         };
