@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-10T14:32:56+0100
+updated: 2026-12-10T14:38:02+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -85,3 +85,4 @@ CORRECTION of the box 3 probe above: middle_man DOES fire from the CLI. My fixtu
 2026-12-10: not tested, a folder search with a structure cache (daemon) over extensionless shebang scripts (fix 3cfa1147). The name-boost pass in search/enriched.rs reads cache.by_file and gets no entries for such a file.
 2026-12-10: after the card-kind fix 71667b51, enriched_cache_test (4), hybrid_search_test (8), search_root_v1 (2) and search_named_file_daemon_v1 (2) pass.
 2026-12-10: also pass after 71667b51: search_bin_dir_v1 (4), search_dangling_symlink_v1 (11), search_tests (34, 1 ignored), scoped_walk_record_v1 (16). None of the suites run today adds the extensionless-script cache case: that path is still untested.
+2026-12-10 correction: the daemon never passes a structure cache. Per the header of tldr-core/tests/search_named_file_structure_cache_v1.rs only library callers and an example reach that path, so the earlier daemon wording is wrong. That suite covers a NAMED extensionless script; a FOLDER search with a cache over such scripts is the untested case. All other non-bench search suites pass after 71667b51: search_all_langs_v1 12, search_top_k_notice_v1 16, search_match_lines_v1 8, search_exact_token_v1 3, search_callgraph_scope_v1 14, cli_search_context_tests 43, search_named_file_mcp_v1 5, search_named_file_structure_cache_v1 2, search_handler_named_file_test 3.
