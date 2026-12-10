@@ -506,6 +506,32 @@ fn smells_deep_language_filter_reaches_call_graph_and_inheritance_passes() {
 }
 
 #[test]
+fn smells_deep_language_filter_reaches_the_middle_man_pass() {
+    // TRDD-7ZUNHAHA: a python class whose methods only delegate is reported
+    // under `-l python` (control) and not under `-l javascript`. The class name
+    // avoids the detector's excluded words (proxy, wrapper, adapter, ...).
+    let dir = fixture(&[
+        (
+            "k.js",
+            b"function k() { return 1; }\nmodule.exports = { k };\n",
+        ),
+        (
+            "fwd.py",
+            b"class OrderForwarder:\n    def a(self, t):\n        return t.a()\n\n    def b(self, t):\n        return t.b()\n\n    def c(self, t):\n        return t.c()\n\n    def d(self, t):\n        return t.d()\n",
+        ),
+    ]);
+    let py = json_of(&["smells", "--deep", "-l", "python"], dir.path());
+    assert!(
+        smell_files(&py, "middle_man")
+            .iter()
+            .any(|f| f.ends_with("fwd.py")),
+        "{py}"
+    );
+    let js = json_of(&["smells", "--deep", "-l", "javascript"], dir.path());
+    assert!(smell_files(&js, "middle_man").is_empty(), "{js}");
+}
+
+#[test]
 fn smells_deep_language_filter_reaches_the_dead_code_pass() {
     // The dead-code pass: an unreferenced private python function must not be
     // reported under `-l javascript`, and is under `-l python` (control).
