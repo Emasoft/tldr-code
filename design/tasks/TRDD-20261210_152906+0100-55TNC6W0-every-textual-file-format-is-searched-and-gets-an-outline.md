@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T18:07:17+0100
+updated: 2026-12-10T18:17:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -52,3 +52,6 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Measured 2026-12-10 on debug build 78260ea5, host load 80-210 on 14 cores: ranked search of crates/ (1189 files) 157 s wall, 10.9 s CPU, 88 MB max RSS; ranked search of the whole repo (reports_dev 3.2 GB inside) hit a 900 s timeout after 6.6 s CPU. Cause not isolated (governor throttle or the new whole-file reads). No release build measured. Not ready to install; the owner condition 'after the full check passes' is also unmet.
 - Measured 2026-12-10 with realistic samples, tldr structure: 0 definitions for bib cls diff ini jsonc ltx proto pyi r sty zsh Dockerfile Makefile; .mdx gives 2; .jsonl returns a stream summary. This replaces the 33-of-38 figure from one-line placeholders. LaTeX files give 0 even with newcommand and def, which no planned family covers.
 - Outline plan: module ast/outline with families config, build, blocks, tex, diff behind the Text branch of get_code_structure; from_extension adds pyi pyw zsh ksh jsonc json5 mdx ltx dtx rake (def fd clo sc left out as ambiguous; extensions() unchanged, they drive directory walks).
+- Correction 2026-12-10: the 6.6 s CPU figure of the whole-repo run may count the front process only, because the timeout killed it before it reaped the compute child; it proves neither starvation nor a hang. A same-binary control with --lang is still to be run, to separate throttling from the whole-file reads.
+- Correction 2026-12-10: the outline sample run covered 15 files. Not re-measured: aux bst cfg clo cmake conf dart def dtx fd graphql jl properties ps1 tf vue zig latexmkrc. The .jsonl sample gave 0 definitions and a stream summary only.
+- TeX support files def fd clo stay out of from_extension but must go to the native tex scanner (owner order: even obscure tex configuration files). New native outlines apply to single-file runs only (they sit behind root.is_file()). Rerun the search_* suites on the scaffold diff before committing it, since from_extension also classifies searched files.
