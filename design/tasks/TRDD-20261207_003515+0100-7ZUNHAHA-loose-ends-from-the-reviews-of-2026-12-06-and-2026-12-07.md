@@ -4,7 +4,7 @@ title: Loose ends from the reviews of 2026-12-06 and 2026-12-07
 column: todo
 status: tasked
 created: 2026-12-07T00:35:15+0100
-updated: 2026-12-10T09:03:05+0100
+updated: 2026-12-10T09:18:16+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -68,3 +68,7 @@ Small items that reviews found and nobody has done. Each box is one item.
 
 Doc items landed per worker report (reports/H5A8IN11/20261208_205728+0100-doc-items.md, local): tldr_secrets row in docs/MCP.md and its skill copy, --lang for secure and vuln in the SKILL.md catalog (not the examples at 110-111). Wording from source reading, not a run, unverified against a current binary. Still open: the other boxes (CHANGELOG heading, compact claim, 4673d923 tie-break test, smells -l tests, Go and Kotlin items, two dead comments, six suites + lint + fmt).
 2026-12-10, box 2 evidence: reports/7zu-daemon-mcp/20261210_085827+0100-suites.md (tldr-mcp, tldr-daemon and the tldr-cli integration files named *daemon* or *mcp*: 285 passed, 0 failed, 8 ignored), plus cargo test -p tldr-cli --lib daemon: 335 passed, 0 failed (1253 filtered out). HEAD holds 18e9911f. Not run: l2_daemon_cache_bench_test (test = false), and daemon-touching suites without daemon or mcp in the file name. Host load was high.
+
+## Status 2026-12-10
+
+compact_single_line_v1 (runs daemon status and daemon list) also passes: 3 passed, 0 failed. 18e9911f touches only callgraph/builder_v2.rs, type_resolver.rs and CHANGELOG.md, so it changes no daemon or MCP test file. Other test files that may start the daemon were not searched for.
