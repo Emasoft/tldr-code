@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T17:01:28+0100
+updated: 2026-12-10T17:34:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T15:29:06+0100
+implementation-commits: [78260ea5]
 ---
 
 # Every textual file format is searched and gets an outline
@@ -44,3 +45,7 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Stale test comment: bm25_without_regex_is_not_widened in search_all_langs_v1.rs says BM25 indexes one language.
 - The --lang FIFO hang, the whole-file read, MCP ranked search, the parsers and the extension sweep remain open.
 - Correction: only four items were fully done. The hybrid skip merge is partly open (files_skipped is still the max of the halves). Also open: .sty, .cls and .jsonl outlines are empty though they have a language; hidden files stay skipped; UTF-16 without a BOM is dropped silently; no FIFO control for searches without --lang.
+- 2026-12-10: search by content committed 78260ea5 (formatter, 20 suites, clippy exit 0; a probe of 9 mixed-format files found all of them in regex, ranked and hybrid).
+- Open after 78260ea5: merge_hybrid_skips adds no BM25-only lines when the regex list is capped, drops the BM25 summary when only that half is capped, and has no unit test.
+- Open after 78260ea5: public search_with_skips (MCP and daemon pattern search) still selects by extension and does not decode, against the owner order for all textual formats.
+- Open after 78260ea5: no daemon test seen for a ranked or hybrid search without --lang (not a full sweep of the tests); the directory-FIFO hang control now uses --lang python, and the FIFO skip without --lang is asserted in search_all_text_v1 only.
