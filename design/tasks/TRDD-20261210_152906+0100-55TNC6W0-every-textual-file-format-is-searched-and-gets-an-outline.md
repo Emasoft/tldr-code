@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-10T18:17:21+0100
+updated: 2026-12-10T18:21:04+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -55,3 +55,4 @@ CORRECTION 2026-12-10: the first five items above are ALREADY DONE in the workin
 - Correction 2026-12-10: the 6.6 s CPU figure of the whole-repo run may count the front process only, because the timeout killed it before it reaped the compute child; it proves neither starvation nor a hang. A same-binary control with --lang is still to be run, to separate throttling from the whole-file reads.
 - Correction 2026-12-10: the outline sample run covered 15 files. Not re-measured: aux bst cfg clo cmake conf dart def dtx fd graphql jl properties ps1 tf vue zig latexmkrc. The .jsonl sample gave 0 definitions and a stream summary only.
 - TeX support files def fd clo stay out of from_extension but must go to the native tex scanner (owner order: even obscure tex configuration files). New native outlines apply to single-file runs only (they sit behind root.is_file()). Rerun the search_* suites on the scaffold diff before committing it, since from_extension also classifies searched files.
+- Daemon: tldr search routed through its daemon selects files by content (the CLI sends the all-text modes); the daemon's own pattern search, like the MCP search and public search_with_skips, still selects by extension.
