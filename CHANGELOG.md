@@ -7,7 +7,8 @@
 - **A folder `search` now searches scripts that have no extension** (issue 36, TRDD-2DRHH1X6,
   slug `search-shebang-walk-v1`, `crates/tldr-core/src/search/{text,enriched,bm25}.rs`).
   A file with no extension is searched when its `#!` line names a searched language (sh, bash,
-  zsh, Python, Node/Deno, Ruby), in `--regex`, BM25 and `--hybrid`, and gets function cards.
+  zsh, Python, Node/Deno, Ruby), in `--regex`, BM25 and `--hybrid`, with the same cards as the
+  file would get with its extension.
   Files with no shebang, hidden files and symlinks without an extension are still not searched.
   An extensionless file that cannot be read is also left out, with no warning.
   The raw pattern search of the MCP server and of the tldr-daemon crate, which take an explicit
