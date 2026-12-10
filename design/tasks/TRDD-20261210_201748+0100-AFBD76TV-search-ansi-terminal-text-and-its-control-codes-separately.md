@@ -1,0 +1,40 @@
+---
+trdd-id: AFBD76TV
+title: Search ANSI terminal text and its control codes separately
+column: todo
+status: tasked
+created: 2026-12-10T20:17:48+0100
+updated: 2026-12-10T20:17:48+0100
+current-owner: main-agent@tldr-code
+created-by: main-agent@tldr-code
+task-type: feature
+min-approval-requirement: none
+assignee: main-agent@tldr-code
+mandate: true
+mandated-by: none
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-10T20:17:48+0100
+---
+
+# Search ANSI terminal text and its control codes separately
+
+Owner, 2026-12-10, verbatim: 'you forgot to add support for ansi text files. for example a scrollback buffer of a terminal contains the full set of ansi escape codes, with control characters that are invisible. the search for a text or a word may need to get the word even if every character of the word is colored or blinking or bold or have a mouse click control, an embedded link, etc. ansi is complex and full of strange control codes. so tldr must be able to distinguish between control codes and the text content, so it can search one or the other.'
+
+Measured 2026-12-10 (build of 56115958): a file with ANSI codes is searched, but a word with a different code before each letter (NEEDLE) is not found. A link text between OSC 8 sequences and the link URL are found because they are contiguous bytes.
+
+Design (proposed): one native parser ast/ansi following the ECMA-48 / xterm grammar that splits a stream into visible text and control sequences (C0 and C1 controls, ESC two-byte, nF, CSI with parameters and private markers including mouse modes and SGR, OSC including 8 hyperlinks and titles, DCS, SOS, PM, APC, string terminators BEL and ST, 8-bit forms, truncated sequences), keeping for each visible byte its offset and line in the original file. Applies to any textual file that contains ESC or C1 codes, not only .ans.
+Search modes: default matches the visible text and reports original line numbers; a flag selects the control codes (decoded, e.g. SGR 31, OSC 8 URL); a flag selects raw bytes. Overwrites by carriage return, backspace and cursor movement need a stated rule (first version: apply CR and BS on one line; no screen emulation).
+Also: such files must never be classed as binary; structure and body show visible text.
+
+## Acceptance checklist
+- [ ] A word with a control sequence between every letter is found by a default search, with the right line number
+- [ ] OSC 8 link text and link URL are each findable, text in the default mode and URL in the control-code mode
+- [ ] The control-code mode finds a sequence and does not match visible text
+- [ ] A raw mode still matches bytes as today
+- [ ] A scrollback with many sequences is not classed as binary
+- [ ] Truncated or malformed sequences never panic or swallow the rest of the file
+
+## Approval log
+
+- 2026-12-10T20:17:48+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
