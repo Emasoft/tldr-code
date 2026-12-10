@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-10T20:48:27+0100
+updated: 2026-12-10T20:52:33+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -44,3 +44,4 @@ Also: such files must never be classed as binary; structure and body show visibl
 - 2026-12-10: uncommitted-era build of 56115958 finds text in a .ans file with BEL, BS, SO/SI, CSI and 8-bit bytes; a .ans file containing one NUL byte is skipped as binary, so NUL in scrollback must be handled. The installed ~/.cargo/bin/tldr (Sep 24) searches 0 files for .ans.
 - Precision: the NUL skip applies to a NUL in the first 64 KiB sample; the probe file was a few lines.
 - Open before wiring: raw bytes 0x80-0x9F are read as C1 controls, so Windows-1252 text would be misread and bytes such as 0x9D can swallow the following text. A UTF-8 gate would also disable raw 8-bit controls. Proposed rule: honor raw C1 only in files that also contain an ESC byte, otherwise treat them as text; add a Windows-1252 test.
+- Decision, replaces the ESC-byte rule above (it would still misread a coloured Windows-1252 capture): raw bytes 0x80-0x9F are plain text by default; 8-bit controls are parsed only with an explicit option. UTF-8 encoded C1 and ESC sequences are always parsed. The parser needs that switch, and a test mixing ESC colour codes with bytes 0x9B, 0x9E and 0x9F, before wiring.

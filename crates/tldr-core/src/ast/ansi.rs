@@ -410,7 +410,8 @@ mod tests {
 
     #[test]
     fn osc8_hyperlink_keeps_text_visible_and_url_in_controls() {
-        let parsed = parse_str("see \x1b]8;;https://example.invalid/doc\x1b\\the doc\x1b]8;;\x1b\\ now\n");
+        let parsed =
+            parse_str("see \x1b]8;;https://example.invalid/doc\x1b\\the doc\x1b]8;;\x1b\\ now\n");
         assert_eq!(parsed.visible, "see the doc now\n");
         assert!(parsed.controls.iter().any(|c| {
             c.kind == ControlKind::Osc && c.decoded == "OSC 8;;https://example.invalid/doc"
@@ -518,7 +519,10 @@ mod tests {
             ]
         );
         let decoded: Vec<&str> = parsed.controls.iter().map(|c| c.decoded.as_str()).collect();
-        assert_eq!(decoded, ["OSC 0;t", "DCS q1", "ESC (B", "SOS s", "PM p", "APC a"]);
+        assert_eq!(
+            decoded,
+            ["OSC 0;t", "DCS q1", "ESC (B", "SOS s", "PM p", "APC a"]
+        );
     }
 
     #[test]
