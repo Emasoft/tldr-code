@@ -628,7 +628,30 @@ fn search_file(
         }
     };
 
-    let lines: Vec<&str> = content.lines().collect();
+    // ansi-search-v1: a terminal-scrollback file is matched on its visible text, so an
+    // escape code between two letters does not hide a word. Each line keeps its ORIGINAL
+    // line number; any other file is matched line by line as it was read.
+    let ansi = scrollback_visible_text(file_path, &content);
+    let numbered: Vec<(&str, u32)> = match &ansi {
+        Some(parsed) => parsed
+            .visible
+            .lines()
+            .enumerate()
+            .map(|(idx, text)| {
+                let line_no = parsed
+                    .line_map
+                    .get(idx)
+                    .copied()
+                    .unwrap_or((idx + 1) as u32);
+                (text, line_no)
+            })
+            .collect(),
+        None => content
+            .lines()
+            .enumerate()
+            .map(|(idx, text)| (text, (idx + 1) as u32))
+            .collect(),
+    };
     let mut matches = Vec::new();
 
     // Get relative path
@@ -637,21 +660,21 @@ fn search_file(
         .unwrap_or(file_path)
         .to_path_buf();
 
-    for (line_idx, line) in lines.iter().enumerate() {
+    for (line_idx, &(line, line_no)) in numbered.iter().enumerate() {
         if matches.len() >= max_matches {
             break;
         }
 
         if regex.is_match(line) {
             let context = if context_lines > 0 {
-                Some(get_context(&lines, line_idx, context_lines))
+                Some(get_context(&numbered, line_idx, context_lines))
             } else {
                 None
             };
 
             matches.push(SearchMatch {
                 file: relative_path.clone(),
-                line: (line_idx + 1) as u32,
+                line: line_no,
                 content: line.to_string(),
                 context,
             });
@@ -661,16 +684,16 @@ fn search_file(
     Ok((matches, None))
 }
 
-/// Get context lines around a match
-fn get_context(lines: &[&str], center_idx: usize, context_count: usize) -> Vec<String> {
+/// Get context lines around a match. Each line is paired with its original line number,
+/// so an ANSI-matched file (ansi-search-v1) labels context by the source file lines.
+fn get_context(numbered: &[(&str, u32)], center_idx: usize, context_count: usize) -> Vec<String> {
     let start = center_idx.saturating_sub(context_count);
-    let end = (center_idx + context_count + 1).min(lines.len());
+    let end = (center_idx + context_count + 1).min(numbered.len());
 
-    lines[start..end]
+    numbered[start..end]
         .iter()
         .enumerate()
-        .map(|(i, line)| {
-            let line_num = start + i + 1;
+        .map(|(i, &(line, line_num))| {
             if start + i == center_idx {
                 format!("{}: > {}", line_num, line)
             } else {
@@ -678,6 +701,47 @@ fn get_context(lines: &[&str], center_idx: usize, context_count: usize) -> Vec<S
             }
         })
         .collect()
+}
+
+/// Largest decoded file the ANSI visible-text match reads (ansi-search-v1). A bigger file
+/// is matched as raw text, as before.
+const SCROLLBACK_MAX_BYTES: usize = 8 * 1024 * 1024;
+
+/// ansi-search-v1: true when `file_path` is a text, log or terminal-capture file: it resolves
+/// to Text or Log, or has no extension, or the extension ans, ansi, log, txt or typescript.
+/// Source code and other formats (Markdown, JSON and the like) keep raw-line matching.
+fn is_scrollback_file(file_path: &Path) -> bool {
+    match crate::types::Language::from_path(file_path) {
+        Some(crate::types::Language::Text | crate::types::Language::Log) => true,
+        Some(_) => false,
+        None => match file_path.extension().and_then(|ext| ext.to_str()) {
+            None => true,
+            Some(ext) => matches!(ext, "ans" | "ansi" | "log" | "txt" | "typescript"),
+        },
+    }
+}
+
+/// ansi-search-v1: the visible text of a terminal-scrollback file, whose line_map gives the
+/// original line number of each visible line. `None` when the file is matched as raw text:
+/// not a scrollback file, larger than SCROLLBACK_MAX_BYTES, no ESC byte in it, or
+/// its visible lines and line_map do not pair up one to one.
+///
+/// why: a regex matched raw lines, so an escape code between the letters of a word hid the
+/// word. A terminal shows the visible text, so the match must run on that text.
+fn scrollback_visible_text(file_path: &Path, content: &str) -> Option<crate::ast::ansi::AnsiText> {
+    if content.len() > SCROLLBACK_MAX_BYTES || !is_scrollback_file(file_path) {
+        return None;
+    }
+    let bytes = content.as_bytes();
+    // ESC only, not has_ansi: UTF-8 text with a stray C1 character (U+009D) and no ESC is
+    // not terminal output, and the parser would read that character as the start of a
+    // control string and hide the text after it from the search.
+    if !bytes.contains(&0x1b) {
+        return None;
+    }
+    let parsed = crate::ast::ansi::parse(bytes);
+    let paired = parsed.line_map.len() == parsed.visible.lines().count();
+    paired.then_some(parsed)
 }
 
 #[cfg(test)]
