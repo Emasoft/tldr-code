@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T05:50:45+0100
+updated: 2026-12-11T06:05:23+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T20:17:48+0100
-implementation-commits: [0ef4d285, f59bd269, 36a079f6, 8b98f3c8, 11f37147]
+implementation-commits: [0ef4d285, f59bd269, 36a079f6, 8b98f3c8, 11f37147, fc23fe9b, bc51607f, 3c325c08, a1705bae, df62a648, 94c23b94, 4752b380]
 ---
 
 # Search ANSI terminal text and its control codes separately
@@ -59,3 +59,4 @@ CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with
 2026-12-11 decision (main agent): a file with a scrollback name (text, log, extensionless, ans and the like) and ESC [ may hold up to 8 NUL bytes, or under 1 percent of the first 8 KiB read, and is still searched as text; one NUL in a very short capture is already over 1 percent. Check at hand-back: oversize note not counted in files_skipped (daemon, MCP); note missing in ranked search with a cached prebuilt index (CLI regex, ranked and hybrid searches all printed it, run 2026-12-11); a read-failed file must not get the note; new tests pass; fmt, clippy, three suites rerun after the last edit; report corrected.
 2026-12-11 gaps listed in the worker report as of 05:39: daemon and MCP changes compiled only, never run; a NUL capture whose first ESC [ comes after 64 KiB is still skipped; a NUL capture can still fail the control-byte or UTF-8 binary rules; ranked search on a cached prebuilt index prints no oversize warning. Before committing: wait for the hand-back, rebuild, rerun the CLI probes (the earlier ones ran the 05:24 build and text.rs changed at 05:35), then run the daemon and MCP paths or report them as unrun.
 2026-12-11 94c23b94 committed. Run on the rebuilt binaries: NUL capture found; regex, ranked and hybrid warn on an oversize capture; MCP tldr_search returns that warning with files_skipped 0. Confirmed: a NUL capture whose first ESC [ is past 64 KiB is still skipped, and a folder search says nothing. Decision (main agent): accept that limit for now, it stays open. Open: daemon handler never run; oversize note uses on-disk size while the parse uses decoded length, so a UTF-16 or lossily decoded file near 8 MiB can be warned wrongly or not warned; cached prebuilt index gives no note.
+2026-12-11 the 'one entry per line' comment in enriched.rs is fixed in 4752b380; only its opening sentence was still loose.
