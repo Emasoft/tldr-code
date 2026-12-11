@@ -21,7 +21,7 @@ implementation-commits: [bf439042, 1675ca0b, 86673a6d, 00e076fe, 61ef56f3, 3f7ce
 
 # G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 
-## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-12-08
+## ⏵ STATE — READ THIS FIRST ON RESUME (authoritative; supersedes the body) — 2026-12-08. Open since 2026-12-11, see Observations: possible heavy-job starvation by light jobs, and the waiting gate binary predates 70cac261
 
 - Landed: phase 1 bf439042 (crate), phase 2 1675ca0b (CLI front, queue, duty cycle, grant rule, group cleanup), router fix + phase 3a 86673a6d (in-grant callers never make the daemon compute; shared server infra), admission-wait fix 00e076fe (no 252 ms sample wait at T = 0; verification green only, the tests sit in gate.rs with the fix). served daemon never computes (3b stage 1 61ef56f3, clean-copy verified), tldr warm computes in its own grant and puts entries under a revision/identity guard (3b stage 2 3f7ce76a, clean-copy verified, per the verify worker report read by the main agent), S1 call-graph narrowing e9601318 and S1b early stop c238bac5 (card YH1U942P; S1b gain unmeasured). Column dev.
 - SUPERSEDED in the Step 0 status section below: 'duty-cycle coverage of a nested tldr is PENDING (supervisor signals only the child pid)' (group signalling landed in 1675ca0b) and 'the pipe barrier is an instruction, not yet confirmed' (confirmed, gate.rs run()).

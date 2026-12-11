@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T15:16:51+0100
+updated: 2026-12-11T15:35:31+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -56,3 +56,4 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 2026-12-11 second real slow case: search --regex 'lane=|TLDR_GOVERNOR_TRACE' crates --lang rust -k 20 -f text. Installed build (Sep 24, no governor): not finished after 15 min and 3 min 2 s of CPU when the main agent stopped it, so slow or hung is unknown. Release build of 1ff11507 (older than HEAD): exit 0, 896 files with call graph, 133.5 s wall, 9.6 s user plus 0.7 s sys, duty 0.100. It ran with a private TLDR_GOVERNOR_DIR, outside the machine-wide queue. Only CPU time is comparable; nothing is shown about HEAD.
 2026-12-11 owner order binding this work (recorded on TRDD-20BE6NQT): 'read ALL skills about rust optimization. then optimize it further with the techniques from blazing-rust skill'. Here that means a baseline first, one change at a time, and keep only gains above the noise.
 2026-12-11 TypeScript baseline, running, not yet scored: release binary of 1ff11507 (search/ changed since, callgraph/ and ast/parser.rs did not); tree /tmp/tldr-ts-llmext, a copy of llm-externalizer scripts/llm-ext, likely the tree of GitHub 38 (matched by file counts only: 646 .ts in src against 'about 750'); script and outputs in reports_dev/yh1u942p-ts/; one run per case, src default twice, no hyperfine, host load about 120, so compare CPU time only. Before saying anything about 29 or 38 on current code, repeat the zero-match case on a HEAD build. Delete /tmp/tldr-ts-llmext after scoring.
+2026-12-11 TypeScript baseline scored (binary 1ff11507, one run per case except src twice, load 117-146, CPU = user+sys from the governor trace). src --no-callgraph: 0.24 s. src default: 5.25 s and 5.25 s. Package root default (704 files, same 52 results): 86.6 s CPU, 1275 s wall at duty 0.100. Package root, zero matches: 0.10 s, no graph built. Outside src and node_modules the root holds 60 TypeScript files, about 0.76 MB against 10.35 MB in src, so about 7 percent more bytes cost about 16 times the CPU: not linear parsing. Cause unknown; candidates (not tested): the duplicate file and function names in benchmark-fixtures, or import resolution against node_modules once the root holds package.json.
