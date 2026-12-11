@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-11T11:21:10+0100
+updated: 2026-12-11T11:39:40+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -38,6 +38,7 @@ Contrast found 2026-12-09 10:55: search --regex duty on one explicit file with t
 Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom gone (folder and named extensionless bash script both found). Issue 37: symptom gone for the named dotfile, with and without --lang text; a folder search still skips hidden files without a warning (tracked on TRDD-55TNC6W0). Issue 35: symptom gone on the issue's own default command (one run, exit 0, hit in src/bin/tldr_daemon.rs, 390 .rs files searched, 736 s wall for 33.6 CPU-seconds at 1-min load about 250, governed debug build). With --no-callgraph it took 3.6 s wall. This is one slow case, possibly related to issues 29, 30, 33 and 38; none of their reproducers was run. Tracked on TRDD-YH1U942P. Nothing was posted or closed on GitHub.
 2026-12-11: the 2026-12-09 verdicts predate later search changes (78260ea5 and the ANSI search commits), so none may be quoted on GitHub until rerun on HEAD. GitHub 38 node_modules suggestion: on a two-file fixture neither the HEAD debug build nor the installed build returned a hit from node_modules.
 2026-12-11 node_modules detail: on the two-file fixture the installed build reports '2 files' searched where HEAD reports 1, but a name present only in the node_modules file gives 0 results on the installed build. So it counts that file; whether it also reads it is not settled. GitHub 30 is not in today's rerun: its report is a loop over one installed plugin tree with no command that recreates the hang, and the reporter's own rerun finished in about a minute.
+2026-12-11 rerun on the debug build of current code (report reports/mc9w9plz-issue-rerun/20261211_112321+0100-head-rerun.md; binary source commit not verified, no code commit since it was built). Main-agent grades: symptom gone 15 16 17 18 19 20 24 25 26 27 28 31 32 (the worker marked 17 and 19 partly; 17: the issue asked for a hint OR the NAME DIR form and the hint is there; 19: the cut is now announced and -k 0 works, the real total is in total_matches), plus 35 36 37. Partly: 22 (large-tree timing and its --quick form not run). Stand-in runs only: 29 and 33. Not verified: 21. Nothing posted on GitHub.
 
 ## Issue 36
 
