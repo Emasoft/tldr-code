@@ -27,6 +27,13 @@
 
 ### Fixed
 
+- **A folder job is no longer starved by single-file jobs** (TRDD-H5A8IN11). The progress rule
+  admitted a heavy job whatever the load only when no job at all was held, so two slow light
+  calls kept a folder job queued for 30 s or until exit 75. It now admits one heavy job when no
+  heavy job is held, after the two ceilings. Cost: with only light jobs held, one heavy job runs
+  at any load and the free-core check is skipped, so a saturated host takes one more heavy job.
+  Five paired runs on a loaded host: 2 of 5 folder runs ended in exit 75 before, 0 of 5 after
+  (light pressure was lower in the second set).
 - **The call graph behind `search` is cheaper on large bundled files** (TRDD-YH1U942P). The
   type resolver searched the whole file once per variable name and once per `this.` call, and
   `resolve_caller_name` and the intra-file call lookup scanned every function of the file for
