@@ -6,6 +6,8 @@
 //! C1 control only in `parse_c1`.
 //! Visible text is what a terminal would show: a lone CR moves the write position to the start of
 //! the line so that following characters overwrite, and a backspace moves it back one character.
+//! CSI K (erase in line), CSI C (cursor forward) and CSI G (cursor to column) also change the
+//! visible text of the current line; other cursor movement is recorded but ignored.
 //! Every control is recorded in `controls` with its byte offset and byte length in the input.
 
 const ESC: char = '\u{1b}';
@@ -20,6 +22,9 @@ const C1_APC: char = '\u{9f}';
 /// A string sequence may span lines only when its terminator starts within this many bytes
 /// after the introducer.
 const STRING_SPAN_BYTES: usize = 4096;
+
+/// A CSI C or G parameter is capped at this many columns.
+const CSI_CURSOR_MAX: usize = 4096;
 
 /// Result of [`parse`] or [`parse_c1`]. A raw 0x80..=0x9F byte is a control only in `parse_c1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -100,6 +105,7 @@ fn parse_with(input: &[u8], raw_c1: bool) -> AnsiText {
         line: 1,
         buf: Vec::new(),
         cursor: 0,
+        pad_left: input.len() + CSI_CURSOR_MAX,
         out: AnsiText {
             visible: String::new(),
             line_map: Vec::new(),
@@ -179,9 +185,12 @@ struct Parser {
     /// 1-based original line of the current visible line.
     line: u32,
     /// Current visible line as (char, byte offset). CR and backspace move `cursor`, and writes
-    /// overwrite in place.
+    /// overwrite in place. CSI C and G move `cursor`; CSI K truncates or blanks `buf`.
     buf: Vec<(char, usize)>,
     cursor: usize,
+    /// Spaces that `put` may still add to pad lines up to a CSI cursor position. Starts at the
+    /// input length plus one full cursor move, so padding stays linear in the input.
+    pad_left: usize,
     out: AnsiText,
 }
 
@@ -257,6 +266,15 @@ impl Parser {
 
     /// Writes one visible char at the cursor, overwriting the char that is there.
     fn put(&mut self, c: char, off: usize) {
+        if self.cursor > self.buf.len() {
+            let pad = (self.cursor - self.buf.len()).min(self.pad_left);
+            self.pad_left -= pad;
+            self.buf.resize(self.buf.len() + pad, (' ', off));
+            if self.cursor > self.buf.len() {
+                // Budget spent: the char goes at the line end, not at the far cursor.
+                self.cursor = self.buf.len();
+            }
+        }
         if self.cursor < self.buf.len() {
             self.buf[self.cursor] = (c, off); // ubs:ignore - cursor < len is checked in the if above
         } else {
@@ -343,8 +361,53 @@ impl Parser {
                 break;
             }
         }
+        // The loop takes a final byte (0x40..=0x7E) only as its last unit. Parameters and
+        // intermediates never fall in that range, so the last unit taken is the final byte.
+        let last = if i > body { self.at(i - 1) } else { None };
+        let final_char = last.filter(|c| ('\u{40}'..='\u{7e}').contains(c));
         let payload = self.text(body, i);
         self.record(ControlKind::Csi, start, i, join("CSI", &payload));
+        if let Some(final_char) = final_char {
+            let params = self.text(body, i - 1);
+            self.apply_csi(final_char, &params);
+        }
+    }
+
+    /// Applies the CSI final bytes that change visible text on the current line: K (erase in
+    /// line), C (cursor forward) and G (cursor to column). Other finals change nothing visible,
+    /// and neither does a parameter that is not plain decimal digits (`?`, `;`, intermediates).
+    fn apply_csi(&mut self, final_char: char, params: &str) {
+        if !matches!(final_char, 'K' | 'C' | 'G') || !params.bytes().all(|b| b.is_ascii_digit()) {
+            return;
+        }
+        let n = params
+            .bytes()
+            .fold(0usize, |n, b| {
+                n.saturating_mul(10).saturating_add(usize::from(b - b'0'))
+            })
+            .min(CSI_CURSOR_MAX);
+        match final_char {
+            'K' => match n {
+                0 => self.buf.truncate(self.cursor),
+                1 => {
+                    for slot in self.buf.iter_mut().take(self.cursor.saturating_add(1)) {
+                        slot.0 = ' ';
+                    }
+                }
+                2 => {
+                    for slot in &mut self.buf {
+                        slot.0 = ' ';
+                    }
+                }
+                _ => {}
+            },
+            // The cap is relative to the line, so a long line never moves the cursor backward.
+            'C' => {
+                let cap = self.buf.len().saturating_add(CSI_CURSOR_MAX);
+                self.cursor = self.cursor.saturating_add(n.max(1)).min(cap);
+            }
+            _ => self.cursor = n.max(1) - 1,
+        }
     }
 
     /// String control (OSC, DCS, SOS, PM, APC). The payload runs to ST (ESC \ or U+009C), or to
@@ -496,6 +559,15 @@ mod tests {
     }
 
     #[test]
+    fn cursor_forward_on_a_long_line_never_moves_back() {
+        let mut input = vec![b'a'; 5000];
+        input.extend_from_slice(b"\x1b[1Cb\n");
+        let parsed = parse(&input);
+        assert!(parsed.visible.ends_with("a b\n"));
+        assert_eq!(parsed.visible.chars().count(), 5003);
+    }
+
+    #[test]
     fn utf8_encoded_eight_bit_csi_is_parsed() {
         let parsed = parse_str("\u{9b}31mhi\n");
         assert_eq!(parsed.visible, "hi\n");
@@ -579,5 +651,82 @@ mod tests {
         assert_eq!(parsed.visible, "ab\nc\u{FFFD}d\n");
         assert!(parsed.controls.is_empty());
         assert_eq!(parsed.line_map, [1, 2]);
+    }
+
+    #[test]
+    fn erase_in_line_drops_text_overwritten_after_cr() {
+        let parsed = parse_str("Downloading 100%\r\x1b[KDone\n");
+        assert_eq!(parsed.visible, "Done\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn cursor_forward_leaves_a_space_gap() {
+        let parsed = parse_str("a\x1b[1Cb\n");
+        assert_eq!(parsed.visible, "a b\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn cursor_to_column_overwrites_in_place() {
+        let parsed = parse_str("abcdef\x1b[3GXY\n");
+        assert_eq!(parsed.visible, "abXYef\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn huge_cursor_forward_is_capped_and_does_not_panic() {
+        let parsed = parse_str("a\x1b[999999999999Cb\n");
+        assert!(parsed.visible.chars().count() < 5000);
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn csi_with_private_parameter_changes_no_visible_text() {
+        let parsed = parse_str("abc\x1b[?25Kd\n");
+        assert_eq!(parsed.visible, "abcd\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn erase_to_cursor_blanks_text_up_to_and_at_cursor() {
+        let parsed = parse_str("abcdef\x1b[3G\x1b[1K\n");
+        assert_eq!(parsed.visible, "   def\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn erase_to_cursor_past_end_of_line_blanks_whole_line() {
+        let parsed = parse_str("ab\x1b[5G\x1b[1Kc\n");
+        assert_eq!(parsed.visible, "    c\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn erase_whole_line_keeps_cursor_position() {
+        let parsed = parse_str("abc\x1b[2Kd\n");
+        assert_eq!(parsed.visible, "   d\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn cursor_forward_without_parameter_moves_one_column() {
+        let parsed = parse_str("a\x1b[Cb\n");
+        assert_eq!(parsed.visible, "a b\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn cursor_to_column_without_parameter_goes_to_first_column() {
+        let parsed = parse_str("abc\x1b[Gx\n");
+        assert_eq!(parsed.visible, "xbc\n");
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn repeated_cursor_jumps_stay_within_the_padding_budget() {
+        let parsed = parse_str(&"\x1b[4096Cx\n".repeat(1000));
+        assert!(parsed.visible.chars().count() < 30000);
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
     }
 }
