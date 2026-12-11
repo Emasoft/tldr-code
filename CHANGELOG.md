@@ -4,10 +4,10 @@
 
 ### Added
 
-- **`search --regex` matches the visible text of ANSI terminal files** (ansi-search-v1,
+- **`search` matches the visible text of ANSI terminal files** (ansi-search-v1,
   TRDD-AFBD76TV). In text, log and extensionless files up to 8 MiB that hold escape codes, a
-  word split by color codes is found and reported at its original line. Ranked search (without
-  `--regex`) still matches the raw bytes.
+  word split by color codes is found and reported at its original line, with `--regex`,
+  ranked and `--hybrid` search.
 
 ### Fixed
 

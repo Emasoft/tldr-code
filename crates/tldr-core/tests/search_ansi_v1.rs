@@ -7,7 +7,9 @@ use std::fs;
 
 use tempfile::TempDir;
 use tldr_core::search::text::search;
-use tldr_core::{enriched_search, EnrichedSearchOptions, Language, SearchMode};
+use tldr_core::{
+    enriched_search, hybrid_search, Bm25Index, EnrichedSearchOptions, Language, SearchMode,
+};
 
 /// Line 2 holds the word NEEDLE split by SGR escape codes: NEE ESC[1m DLE.
 const SCROLLBACK: &[u8] = b"alpha one\n\x1b[31mNEE\x1b[1mDLE\x1b[0m\ngamma three\n";
@@ -166,4 +168,119 @@ fn text_search_stays_on_visible_text_for_ragged_captures() {
         assert_eq!(matches.len(), 1, "{name}: {matches:?}");
         assert_eq!(matches[0].line, line, "{name}");
     }
+}
+
+/// ansi-search-v1: ranked search (BM25, the CLI default for a directory) indexes the visible
+/// text of a terminal-scrollback file and reports the ORIGINAL line number.
+#[test]
+fn ranked_search_finds_word_split_by_escape_codes_at_original_line() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("scrollback.log"), SCROLLBACK).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::Bm25AllText,
+    };
+
+    // Control: a word with no escape code inside is found on its own line, before and after the fix.
+    let control = enriched_search("gamma", dir.path(), Language::Rust, options.clone()).unwrap();
+    assert_eq!(control.results.len(), 1, "{control:?}");
+    assert_eq!(control.results[0].line_range.0, 3, "{control:?}");
+
+    let report = enriched_search("NEEDLE", dir.path(), Language::Rust, options).unwrap();
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    assert_eq!(
+        report.results[0].file.display().to_string(),
+        "scrollback.log"
+    );
+    assert_eq!(report.results[0].line_range.0, 2, "{report:?}");
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("\\u001b"), "{json}");
+}
+
+/// ansi-search-v1: the BM25 index holds the visible text of a terminal-scrollback file, and each
+/// window keeps its ORIGINAL line number and a snippet without escape codes.
+#[test]
+fn bm25_index_reports_original_line_and_visible_snippet_for_split_word() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("scrollback.log"), SCROLLBACK).unwrap();
+    let (index, _skips) = Bm25Index::from_project_all_text(dir.path(), Language::Rust).unwrap();
+
+    let control = index.search("gamma", 10);
+    assert_eq!(control.len(), 1, "{control:?}");
+    assert_eq!(control[0].line_start, 3, "{control:?}");
+
+    let hits = index.search("NEEDLE", 10);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].line_start, 2, "{hits:?}");
+    assert_eq!(hits[0].line_end, 2, "{hits:?}");
+    assert!(hits[0].snippet.contains("NEEDLE"), "{:?}", hits[0].snippet);
+    assert!(!hits[0].snippet.contains("\u{1b}"), "{:?}", hits[0].snippet);
+}
+
+/// A capture whose OSC string spans a line break: visible line 2 is original line 3, so the
+/// reported line must come from line_map (3), not from the visible index (2).
+const OSC_SPAN: &[u8] = b"alpha one\n\x1b]0;ti\ntle\x07NEE\x1b[1mDLE\ngamma three\n";
+
+#[test]
+fn bm25_index_reports_original_line_after_a_string_spanning_a_line_break() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("osc.log"), OSC_SPAN).unwrap();
+    let (index, _skips) = Bm25Index::from_project_all_text(dir.path(), Language::Rust).unwrap();
+
+    let control = index.search("gamma", 10);
+    assert_eq!(control.len(), 1, "{control:?}");
+    assert_eq!(control[0].line_start, 4, "{control:?}");
+
+    let hits = index.search("NEEDLE", 10);
+    assert_eq!(hits.len(), 1, "{hits:?}");
+    assert_eq!(hits[0].line_start, 3, "{hits:?}");
+}
+
+/// ansi-search-v1: the hybrid search of the CLI (--hybrid, BM25 plus regex) finds the split word
+/// at its ORIGINAL line, through its BM25 half and its regex half.
+#[test]
+fn hybrid_search_finds_word_split_by_escape_codes_at_original_line() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("scrollback.log"), SCROLLBACK).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::HybridAllText {
+            query: "NEEDLE".to_string(),
+            pattern: "NEEDLE".to_string(),
+        },
+    };
+
+    let report = enriched_search("NEEDLE", dir.path(), Language::Rust, options).unwrap();
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    assert_eq!(
+        report.results[0].file.display().to_string(),
+        "scrollback.log"
+    );
+    assert_eq!(report.results[0].line_range.0, 2, "{report:?}");
+    let json = serde_json::to_string(&report).unwrap();
+    assert!(!json.contains("\\u001b"), "{json}");
+}
+
+/// ansi-search-v1: the library hybrid search (its BM25 half, without embeddings, as the MCP
+/// semantic tool calls it) returns a snippet of the visible text of a terminal-scrollback file.
+#[test]
+fn library_hybrid_search_snippet_is_visible_text_for_split_word() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("scrollback.log");
+    fs::write(&file, SCROLLBACK).unwrap();
+
+    let report = hybrid_search("NEEDLE", &file, Language::Rust, 10, 60.0, None).unwrap();
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    assert!(
+        report.results[0].snippet.contains("NEEDLE"),
+        "{:?}",
+        report.results[0].snippet
+    );
+    assert!(
+        !report.results[0].snippet.contains("\u{1b}"),
+        "{:?}",
+        report.results[0].snippet
+    );
 }

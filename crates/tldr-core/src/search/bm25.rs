@@ -24,7 +24,7 @@ use walkdir::WalkDir;
 use super::tokenizer::Tokenizer;
 use crate::search::text::{
     is_all_text_candidate, is_named_root_file, is_search_skip_dir, read_search_text,
-    walked_file_is_binary, walked_script_language,
+    scrollback_visible_text, walked_file_is_binary, walked_script_language,
 };
 use crate::types::Language;
 use crate::TldrResult;
@@ -69,6 +69,26 @@ struct Document {
     length: usize,
     /// Original content for snippet extraction
     content: String,
+    /// ansi-search-v1: the original 1-based line of each line of `content`, when `content` is the
+    /// visible text of a terminal-scrollback file. None when `content` is the file as read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    line_map: Option<Vec<u32>>,
+}
+
+impl Document {
+    /// Maps the 1-based visible-line bounds of a match window to the original file lines
+    /// (ansi-search-v1). A document without a line_map is a file read as is: no mapping.
+    fn original_lines(&self, visible_start: u32, visible_end: u32) -> (u32, u32) {
+        let original = |visible: u32| match &self.line_map {
+            Some(map) => (visible as usize)
+                .checked_sub(1)
+                .and_then(|i| map.get(i))
+                .copied()
+                .unwrap_or(visible),
+            None => visible,
+        };
+        (original(visible_start), original(visible_end))
+    }
 }
 
 /// BM25 search index
@@ -144,11 +164,26 @@ impl Bm25Index {
             term_freqs,
             length,
             content: content.to_string(),
+            line_map: None,
         });
 
         // Update average document length in O(1) instead of O(n)
         self.total_doc_length += length;
         self.avg_doc_length = self.total_doc_length as f64 / self.documents.len() as f64;
+    }
+
+    /// Adds a terminal-scrollback file, indexed by its visible text (ansi-search-v1). `line_map[i]`
+    /// is the original 1-based line of visible line `i + 1`, so each window reports the file line.
+    pub(crate) fn add_scrollback_document(
+        &mut self,
+        doc_id: &str,
+        visible: &str,
+        line_map: Vec<u32>,
+    ) {
+        self.add_document(doc_id, visible);
+        if let Some(doc) = self.documents.last_mut() {
+            doc.line_map = Some(line_map);
+        }
     }
 
     /// Search the index for relevant documents
@@ -262,9 +297,11 @@ impl Bm25Index {
         let mut results: Vec<Bm25Result> = Vec::new();
         for (idx, score, matched_terms) in scores {
             let doc = &self.documents[idx];
-            for (line_start, line_end, snippet, match_type) in
+            for (visible_start, visible_end, snippet, match_type) in
                 extract_match_windows(&self.tokenizer, &doc.content, &matched_terms)
             {
+                // ansi-search-v1: the window bounds count visible lines; report the original lines.
+                let (line_start, line_end) = doc.original_lines(visible_start, visible_end);
                 results.push(Bm25Result {
                     file_path: PathBuf::from(&doc.id),
                     score,
@@ -426,7 +463,14 @@ impl Bm25Index {
                         .to_string_lossy()
                         .to_string();
 
-                    index.add_document(&relative, &content);
+                    // ansi-search-v1: a terminal-scrollback file is indexed by its visible text, so a word
+                    // split by escape codes is found, and each window keeps its original line number.
+                    match scrollback_visible_text(path, &content) {
+                        Some(ansi) => {
+                            index.add_scrollback_document(&relative, &ansi.visible, ansi.line_map)
+                        }
+                        None => index.add_document(&relative, &content),
+                    }
                 }
                 // A walked file that cannot be read is reported only by the all-text walk (no
                 // `--lang`: a dangling link, a symlink to a directory); a `--lang` walk stays

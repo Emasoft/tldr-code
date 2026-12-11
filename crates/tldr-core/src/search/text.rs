@@ -728,7 +728,10 @@ fn is_scrollback_file(file_path: &Path) -> bool {
 ///
 /// why: a regex matched raw lines, so an escape code between the letters of a word hid the
 /// word. A terminal shows the visible text, so the match must run on that text.
-fn scrollback_visible_text(file_path: &Path, content: &str) -> Option<crate::ast::ansi::AnsiText> {
+pub(crate) fn scrollback_visible_text(
+    file_path: &Path,
+    content: &str,
+) -> Option<crate::ast::ansi::AnsiText> {
     if content.len() > SCROLLBACK_MAX_BYTES || !is_scrollback_file(file_path) {
         return None;
     }
