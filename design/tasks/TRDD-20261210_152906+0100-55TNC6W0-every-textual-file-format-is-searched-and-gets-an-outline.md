@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T10:26:22+0100
+updated: 2026-12-11T23:58:25+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -90,3 +90,7 @@ OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed
 2026-12-11 run on the final build: '-f text' also prints no headings for Markdown files (JSON lists them), and prints no rows for .tsv, .sql, .env and ignore files. A folder run shows no outline for any native outline format, including those this fix adds. Elements, logs and OOXML extractors were not checked for text output.
 2026-12-11 text-output fix committed 6013f668; related test files pass; a Makefile run lists its targets. Minor, not done: output.rs repeats the sql/ddl test instead of calling sqlscan::is_sql_path.
 2026-12-11 probed (debug build): a .sty file holding a section command and a usepackage command lists the section and the import, but no macro definitions; a Markdown folder is scanned only with '--lang markdown', without it the run says 'No source files found in directory'. Both open. The extension sweep is still not done. Hidden heading rows stay a deliberate omission until the owner overturns it.
+
+## Issue 33 recheck 2026-12-11
+
+GitHub issue 33 (search --regex on ~/.zshrc never returns): re-run with the build of c410858a (target-shared, release) on the real 20 KB ~/.zshrc: 'curl' gave 'No results found' in 0.05 s, 'export' found line 97 in the same time, JSON output; a scratch dotfile with sibling folders returned in 0.12 s. Not reproduced, so it looks fixed by the named-file and content-based selection work, but the reporter's condition (heavy memory pressure, home folder of about 480 entries) was not recreated and no regression test names a home-folder dotfile. Nothing posted on the issue (owner decision).
