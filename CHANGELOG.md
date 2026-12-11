@@ -38,7 +38,7 @@
   type resolver searched the whole file once per variable name and once per `this.` call, and
   `resolve_caller_name` and the intra-file call lookup scanned every function of the file for
   every call; each now uses an index built once per file. Output is byte-identical to the
-  previous build on the seven comparisons made: call graphs of TypeScript (a folder and an 11 MB
+  build before these changes on the seven comparisons made: call graphs of TypeScript (a folder and an 11 MB
   bundle), Python, Go and Rust, and the JSON and text of a search. On one TypeScript package
   whose `dist/` holds two bundles, a default `search` took 21 instead of 78 CPU-seconds (one
   run each on a loaded host; one package only). The same package's own `src` folder took about
