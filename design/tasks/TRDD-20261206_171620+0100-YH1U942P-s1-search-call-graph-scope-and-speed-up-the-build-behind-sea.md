@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T16:18:28+0100
+updated: 2026-12-11T16:37:07+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -62,3 +62,4 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 2026-12-11 correction: 'an ignore rule would not drop them' above is true for .gitignore only. A .tldrignore with the line dist/ at the searched root drops them: 5.54 CPU-s (4.82 user + 0.71 sys) against 86.6, text output byte-identical to the run with dist/ moved aside (binary 1ff11507, one run; not tried on the installed build). So users have a workaround today. Also: without the bundles the callee lists change in both directions (one list grows by one), so the before/after of any fix must compare JSON output. Before choosing a size cap, profile the bundle parse (HEAD release with symbols being built into target/): about 3 CPU-s per MB in dist against 0.5 in src may be a repairable hot spot. This reproduction does not account for the 14 to 16 CPU-minutes of GitHub 38.
 2026-12-11 limits of the .tldrignore workaround: shown only on the local 1ff11507 build, not on any installed or released one; compared on -f text output, which truncates callee lists; callers and callees differ from the default output; it suits only a dist/ that holds build output, since JS/TS authored source under dist/ would be dropped from the graph too.
 2026-12-11 correction: the .tldrignore line changed callee lists in the text output; no caller line changed. Profile 1 (HEAD 6b30e7d1 release with symbols): benchmark.js (11 MB) plus a probe file, query never named in the bundle, cost 4.4 CPU-s, about 0.4 per MB, so parsing the bundle is not what is expensive; likely cost is resolving its calls once it is selected (not shown). Profile 2 running: the real root search, sampled for its whole life. Temp copies to delete after the fix is verified: /tmp/tldr-ts-llmext and /tmp/tldr-ts-bundle.
+2026-12-11 HEAD baseline (6b30e7d1 release with symbols): the root search costs 78.0 CPU-s (75.2 user + 2.8 sys), 974 s wall at duty 0.100, 52 results from 704 files. Its ten samples are of the supervisor, not the compute child, and show nothing; profile-child.sh reruns it. Correction to the profile 1 line: only benchmark.js was measured, never llm-ext.js (16 MB), so parsing is not ruled out for that file. The fix (size cap or hot-spot repair) is undecided until the child samples show which step is costly.
