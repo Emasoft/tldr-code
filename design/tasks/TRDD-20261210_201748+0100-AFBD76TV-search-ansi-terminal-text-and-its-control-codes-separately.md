@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T06:05:23+0100
+updated: 2026-12-12T00:58:50+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -29,12 +29,12 @@ Search modes: default matches the visible text and reports original line numbers
 Also: such files must never be classed as binary; structure and body show visible text.
 
 ## Acceptance checklist
-- [ ] A word with a control sequence between every letter is found by a default search, with the right line number
-- [ ] OSC 8 link text and link URL are each findable, text in the default mode and URL in the control-code mode
-- [ ] The control-code mode finds a sequence and does not match visible text
-- [ ] A raw mode still matches bytes as today
-- [ ] A scrollback with many sequences is not classed as binary
-- [ ] Truncated or malformed sequences never panic or swallow the rest of the file
+- [x] A word with a control sequence between every letter is found by a default search, with the right line number
+- [x] OSC 8 link text and link URL are each findable, text in the default mode and URL in the control-code mode
+- [x] The control-code mode finds a sequence and does not match visible text
+- [x] A raw mode still matches bytes as today
+- [x] A scrollback with many sequences is not classed as binary
+- [x] Truncated or malformed sequences never panic or swallow the rest of the file
 
 ## Approval log
 
@@ -60,3 +60,7 @@ CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with
 2026-12-11 gaps listed in the worker report as of 05:39: daemon and MCP changes compiled only, never run; a NUL capture whose first ESC [ comes after 64 KiB is still skipped; a NUL capture can still fail the control-byte or UTF-8 binary rules; ranked search on a cached prebuilt index prints no oversize warning. Before committing: wait for the hand-back, rebuild, rerun the CLI probes (the earlier ones ran the 05:24 build and text.rs changed at 05:35), then run the daemon and MCP paths or report them as unrun.
 2026-12-11 94c23b94 committed. Run on the rebuilt binaries: NUL capture found; regex, ranked and hybrid warn on an oversize capture; MCP tldr_search returns that warning with files_skipped 0. Confirmed: a NUL capture whose first ESC [ is past 64 KiB is still skipped, and a folder search says nothing. Decision (main agent): accept that limit for now, it stays open. Open: daemon handler never run; oversize note uses on-disk size while the parse uses decoded length, so a UTF-16 or lossily decoded file near 8 MiB can be warned wrongly or not warned; cached prebuilt index gives no note.
 2026-12-11 the 'one entry per line' comment in enriched.rs is fixed in 4752b380; only its opening sentence was still loose.
+
+## Acceptance verified 2026-12-12
+
+All six acceptance boxes ticked on a run of tldr-core search_ansi_v1 (21 passed, log reports_dev/starve/test-ansi.log) and tldr-core lib ansi tests (37 passed, 2 ignored): split word at the original line in text, ranked and hybrid search; OSC 8 link text found in visible mode and the URL in codes mode only (ansi_modes_split_visible_text_from_control_sequences, body read); codes mode never matches visible text; raw mode matches raw lines; NUL captures are searched, a real binary log is still skipped; truncated CSI at line end does not swallow the next line. The card stays in dev: still open are daemon handler never run, a NUL capture whose first ESC [ is past 64 KiB, cursor D/H/J handling, quadratic ESC[1K/2K on crafted input, memory about 25 bytes per input byte.
