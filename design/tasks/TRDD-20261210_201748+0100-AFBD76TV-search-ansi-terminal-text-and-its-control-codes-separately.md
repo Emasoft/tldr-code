@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T05:02:04+0100
+updated: 2026-12-11T05:32:34+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -56,3 +56,4 @@ CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with
 2026-12-11 correction: a NUL capture named directly is also skipped, with a 'Skipped ... binary file' notice; a folder search showed no notice. The -f text first-line limit was seen only for a log's file-level card, not for code cards. An old running daemon can still return a memoized raw report.
 2026-12-11 a1705bae: --ansi visible|codes|raw (codes and raw need --regex). Run with the debug CLI: link URL found in codes and raw, not visible; visible text not found in codes; oversize codes search prints a Skipped line. Open: NUL capture skipped; visible mode over 8 MiB matches raw with no warning; the oversize skip has no test.
 2026-12-11 df62a648 adds the oversize codes-skip test. Owed after the current worker finishes: fix the 'one entry per line' comment in enriched.rs (codes mode keeps one per control); test escaping of file name, callers and warnings; run cargo fmt --check, clippy, search_ansi_v1 and search_all_text_v1.
+2026-12-11 decision (main agent): a capture with ESC [ may hold up to 8 NUL bytes, or under 1 percent of the first 8 KiB read, and is still searched as text; one NUL in a very short capture is already over 1 percent. Check at hand-back: oversize note not counted in files_skipped (daemon, MCP); note missing in hybrid and cached ranked search; a read-failed file must not get the note; new tests pass; fmt, clippy, three suites rerun after the last edit; report corrected.
