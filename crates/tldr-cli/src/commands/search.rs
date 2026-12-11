@@ -9,8 +9,9 @@ use std::path::PathBuf;
 use anyhow::Result;
 use clap::Args;
 
+use tldr_core::search::text::AnsiMode;
 use tldr_core::{
-    enriched_search, EnrichedSearchOptions, EnrichedSearchReport, Language, SearchMode,
+    enriched_search_ansi, EnrichedSearchOptions, EnrichedSearchReport, Language, SearchMode,
 };
 
 use crate::commands::daemon_router::{params_for_enriched_search, try_daemon_route};
@@ -88,12 +89,28 @@ pub struct SmartSearchArgs {
     /// The positional query is used for BM25 ranking, this pattern for regex filtering.
     #[arg(long, conflicts_with = "regex")]
     pub hybrid: Option<String>,
+
+    /// How a `--regex` search reads terminal-scrollback files (ansi-search-v1, TRDD-AFBD76TV).
+    /// `visible` (default): match the visible text, so an escape code between two letters does not
+    /// hide a word. `codes`: match each decoded control sequence (`CSI 31m`, `OSC 8;;<url>`),
+    /// reported at the line where it starts. `raw`: match the file's raw lines. `codes` and `raw`
+    /// need `--regex`. Output escapes every control character (`\u{1b}`), so no raw control byte
+    /// reaches the terminal.
+    /// A scrollback file over 8 MiB is skipped in `codes` mode, with a `Skipped` warning.
+    #[arg(long, value_name = "MODE", default_value = "visible")]
+    pub ansi: AnsiMode,
 }
 
 impl SmartSearchArgs {
     /// Run the search command
     pub fn run(&self, format: OutputFormat, quiet: bool) -> Result<()> {
         let writer = OutputWriter::new(format, quiet);
+
+        // ansi-search-v1 (TRDD-AFBD76TV): `codes` and `raw` describe the file's control sequences or
+        // raw lines, which only a regex scan asks for. Refused before any search or daemon route.
+        if self.ansi != AnsiMode::Visible && !self.regex {
+            anyhow::bail!("--ansi codes and --ansi raw require --regex");
+        }
 
         // Validate path exists BEFORE language detection / progress banner
         // (lang-detect-default-v1)
@@ -209,7 +226,9 @@ impl SmartSearchArgs {
         // search-top-k-notice-v1 (issue #19): an older daemon reads `top_k: 0` as
         // "return nothing", so `-k 0` (no limit) skips the daemon and computes
         // here, where the core maps 0 to no limit.
-        let routed = if self.top_k == 0 {
+        // ansi-search-v1 (TRDD-AFBD76TV): a non-visible `--ansi` mode is computed here, never routed:
+        // the daemon runs the default visible-text search only.
+        let routed = if self.top_k == 0 || self.ansi != AnsiMode::Visible {
             None
         } else {
             try_daemon_route::<EnrichedSearchReport>(
@@ -229,7 +248,7 @@ impl SmartSearchArgs {
             return write_enriched_report(&writer, &report);
         }
         // Fallback to direct compute (client-local, as before issue #65).
-        let report = enriched_search(&self.query, &self.path, language, options)?;
+        let report = enriched_search_ansi(&self.query, &self.path, language, options, self.ansi)?;
 
         // Output based on format
         write_enriched_report(&writer, &report)?;

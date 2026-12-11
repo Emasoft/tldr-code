@@ -36,6 +36,34 @@ pub struct SearchMatch {
     pub context: Option<Vec<String>>,
 }
 
+/// How a regex search reads each file (ansi-search-v1, TRDD-AFBD76TV). The `--ansi` flag of
+/// `tldr search` names one of these; there is no second boolean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AnsiMode {
+    /// Terminal-scrollback files are matched on their visible text (the default).
+    Visible,
+    /// Terminal-scrollback files are matched on each decoded control sequence (`CSI 31m`,
+    /// `OSC 8;;<url>`), reported at the line where the control starts. Other files give no match.
+    Codes,
+    /// Every file is matched on its raw lines, with no ANSI parsing.
+    Raw,
+}
+
+impl std::str::FromStr for AnsiMode {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        match text {
+            "visible" => Ok(Self::Visible),
+            "codes" => Ok(Self::Codes),
+            "raw" => Ok(Self::Raw),
+            other => Err(format!(
+                "unknown ANSI mode '{other}' (use visible, codes or raw)"
+            )),
+        }
+    }
+}
+
 /// Most skip warnings a search report lists. When more entries were skipped the
 /// list ends with one `... and N more skipped files` summary line (the report's
 /// `files_skipped` still carries the true total), so a tree full of binaries
@@ -115,6 +143,33 @@ pub fn search(
     max_files: usize,
     ignore_spec: Option<&IgnoreSpec>,
 ) -> TldrResult<Vec<SearchMatch>> {
+    search_with_mode(
+        pattern,
+        root,
+        extensions,
+        context_lines,
+        max_results,
+        max_files,
+        ignore_spec,
+        AnsiMode::Visible,
+    )
+}
+
+/// Like [`search`], with the ANSI read mode of ansi-search-v1 (TRDD-AFBD76TV). `Visible` is what
+/// [`search`] does. `Codes` matches only the decoded control sequences of a scrollback file, and
+/// `Raw` matches the raw lines of every file. Outside `Visible`, the matched and shown text is
+/// escaped with [`escape_controls`], so no raw control character leaves the search.
+#[allow(clippy::too_many_arguments)]
+pub fn search_with_mode(
+    pattern: &str,
+    root: &Path,
+    extensions: Option<&HashSet<String>>,
+    context_lines: usize,
+    max_results: usize,
+    max_files: usize,
+    ignore_spec: Option<&IgnoreSpec>,
+    ansi_mode: AnsiMode,
+) -> TldrResult<Vec<SearchMatch>> {
     search_collect(
         pattern,
         root,
@@ -124,6 +179,7 @@ pub fn search(
         max_files,
         ignore_spec,
         false,
+        ansi_mode,
     )
     .map(|(matches, _)| matches)
 }
@@ -155,6 +211,7 @@ pub fn search_with_skips(
         max_files,
         ignore_spec,
         false,
+        AnsiMode::Visible,
     )?;
     Ok((matches, skips.warnings))
 }
@@ -202,6 +259,7 @@ pub(crate) fn search_collect(
     max_files: usize,
     ignore_spec: Option<&IgnoreSpec>,
     include_scripts: bool,
+    ansi_mode: AnsiMode,
 ) -> TldrResult<(Vec<SearchMatch>, SearchSkips)> {
     // Compile regex pattern
     let regex = Regex::new(pattern).map_err(|e| TldrError::ParseError {
@@ -332,6 +390,7 @@ pub(crate) fn search_collect(
             context_lines,
             max_results.saturating_sub(results.len()),
             include_scripts,
+            ansi_mode,
         )?;
 
         if let Some(reason) = skip_reason {
@@ -598,6 +657,7 @@ fn search_file(
     context_lines: usize,
     max_matches: usize,
     decode_any: bool,
+    ansi_mode: AnsiMode,
 ) -> TldrResult<(Vec<SearchMatch>, Option<String>)> {
     // Read file content
     let content = match read_search_text(file_path, decode_any) {
@@ -628,29 +688,65 @@ fn search_file(
         }
     };
 
-    // ansi-search-v1: a terminal-scrollback file is matched on its visible text, so an
-    // escape code between two letters does not hide a word. Each line keeps its ORIGINAL
-    // line number; any other file is matched line by line as it was read.
-    let ansi = scrollback_visible_text(file_path, &content);
-    let numbered: Vec<(&str, u32)> = match &ansi {
-        Some(parsed) => parsed
-            .visible
-            .lines()
-            .enumerate()
-            .map(|(idx, text)| {
-                let line_no = parsed
-                    .line_map
-                    .get(idx)
-                    .copied()
-                    .unwrap_or((idx + 1) as u32);
-                (text, line_no)
-            })
-            .collect(),
-        None => content
-            .lines()
-            .enumerate()
-            .map(|(idx, text)| (text, (idx + 1) as u32))
-            .collect(),
+    // ansi-search-v1 (TRDD-AFBD76TV): `Visible` matches the visible text of a terminal-scrollback
+    // file, so an escape code between two letters does not hide a word. `Codes` matches the decoded
+    // control sequences of such a file, each at its own line. `Raw`, and every other file, is matched
+    // line by line as it was read. Each line keeps its ORIGINAL line number.
+    let codes = match ansi_mode {
+        // why: a scrollback file over the size cap is not matched; it is reported as a skip (a
+        // `Skipped` warning) rather than giving no match silently. Only a file with an ESC byte
+        // is one this mode would have matched.
+        AnsiMode::Codes
+            if content.len() > SCROLLBACK_MAX_BYTES
+                && is_scrollback_file(file_path)
+                && content.as_bytes().contains(&0x1b) =>
+        {
+            return Ok((
+                Vec::new(),
+                Some(format!(
+                    "too large for --ansi codes (over {} MiB)",
+                    SCROLLBACK_MAX_BYTES / (1024 * 1024)
+                )),
+            ));
+        }
+        AnsiMode::Codes => match scrollback_codes(file_path, &content) {
+            Some(codes) => codes,
+            // why: `Codes` is about control sequences; a file that is not scrollback, or has no
+            // ESC byte, has none, so it gives no match rather than a match on its raw lines.
+            None => return Ok((Vec::new(), None)),
+        },
+        AnsiMode::Visible | AnsiMode::Raw => Vec::new(),
+    };
+    let ansi = match ansi_mode {
+        AnsiMode::Visible => scrollback_visible_text(file_path, &content),
+        AnsiMode::Codes | AnsiMode::Raw => None,
+    };
+    let numbered: Vec<(&str, u32)> = if ansi_mode == AnsiMode::Codes {
+        codes
+            .iter()
+            .map(|(text, line)| (text.as_str(), *line))
+            .collect()
+    } else {
+        match &ansi {
+            Some(parsed) => parsed
+                .visible
+                .lines()
+                .enumerate()
+                .map(|(idx, text)| {
+                    let line_no = parsed
+                        .line_map
+                        .get(idx)
+                        .copied()
+                        .unwrap_or((idx + 1) as u32);
+                    (text, line_no)
+                })
+                .collect(),
+            None => content
+                .lines()
+                .enumerate()
+                .map(|(idx, text)| (text, (idx + 1) as u32))
+                .collect(),
+        }
     };
     let mut matches = Vec::new();
 
@@ -667,7 +763,12 @@ fn search_file(
 
         if regex.is_match(line) {
             let context = if context_lines > 0 {
-                Some(get_context(&numbered, line_idx, context_lines))
+                Some(
+                    get_context(&numbered, line_idx, context_lines)
+                        .iter()
+                        .map(|shown_line| shown(shown_line, ansi_mode))
+                        .collect(),
+                )
             } else {
                 None
             };
@@ -675,7 +776,7 @@ fn search_file(
             matches.push(SearchMatch {
                 file: relative_path.clone(),
                 line: line_no,
-                content: line.to_string(),
+                content: shown(line, ansi_mode),
                 context,
             });
         }
@@ -745,6 +846,55 @@ pub(crate) fn scrollback_visible_text(
     let parsed = crate::ast::ansi::parse(bytes);
     let paired = parsed.line_map.len() == parsed.visible.lines().count();
     paired.then_some(parsed)
+}
+
+/// ansi-search-v1 (TRDD-AFBD76TV): the decoded control sequences of a terminal-scrollback file,
+/// each with the original line where it starts, for `AnsiMode::Codes`. `None` when the file is not
+/// matched as scrollback: not a scrollback file, larger than SCROLLBACK_MAX_BYTES, or no ESC byte.
+///
+/// why: the decoded text of a control can hold a raw control character (a carriage return or a
+/// UTF-8 C1 character inside an OSC, a BEL inside a DCS). Each one is escaped here, so no output of
+/// this mode carries it.
+fn scrollback_codes(file_path: &Path, content: &str) -> Option<Vec<(String, u32)>> {
+    if content.len() > SCROLLBACK_MAX_BYTES || !is_scrollback_file(file_path) {
+        return None;
+    }
+    let bytes = content.as_bytes();
+    if !bytes.contains(&0x1b) {
+        return None;
+    }
+    let parsed = crate::ast::ansi::parse(bytes);
+    Some(
+        parsed
+            .controls
+            .iter()
+            .map(|control| (escape_controls(&control.decoded), control.line))
+            .collect(),
+    )
+}
+
+/// Escapes every control character (Unicode `Cc`: C0, DEL and C1) as `\u{hex}`. A tab is kept as
+/// it is. why: a non-visible mode prints file content, and a raw ESC, CR or BEL in the output would
+/// move or ring the reader's terminal.
+pub(crate) fn escape_controls(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c != '\t' && c.is_control() {
+            out.push_str(&format!("\\u{{{:x}}}", c as u32));
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// The text a match or context line shows. `Visible` shows the line as it was read (today's
+/// output); every other mode escapes its control characters with [`escape_controls`].
+pub(crate) fn shown(text: &str, mode: AnsiMode) -> String {
+    match mode {
+        AnsiMode::Visible => text.to_string(),
+        AnsiMode::Codes | AnsiMode::Raw => escape_controls(text),
+    }
 }
 
 #[cfg(test)]

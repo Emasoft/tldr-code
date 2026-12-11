@@ -311,8 +311,9 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 
 **Search & context**
 - `search` — enriched BM25 search with function-level context cards
-  (`-k/--top-k`, `-l/--lang`, `--regex`, `--hybrid PAT`, `--no-callgraph`); flag-like queries
+  (`-k/--top-k`, `-l/--lang`, `--regex`, `--hybrid PAT`, `--no-callgraph`, `--ansi MODE`); flag-like queries
   such as `tldr search '--port' src/` are taken verbatim (no `--` escape needed).
+  `--ansi visible|codes|raw` (ansi-search-v1, TRDD-AFBD76TV; needs `--regex`) sets what a regex search reads of a terminal-scrollback file: `visible` (default) the visible text, so an escape code between two letters does not hide a word; `codes` each decoded control sequence (`CSI 31m`, `OSC 8;;<url>`), reported at the line where it starts, and visible text does not match; `raw` the raw lines. Output escapes each control character as `\u{hex}` (a tab is kept), card text included; a `codes` or `raw` run skips the daemon. Every control of a line is an entry (`match_count` counts them); a scrollback file over 8 MiB is skipped in `codes` mode, with a `Skipped` warning.
   `--regex` on a directory WITHOUT `--lang` searches EVERY non-binary file whatever its
   extension, selected by content (search-all-text-v1; hidden files and hidden folders are still
   skipped in folder searches), and reports the languages it recognised in `languages_searched`
@@ -330,7 +331,7 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
   NO extension is taken only when its `#!` line names X. A file named as PATH is searched
   unless it is binary.
   `--regex`/`--hybrid` cards add `matches: [{line, text}]` (the matching lines, max 20 per
-  card) and `match_count` (matching lines the card received before that cap, among the matches
+  card) and `match_count` (matching lines, or controls in `--ansi codes`, the card received before that cap, among the matches
   collected; not a tree-wide total); text mode prints `L<n>: <line>` under the signature;
   files the regex run could not read are listed in `warnings` / `files_skipped`; a run that
   hit the match cap (max(`--top-k` x 10, 200); BM25 and `--hybrid` stop at max(`--top-k` x 5,

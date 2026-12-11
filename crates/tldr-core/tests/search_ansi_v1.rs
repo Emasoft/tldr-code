@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use tempfile::TempDir;
-use tldr_core::search::text::search;
+use tldr_core::search::text::{search, search_with_mode, AnsiMode};
 use tldr_core::{
     enriched_search, hybrid_search, Bm25Index, EnrichedSearchOptions, Language, SearchMode,
 };
@@ -283,4 +283,93 @@ fn library_hybrid_search_snippet_is_visible_text_for_split_word() {
         "{:?}",
         report.results[0].snippet
     );
+}
+
+/// ansi-search-v1 (TRDD-AFBD76TV): an OSC 8 hyperlink shows `click NEEDLE`; its URL is a control.
+const HYPERLINK: &[u8] =
+    b"see \x1b]8;;https://example.invalid/target-page\x1b\\click NEEDLE\x1b]8;;\x1b\\ end\n";
+
+/// CR and U+009D (UTF-8 C2 9D) inside an OSC ended by ST, and BEL inside a DCS. BEL cannot sit
+/// inside an OSC: it ends one, so BEL is put in a DCS, which BEL does not end.
+const RAW_IN_CONTROLS: &[u8] =
+    b"\x1b]8;;https://example.invalid/a\rb\xc2\x9dc\x1b\\text\n\x1bPpayload\x07tail\x1b\\ end\n";
+
+#[test]
+fn ansi_modes_split_visible_text_from_control_sequences() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("link.log"), HYPERLINK).unwrap();
+    let run = |pattern: &str, mode: AnsiMode| {
+        search_with_mode(
+            pattern,
+            dir.path(),
+            Some(&extensions(".log")),
+            0,
+            100,
+            100,
+            None,
+            mode,
+        )
+        .unwrap()
+    };
+
+    // visible: the link text is found, the URL is not
+    assert_eq!(run("NEEDLE", AnsiMode::Visible).len(), 1);
+    assert!(run("target-page", AnsiMode::Visible).is_empty());
+
+    // codes: the URL is found in the decoded control, at the control's line; the link text is not
+    let codes = run("target-page", AnsiMode::Codes);
+    assert_eq!(codes.len(), 1, "{codes:?}");
+    assert_eq!(codes[0].line, 1);
+    assert_eq!(
+        codes[0].content,
+        "OSC 8;;https://example.invalid/target-page"
+    );
+    assert!(run("NEEDLE", AnsiMode::Codes).is_empty());
+
+    // raw: the raw line holds the URL
+    let raw = run("target-page", AnsiMode::Raw);
+    assert_eq!(raw.len(), 1, "{raw:?}");
+    assert_eq!(raw[0].line, 1);
+    assert!(
+        raw[0].content.contains("target-page"),
+        "{:?}",
+        raw[0].content
+    );
+    assert!(
+        !raw[0].content.chars().any(char::is_control),
+        "{:?}",
+        raw[0].content
+    );
+}
+
+#[test]
+fn codes_match_text_holds_no_control_character() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("raw.log"), RAW_IN_CONTROLS).unwrap();
+
+    let codes = search_with_mode(
+        ".",
+        dir.path(),
+        Some(&extensions(".log")),
+        0,
+        100,
+        100,
+        None,
+        AnsiMode::Codes,
+    )
+    .unwrap();
+
+    assert!(!codes.is_empty());
+    for control in &codes {
+        assert!(
+            !control.content.chars().any(char::is_control),
+            "{:?}",
+            control.content
+        );
+    }
+    let all: Vec<&str> = codes.iter().map(|c| c.content.as_str()).collect();
+    let all = all.join("\n");
+    assert!(all.contains(r"\u{d}"), "{all:?}");
+    assert!(all.contains(r"\u{9d}"), "{all:?}");
+    assert!(all.contains(r"\u{7}"), "{all:?}");
 }

@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
 
 use super::bm25::{Bm25Index, Bm25Result};
-use super::text::{self, SearchMatch};
+use super::text::{self, AnsiMode, SearchMatch};
 use super::tokenizer::Tokenizer;
 use crate::ast::parser::parse_file_with_lang;
 use crate::types::{CodeStructure, DefinitionInfo, Language};
@@ -622,6 +622,7 @@ fn do_regex_search(
     language: Language,
     top_k: usize,
     all_langs: bool,
+    ansi: AnsiMode,
 ) -> crate::TldrResult<(Vec<SearchMatch>, usize, SkipReport)> {
     let extensions: HashSet<String> = if all_langs {
         HashSet::new()
@@ -644,6 +645,7 @@ fn do_regex_search(
         usize::MAX, // match the BM25 behavior of scanning all files
         None,       // no ignore spec (match BM25 behavior)
         true,       // search-shebang-walk-v1: extensionless scripts are searched
+        ansi,
     )?;
     // Count unique files in the results as an approximation of files searched.
     // This undercounts (files with 0 matches are not counted), but avoids
@@ -767,6 +769,23 @@ pub fn enriched_search(
     search_with_inner(query, root, language, options, None, None, None)
 }
 
+/// [`enriched_search`] with the ANSI read mode of ansi-search-v1 (TRDD-AFBD76TV). `Visible` is what
+/// [`enriched_search`] does; `Codes` and `Raw` apply to the regex scans of the search.
+pub fn enriched_search_ansi(
+    query: &str,
+    root: &Path,
+    language: Language,
+    options: EnrichedSearchOptions,
+    ansi: AnsiMode,
+) -> TldrResult<EnrichedSearchReport> {
+    let mut report =
+        search_with_inner_ansi(query, root, language, options, None, None, None, ansi)?;
+    if ansi != AnsiMode::Visible {
+        escape_report_controls(&mut report);
+    }
+    Ok(report)
+}
+
 /// Perform enriched search using a pre-built call graph cache for enrichment.
 ///
 /// This is the same pipeline as `enriched_search()` but uses a cached call graph
@@ -827,11 +846,13 @@ pub fn enriched_search_with_index(
 /// contains it (a hit inside a nested function belongs to the nested card, not
 /// the outer one); hits inside no card are dropped (the card, not the hit, is
 /// what top-k selected). Per card: ascending by line, one entry per line,
-/// capped at `MAX_MATCH_LINES_PER_CARD`, with the number of distinct matching lines
+/// capped at `MAX_MATCH_LINES_PER_CARD`, with the number of distinct matching lines (of controls in codes mode)
 /// the card received in `match_count` (the pre-cap count, not a total over the
 /// tree: only hits the collector gathered, up to its cap, are counted).
-/// Deterministic: sorted by line, ties resolved by card order.
-fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch]) {
+/// Deterministic: sorted by line, ties resolved by card order. `per_control` (ansi-search-v1,
+/// `codes` mode) keeps every hit as an entry, so several controls of one line each show and
+/// `match_count` counts hits; otherwise one entry per line.
+fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch], per_control: bool) {
     if hits.is_empty() {
         return;
     }
@@ -851,7 +872,9 @@ fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch]) {
     }
     for (card, mut lines) in cards.iter_mut().zip(per_card) {
         lines.sort_by_key(|(line, _)| *line);
-        lines.dedup_by_key(|(line, _)| *line);
+        if !per_control {
+            lines.dedup_by_key(|(line, _)| *line);
+        }
         card.match_count = lines.len();
         card.matches = lines
             .into_iter()
@@ -861,6 +884,28 @@ fn attach_match_lines(cards: &mut [EnrichedResult], hits: &[SearchMatch]) {
                 text: text.trim_end().chars().take(MAX_MATCH_TEXT_CHARS).collect(),
             })
             .collect();
+    }
+}
+
+/// ansi-search-v1 (TRDD-AFBD76TV): escapes the control characters of every card text that comes
+/// from file content (name, file, signature, preview, callers, callees, matched lines) and of the
+/// warnings, so a non-visible `--ansi` mode never returns a raw control byte. Escaped text holds
+/// no control character, so applying it twice changes nothing.
+fn escape_report_controls(report: &mut EnrichedSearchReport) {
+    for warning in &mut report.warnings {
+        *warning = text::escape_controls(warning);
+    }
+    for card in &mut report.results {
+        card.name = text::escape_controls(&card.name);
+        card.file = PathBuf::from(text::escape_controls(&card.file.to_string_lossy()));
+        card.signature = text::escape_controls(&card.signature);
+        card.preview = text::escape_controls(&card.preview);
+        for name in card.callers.iter_mut().chain(card.callees.iter_mut()) {
+            *name = text::escape_controls(name);
+        }
+        for line in &mut card.matches {
+            line.text = text::escape_controls(&line.text);
+        }
     }
 }
 
@@ -1251,6 +1296,8 @@ pub fn enriched_search_with_structure_cache(
 ///   live call graph via `try_enrich_with_callgraph`.
 /// * `callgraph_cache_path = None` + `options.include_callgraph = false` -- skips
 ///   call graph enrichment entirely.
+///
+/// Runs [`search_with_inner_ansi`] with the default read of the regex scans (`AnsiMode::Visible`).
 pub fn search_with_inner(
     query: &str,
     root: &Path,
@@ -1259,6 +1306,30 @@ pub fn search_with_inner(
     bm25_index: Option<&Bm25Index>,
     structure_cache: Option<&StructureLookup>,
     callgraph_cache_path: Option<&Path>,
+) -> TldrResult<EnrichedSearchReport> {
+    search_with_inner_ansi(
+        query,
+        root,
+        language,
+        options,
+        bm25_index,
+        structure_cache,
+        callgraph_cache_path,
+        AnsiMode::Visible,
+    )
+}
+
+/// [`search_with_inner`] with the ANSI read mode of the regex scans (ansi-search-v1, TRDD-AFBD76TV).
+#[allow(clippy::too_many_arguments)]
+fn search_with_inner_ansi(
+    query: &str,
+    root: &Path,
+    language: Language,
+    options: EnrichedSearchOptions,
+    bm25_index: Option<&Bm25Index>,
+    structure_cache: Option<&StructureLookup>,
+    callgraph_cache_path: Option<&Path>,
+    ansi: AnsiMode,
 ) -> TldrResult<EnrichedSearchReport> {
     // search-top-k-notice-v1 (issue #19): `top_k == 0` means no limit (`-k 0`).
     // Map it once to `usize::MAX` so every cut and cap below needs no special case;
@@ -1302,7 +1373,7 @@ pub fn search_with_inner(
             let escaped = regex::escape(query.trim());
             let all_text = matches!(options.search_mode, SearchMode::Bm25AllText);
             let (matches, total, run_skips) =
-                do_regex_search(&escaped, root, language, top_k, all_text)?;
+                do_regex_search(&escaped, root, language, top_k, all_text, ansi)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: query.to_string(),
@@ -1396,7 +1467,7 @@ pub fn search_with_inner(
             // language/format under the root; `Regex` keeps the language filter.
             let all_langs = matches!(options.search_mode, SearchMode::RegexAllLangs(_));
             let (matches, total, run_skips) =
-                do_regex_search(pattern, root, language, top_k, all_langs)?;
+                do_regex_search(pattern, root, language, top_k, all_langs, ansi)?;
             if matches.is_empty() {
                 return Ok(EnrichedSearchReport {
                     query: pattern.clone(),
@@ -1481,7 +1552,7 @@ pub fn search_with_inner(
 
             // --- Regex retrieval ---
             let (regex_matches, _regex_total, run_skips) =
-                do_regex_search(pattern, root, language, top_k, all_text)?;
+                do_regex_search(pattern, root, language, top_k, all_text, ansi)?;
             let run_skips = merge_hybrid_skips(run_skips, std::mem::take(&mut hybrid_bm25_skips));
             if regex_matches.is_empty() {
                 return Ok(EnrichedSearchReport {
@@ -1749,7 +1820,7 @@ pub fn search_with_inner(
     let truncated = cap_hit || total_matches > top_k;
     let total_matches_is_lower_bound = cap_hit;
     sorted.truncate(top_k);
-    attach_match_lines(&mut sorted, &regex_hits);
+    attach_match_lines(&mut sorted, &regex_hits, ansi == AnsiMode::Codes);
 
     // Stage 6: Call graph enrichment
     let structure_label = if structure_cache.is_some() {

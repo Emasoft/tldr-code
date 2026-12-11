@@ -8,6 +8,11 @@
   TRDD-AFBD76TV). In text, log and extensionless files up to 8 MiB that hold escape codes, a
   word split by color codes is found and reported at its original line, with `--regex`,
   ranked and `--hybrid` search.
+- **`search --ansi codes|raw` reads the control sequences or the raw lines** (ansi-search-v1,
+  TRDD-AFBD76TV). `--ansi codes` matches each decoded control sequence of a terminal file (an
+  OSC 8 link by its URL, a `CSI` color code) and reports it at the line where it starts, never
+  the visible text; `--ansi raw` matches the raw lines. Both need `--regex`. Their output escapes
+  every control character as `\u{hex}` (a tab is kept), card text included, and they skip the daemon. Every control of a line is an entry; a scrollback file over 8 MiB is skipped in `codes` mode with a `Skipped` warning.
 
 ### Fixed
 

@@ -1248,6 +1248,7 @@ fn enriched_search_cli_command_falls_back_to_direct_compute_and_logs_when_daemon
         no_callgraph: true,
         regex: false,
         hybrid: None,
+        ansi: tldr_core::search::text::AnsiMode::Visible,
     };
     args.run(OutputFormat::Json, true)
         .expect("fallback direct compute must succeed with the daemon down");
@@ -1295,6 +1296,7 @@ fn enriched_search_cli_command_uses_the_running_daemon_cache() {
         no_callgraph: false,
         regex: false,
         hybrid: None,
+        ansi: tldr_core::search::text::AnsiMode::Visible,
     };
     args.run(OutputFormat::Json, true)
         .expect("first CLI search must succeed through the daemon route");
@@ -1586,7 +1588,7 @@ fn read_log(project: &Path) -> Vec<serde_json::Value> {
     let raw = std::fs::read_to_string(log_file(project)).expect("daemon.log must exist");
     raw.lines()
         .filter(|l| !l.trim().is_empty())
-        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("line {l:?} not JSON: {e}")))
+        .map(|l| serde_json::from_str(l).unwrap_or_else(|e| panic!("line {l:?} not JSON: {e}"))) // ubs:ignore - test-only failure path
         .collect()
 }
 
