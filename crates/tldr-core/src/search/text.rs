@@ -97,15 +97,22 @@ pub(crate) struct SearchSkips {
 ///
 /// Returns `(listed_warnings, true_total)`. Over the cap, the first
 /// `MAX_SKIP_WARNINGS - 1` entries are kept and one `... and N more skipped
-/// files` line closes the list, so the list never exceeds the cap.
-pub(crate) fn cap_skip_warnings(mut warnings: Vec<String>) -> (Vec<String>, usize) {
-    let total = warnings.len();
+/// files` line closes the list, so the skip lines never exceed the cap. Raw-match notes
+/// follow them and are not capped.
+pub(crate) fn cap_skip_warnings(warnings: Vec<String>) -> (Vec<String>, usize) {
+    // visible-warning-v1: a raw-match note is not a skip, so it neither counts nor takes a cap slot.
+    // It is kept after the list, uncapped (one per oversize scrollback file).
+    let (mut skips, notes): (Vec<String>, Vec<String>) = warnings
+        .into_iter()
+        .partition(|line| !is_raw_match_note(line));
+    let total = skips.len();
     if total > MAX_SKIP_WARNINGS {
         let keep = MAX_SKIP_WARNINGS - 1;
-        warnings.truncate(keep);
-        warnings.push(format!("... and {} more skipped files", total - keep));
+        skips.truncate(keep);
+        skips.push(format!("... and {} more skipped files", total - keep));
     }
-    (warnings, total)
+    skips.extend(notes);
+    (skips, total)
 }
 
 /// Search files for a regex pattern
@@ -393,6 +400,11 @@ pub(crate) fn search_collect(
             ansi_mode,
         )?;
 
+        // visible-warning-v1 (TRDD-AFBD76TV): a scrollback file over the size cap is matched as raw text
+        // in visible mode, so say so. Only a searched file gets the note: a skipped one is not matched.
+        if skip_reason.is_none() && ansi_mode == AnsiMode::Visible && raw_match_oversize(path) {
+            skips.warnings.push(raw_match_note(path));
+        }
         if let Some(reason) = skip_reason {
             skips
                 .warnings
@@ -462,7 +474,8 @@ pub(crate) fn named_file_is_binary(path: &Path) -> bool {
             buf.truncate(e.valid_up_to());
         }
     }
-    crate::fs::sniff::is_probably_binary(&buf)
+    // nul-capture-v1 (TRDD-AFBD76TV): a scrollback capture with a few NUL bytes is not binary.
+    capture_is_binary(path, &buf)
 }
 
 /// Check if a directory entry should be included in search
@@ -591,14 +604,26 @@ pub(crate) fn walked_file_is_binary(path: &Path) -> bool {
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    crate::fs::sniff::is_probably_binary(&text.as_bytes()[..end])
+    // nul-capture-v1 (TRDD-AFBD76TV): a scrollback capture with a few NUL bytes is not binary.
+    capture_is_binary(path, &text.as_bytes()[..end])
 }
 
 /// Reads a file as search text. Without `decode_any` this is `fs::read_to_string`.
 /// With it (search-all-text-v1) the bytes are decoded: valid UTF-8 as is, UTF-16
 /// with a BOM by `decode_text`, other text lossily. A binary file is an
 /// `InvalidData` error, which `search_file` reports as not valid UTF-8.
+/// nul-capture-v1 (TRDD-AFBD76TV): a scrollback capture that is not binary loses its NUL bytes here,
+/// so every match sees the text a terminal showed. Line numbers do not change.
 pub(crate) fn read_search_text(file_path: &Path, decode_any: bool) -> std::io::Result<String> {
+    let text = read_search_text_as_is(file_path, decode_any)?;
+    if is_nul_tolerant_capture(file_path, text.as_bytes()) {
+        return Ok(text.replace('\0', ""));
+    }
+    Ok(text)
+}
+
+/// The text of `read_search_text` before the NUL bytes of a capture are removed.
+fn read_search_text_as_is(file_path: &Path, decode_any: bool) -> std::io::Result<String> {
     if !decode_any {
         return fs::read_to_string(file_path);
     }
@@ -819,6 +844,88 @@ fn is_scrollback_file(file_path: &Path) -> bool {
             None => true,
             Some(ext) => matches!(ext, "ans" | "ansi" | "log" | "txt" | "typescript"),
         },
+    }
+}
+
+/// nul-capture-v1 (TRDD-AFBD76TV): the most NUL bytes a scrollback capture may hold and still be text,
+/// whatever its size. Above it the NUL bytes must also stay under 1% of the bytes read.
+const NUL_TOLERANCE_COUNT: usize = 8;
+
+/// nul-capture-v1 (TRDD-AFBD76TV): true when `bytes` is a scrollback capture that may hold stray NUL
+/// bytes: its name is scrollback-eligible, it holds an ESC [, and its NUL bytes in the first 8 KiB are
+/// at most NUL_TOLERANCE_COUNT, or under 1% of the bytes read there.
+///
+/// why: the sniff calls any NUL byte in its first 8 KiB binary, so one stray NUL made a whole terminal
+/// capture unsearchable. A real binary carries many NUL bytes and keeps the binary verdict.
+fn is_nul_tolerant_capture(file_path: &Path, bytes: &[u8]) -> bool {
+    let window = &bytes[..bytes.len().min(crate::fs::sniff::NUL_SCAN_PREFIX)];
+    let nuls = window.iter().filter(|b| **b == 0).count();
+    is_scrollback_file(file_path)
+        && bytes.windows(2).any(|pair| pair == [0x1b, b'['])
+        && (nuls <= NUL_TOLERANCE_COUNT || nuls * 100 < window.len())
+}
+
+/// nul-capture-v1: the sniff verdict for a file whose sample is `bytes`. A tolerant capture is sniffed
+/// with its NUL bytes removed, so the NUL rule does not apply to it; the control-byte and UTF-8 rules
+/// still do.
+fn capture_is_binary(file_path: &Path, bytes: &[u8]) -> bool {
+    if is_nul_tolerant_capture(file_path, bytes) {
+        let stripped: Vec<u8> = bytes.iter().copied().filter(|b| *b != 0).collect();
+        return crate::fs::sniff::is_probably_binary(&stripped);
+    }
+    crate::fs::sniff::is_probably_binary(bytes)
+}
+
+/// visible-warning-v1 (TRDD-AFBD76TV): the tail of the warning for a scrollback file over
+/// SCROLLBACK_MAX_BYTES with an ESC byte, which visible mode matches as raw text.
+fn raw_match_tail() -> String {
+    format!(
+        "over {} MiB, matched as raw text (words split by escape codes can be missed)",
+        SCROLLBACK_MAX_BYTES / (1024 * 1024)
+    )
+}
+
+/// visible-warning-v1: the warning line `<path>: over 8 MiB, matched as raw text (...)`. It is not a
+/// `Skipped` line, because the file is still searched.
+pub(crate) fn raw_match_note(path: &Path) -> String {
+    format!("{}: {}", path.display(), raw_match_tail())
+}
+
+/// visible-warning-v1: true for a line made by `raw_match_note`. Such a line is a note, not a skipped file;
+/// the daemon and MCP skip counts use this to leave it out.
+pub fn is_raw_match_note(line: &str) -> bool {
+    line.ends_with(raw_match_tail().as_str())
+}
+
+/// visible-warning-v1: true when `file_path` is a scrollback file over SCROLLBACK_MAX_BYTES that holds an
+/// ESC byte, so visible mode matches its raw lines. The size is read first and the bytes only for a
+/// file over the cap; an unreadable file is false.
+pub(crate) fn raw_match_oversize(file_path: &Path) -> bool {
+    let over_cap = fs::metadata(file_path)
+        .map(|meta| meta.len() > SCROLLBACK_MAX_BYTES as u64)
+        .unwrap_or(false);
+    over_cap && is_scrollback_file(file_path) && file_has_esc(file_path)
+}
+
+/// visible-warning-v1: true when the file holds an ESC byte. It is read in chunks that stop at the
+/// first one, so a scrollback file with an early escape code is not read in full. An unreadable file
+/// is false.
+fn file_has_esc(file_path: &Path) -> bool {
+    use std::io::Read;
+    let Ok(mut file) = fs::File::open(file_path) else {
+        return false;
+    };
+    let mut chunk = vec![0u8; 64 * 1024];
+    loop {
+        match file.read(&mut chunk) {
+            Ok(0) => return false,
+            Ok(read) => {
+                if chunk[..read].contains(&0x1b) {
+                    return true;
+                }
+            }
+            Err(_) => return false,
+        }
     }
 }
 

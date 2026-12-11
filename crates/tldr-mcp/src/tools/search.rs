@@ -141,7 +141,12 @@ fn add_skip_fields(report: &mut Value, skips: Vec<String>) {
     if skips.is_empty() {
         return;
     }
-    report["files_skipped"] = serde_json::json!(skips.len());
+    // visible-warning-v1 (TRDD-AFBD76TV): a raw-match note is listed in `warnings`, not counted as a skip.
+    let skipped = skips
+        .iter()
+        .filter(|line| !tldr_core::search::text::is_raw_match_note(line))
+        .count();
+    report["files_skipped"] = serde_json::json!(skipped);
     report["warnings"] = serde_json::json!(skips);
 }
 

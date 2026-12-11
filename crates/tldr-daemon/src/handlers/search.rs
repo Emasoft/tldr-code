@@ -121,7 +121,10 @@ pub async fn search(
         total_matches: result.len(),
         files_searched: result.iter().map(|m| &m.file).collect::<HashSet<_>>().len(),
         matches: result,
-        files_skipped: skips.len(),
+        files_skipped: skips
+            .iter()
+            .filter(|line| !tldr_core::search::text::is_raw_match_note(line))
+            .count(),
         warnings: skips,
     };
 

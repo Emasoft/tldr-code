@@ -23,8 +23,9 @@ use walkdir::WalkDir;
 
 use super::tokenizer::Tokenizer;
 use crate::search::text::{
-    is_all_text_candidate, is_named_root_file, is_search_skip_dir, read_search_text,
-    scrollback_visible_text, walked_file_is_binary, walked_script_language,
+    is_all_text_candidate, is_named_root_file, is_search_skip_dir, raw_match_note,
+    raw_match_oversize, read_search_text, scrollback_visible_text, walked_file_is_binary,
+    walked_script_language,
 };
 use crate::types::Language;
 use crate::TldrResult;
@@ -469,7 +470,17 @@ impl Bm25Index {
                         Some(ansi) => {
                             index.add_scrollback_document(&relative, &ansi.visible, ansi.line_map)
                         }
-                        None => index.add_document(&relative, &content),
+                        None => {
+                            // visible-warning-v1 (TRDD-AFBD76TV): an oversize scrollback file is indexed as raw
+                            // text; say so. It is still indexed, so this note is not a skip.
+                            if raw_match_oversize(path) {
+                                skips.push(raw_match_note(
+                                    &dunce::canonicalize(path)
+                                        .unwrap_or_else(|_| path.to_path_buf()),
+                                ));
+                            }
+                            index.add_document(&relative, &content)
+                        }
                     }
                 }
                 // A walked file that cannot be read is reported only by the all-text walk (no

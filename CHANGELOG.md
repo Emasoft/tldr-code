@@ -7,7 +7,12 @@
 - **`search` matches the visible text of ANSI terminal files** (ansi-search-v1,
   TRDD-AFBD76TV). In text, log and extensionless files up to 8 MiB that hold escape codes, a
   word split by color codes is found and reported at its original line, with `--regex`,
-  ranked and `--hybrid` search.
+  ranked and `--hybrid` search. A capture with a few stray NUL bytes is not skipped as binary
+  when its name is scrollback-eligible, its first 64 KiB hold an ESC [, and its NUL bytes are at
+  most 8 or under 1% of its first 8 KiB. Its control-byte and UTF-8 rules still apply. A
+  scrollback file over 8 MiB with an escape code is matched as raw text in visible mode and gets a
+  warning, `<path>: over 8 MiB, matched as raw text (words split by escape codes can be missed)`;
+  it is still searched and is not counted as skipped.
 - **`search --ansi codes|raw` reads the control sequences or the raw lines** (ansi-search-v1,
   TRDD-AFBD76TV). `--ansi codes` matches each decoded control sequence of a terminal file (an
   OSC 8 link by its URL, a `CSI` color code) and reports it at the line where it starts, never

@@ -373,3 +373,248 @@ fn codes_match_text_holds_no_control_character() {
     assert!(all.contains(r"\u{9d}"), "{all:?}");
     assert!(all.contains(r"\u{7}"), "{all:?}");
 }
+
+/// nul-capture-v1 (TRDD-AFBD76TV): a terminal capture with one stray NUL byte is text, not binary.
+/// The NUL sits in line 1, and one NUL is within the allowance of 8 NUL bytes.
+const NUL_CAPTURE: &[u8] = b"alpha one\x00\n\x1b[31mNEE\x1b[1mDLE\x1b[0m\ngamma three\n";
+
+#[test]
+fn nul_capture_is_found_by_regex_all_langs_walk_at_original_line() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("nul.log"), NUL_CAPTURE).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::RegexAllLangs("NEEDLE".to_string()),
+    };
+
+    let report = enriched_search("NEEDLE", dir.path(), Language::Rust, options).unwrap();
+
+    let found: Vec<(String, u32)> = report
+        .results
+        .iter()
+        .flat_map(|card| {
+            card.matches
+                .iter()
+                .map(move |m| (card.file.display().to_string(), m.line))
+        })
+        .collect();
+    assert_eq!(found, vec![("nul.log".to_string(), 2)], "{report:?}");
+}
+
+#[test]
+fn nul_capture_is_found_by_ranked_search_at_original_line() {
+    let dir = TempDir::new().unwrap();
+    fs::write(dir.path().join("nul.log"), NUL_CAPTURE).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::Bm25AllText,
+    };
+
+    let report = enriched_search("NEEDLE", dir.path(), Language::Rust, options).unwrap();
+
+    assert_eq!(report.results.len(), 1, "{report:?}");
+    assert_eq!(report.results[0].file.display().to_string(), "nul.log");
+    assert_eq!(report.results[0].line_range.0, 2, "{report:?}");
+}
+
+#[test]
+fn nul_capture_named_file_is_found_by_regex_visible_and_codes() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("nul.log");
+    fs::write(&file, NUL_CAPTURE).unwrap();
+
+    let visible =
+        search_with_mode("NEEDLE", &file, None, 0, 100, 100, None, AnsiMode::Visible).unwrap();
+    assert_eq!(visible.len(), 1, "{visible:?}");
+    assert_eq!(visible[0].line, 2);
+
+    let codes = search_with_mode("1m", &file, None, 0, 100, 100, None, AnsiMode::Codes).unwrap();
+    assert!(
+        codes
+            .iter()
+            .any(|m| m.line == 2 && m.content.contains("1m")),
+        "{codes:?}"
+    );
+}
+
+/// Control (passes before the fix too): a real binary named .log, with many NUL bytes and an ESC [
+/// inside, is still skipped as a binary file.
+#[test]
+fn real_binary_log_with_escape_code_is_still_skipped() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("bin.log");
+    let mut bytes = vec![0u8; 200];
+    bytes.extend_from_slice(b"\x1b[31mNEE\x1b[1mDLE\n\x01\x02\x03");
+    fs::write(&file, &bytes).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::RegexAllLangs("NEEDLE".to_string()),
+    };
+
+    let report = enriched_search("NEEDLE", &file, Language::Rust, options).unwrap();
+
+    assert!(report.results.is_empty(), "{report:?}");
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|w| w.ends_with("bin.log: binary file")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// visible-warning-v1 (TRDD-AFBD76TV): a scrollback file over 8 MiB with an ESC byte is still searched
+/// as raw text, and says so in a warning. It is not counted as skipped.
+#[test]
+fn oversize_scrollback_file_warns_in_regex_and_ranked_search_and_is_not_skipped() {
+    let dir = TempDir::new().unwrap();
+    let line: &[u8] = b"\x1b[31mNEE\x1b[1mDLE\x1b[0m line\n";
+    let big = line.repeat(8 * 1024 * 1024 / line.len() + 1);
+    fs::write(dir.path().join("big.log"), big).unwrap();
+    let note =
+        "big.log: over 8 MiB, matched as raw text (words split by escape codes can be missed)";
+
+    let regex = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::RegexAllLangs("line".to_string()),
+    };
+    let report = enriched_search("line", dir.path(), Language::Rust, regex).unwrap();
+    assert!(!report.results.is_empty(), "{report:?}");
+    assert!(
+        report.warnings.iter().any(|w| w.ends_with(note)),
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(report.files_skipped, 0, "{report:?}");
+
+    let ranked = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::Bm25AllText,
+    };
+    let report = enriched_search("line", dir.path(), Language::Rust, ranked).unwrap();
+    assert!(
+        report.warnings.iter().any(|w| w.ends_with(note)),
+        "{:?}",
+        report.warnings
+    );
+    assert_eq!(report.files_skipped, 0, "{report:?}");
+}
+
+/// nul-capture-v1 (TRDD-AFBD76TV): a capture of the given NUL count, then an escape-coded NEEDLE, then
+/// plain lines up to `filler_len` bytes.
+fn nul_capture_bytes(nuls: usize, filler_len: usize) -> Vec<u8> {
+    let mut bytes = vec![0u8; nuls];
+    bytes.extend_from_slice(b"\x1b[31mNEE\x1b[1mDLE\x1b[0m\n");
+    while bytes.len() < filler_len {
+        bytes.extend_from_slice(b"abcdefghij\n");
+    }
+    bytes
+}
+
+/// nul-capture-v1: up to 8 NUL bytes are always allowed; past 8, the NUL bytes of the first 8 KiB must
+/// stay under 1% of the bytes read there. The edges: 8 and 9 NULs in a short capture, and 81 and 82
+/// NULs in a 9000-byte capture (81 * 100 < 8192, 82 * 100 >= 8192).
+#[test]
+fn nul_tolerance_edges_are_eight_nuls_then_one_percent_of_the_window() {
+    let dir = TempDir::new().unwrap();
+    let file = dir.path().join("edge.log");
+    let matches_in = |bytes: Vec<u8>| {
+        fs::write(&file, &bytes).unwrap();
+        search_with_mode("NEEDLE", &file, None, 0, 100, 100, None, AnsiMode::Visible)
+            .unwrap()
+            .len()
+    };
+
+    assert_eq!(matches_in(nul_capture_bytes(8, 0)), 1);
+    assert_eq!(matches_in(nul_capture_bytes(9, 0)), 0);
+    assert_eq!(matches_in(nul_capture_bytes(81, 9000)), 1);
+    assert_eq!(matches_in(nul_capture_bytes(82, 9000)), 0);
+}
+
+/// ansi-search-v1 (TRDD-AFBD76TV): `--ansi codes` skips a scrollback file over 8 MiB with the same
+/// `Skipped` warning the CLI prints, and the file counts as one skip.
+#[test]
+fn codes_mode_skips_oversize_scrollback_file_with_a_skipped_warning() {
+    let dir = TempDir::new().unwrap();
+    let line: &[u8] = b"\x1b[31mred\x1b[0m line\n";
+    let big = line.repeat(8 * 1024 * 1024 / line.len() + 1);
+    fs::write(dir.path().join("big.log"), big).unwrap();
+    let options = EnrichedSearchOptions {
+        top_k: 10,
+        include_callgraph: false,
+        search_mode: SearchMode::RegexAllLangs("red".to_string()),
+    };
+
+    let report = tldr_core::search::enriched::enriched_search_ansi(
+        "red",
+        dir.path(),
+        Language::Rust,
+        options,
+        AnsiMode::Codes,
+    )
+    .unwrap();
+
+    assert!(report.results.is_empty(), "{report:?}");
+    assert_eq!(report.files_skipped, 1, "{report:?}");
+    assert!(
+        report.warnings.iter().any(|w| {
+            w.starts_with("Skipped ")
+                && w.ends_with("big.log: too large for --ansi codes (over 8 MiB)")
+        }),
+        "{:?}",
+        report.warnings
+    );
+}
+
+/// visible-warning-v1: a raw-match note is listed but is not a skip, so a count that leaves it out is
+/// right. A file that cannot be read is skipped and gets no note, even when it is over the cap.
+#[test]
+fn raw_match_note_is_listed_but_a_skipped_file_gets_no_note() {
+    let dir = TempDir::new().unwrap();
+    let line: &[u8] = b"\x1b[31mNEE\x1b[1mDLE\x1b[0m line\n";
+    let big = line.repeat(8 * 1024 * 1024 / line.len() + 1);
+    fs::write(dir.path().join("big.log"), &big).unwrap();
+    let mut bad = big;
+    bad.push(0xff);
+    fs::write(dir.path().join("bad.log"), bad).unwrap();
+
+    let (_matches, warnings) = tldr_core::search::text::search_with_skips(
+        "line",
+        dir.path(),
+        Some(&extensions(".log")),
+        0,
+        100,
+        100,
+        None,
+    )
+    .unwrap();
+
+    let notes: Vec<&String> = warnings
+        .iter()
+        .filter(|w| tldr_core::search::text::is_raw_match_note(w))
+        .collect();
+    assert_eq!(notes.len(), 1, "{warnings:?}");
+    assert!(
+        notes[0].ends_with(
+            "big.log: over 8 MiB, matched as raw text (words split by escape codes can be missed)"
+        ),
+        "{warnings:?}"
+    );
+    assert!(
+        warnings
+            .iter()
+            .any(|w| w.starts_with("Skipped ") && w.ends_with("bad.log: not valid UTF-8")),
+        "{warnings:?}"
+    );
+    let skipped = warnings
+        .iter()
+        .filter(|w| !tldr_core::search::text::is_raw_match_note(w))
+        .count();
+    assert_eq!(skipped, 1, "{warnings:?}");
+}
