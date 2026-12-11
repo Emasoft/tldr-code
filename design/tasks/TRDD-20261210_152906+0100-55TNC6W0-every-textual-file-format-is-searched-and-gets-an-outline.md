@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T09:27:51+0100
+updated: 2026-12-11T09:33:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -85,3 +85,4 @@ OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed
 2026-12-11 probed (debug build, structure): .def .fd .clo reach the TeX scanner and JSON lists provides and macro entries, but '-f text' shows none of them (open bug). .sty and .cls resolve to Latex and give 0 definitions for ProvidesPackage, newcommand and def (open). .reg keeps the section but drops a quoted key; .npmrc drops a scoped key (open). CHANGELOG and SKILL.md already describe the new scanners, so that earlier requirement is closed. Clippy on tldr-core after 95730a40: exit 0.
 2026-12-11 SKILL.md (structure entry) describes the outline scanners and, since ca9ebe81, the open-quote limit, so that note is done. Probed in JSON: .fd .clo list provides and macro entries; .cls gives 0 definitions; a .desktop locale key such as Name[de] is dropped (open); a .json5 file with unquoted keys gives 0 definitions (open).
 2026-12-11 text-output fix in progress, not committed: main-agent decisions sent to the worker: show the new outline kinds, plus function, class and method (method is precautionary), in '-f text' only for plain-text files that are not SQL. Still open: '-f text' shows no plain-text 'heading' rows (not added, heading text can carry comment lines with secrets, see XBNG9QF5); a folder run produces no outline for these formats (the scanners run only for a single file). Owed with the output.rs commit: drop the 'does not show the TeX macro rows' clause in SKILL.md, add a CHANGELOG entry, run '-f text' on a Rust file.
+2026-12-11 run on the rebuilt binary: '-f text' of a .sql file prints no rows although JSON lists table and type rows (open, third gap beside headings and folder runs; the list is not final while the kind-coverage check runs). A Rust sample prints no Elements rows; a .def probe prints provides and macro rows. Also owed before the output.rs commit: rerun test, clippy and fmt (output.rs changed after the last passing run), run extensionless_targets_v1, rewrite the worker report, which still says there is no file-type gate.
