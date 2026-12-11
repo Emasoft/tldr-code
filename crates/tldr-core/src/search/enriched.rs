@@ -845,7 +845,7 @@ pub fn enriched_search_with_index(
 /// final cards. Each hit goes to the INNERMOST card of its file whose line range
 /// contains it (a hit inside a nested function belongs to the nested card, not
 /// the outer one); hits inside no card are dropped (the card, not the hit, is
-/// what top-k selected). Per card: ascending by line, one entry per line,
+/// what top-k selected). Per card: ascending by line, one entry per line (per hit in codes mode),
 /// capped at `MAX_MATCH_LINES_PER_CARD`, with the number of distinct matching lines (of controls in codes mode)
 /// the card received in `match_count` (the pre-cap count, not a total over the
 /// tree: only hits the collector gathered, up to its cap, are counted).
