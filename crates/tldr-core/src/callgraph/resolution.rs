@@ -427,8 +427,13 @@ pub(crate) enum CallerIndex {
     Linear,
 }
 
-/// The table is not built above this many painted lines (sum of all function spans) or this
-/// many table entries (the largest `end_line` + 1).
+/// The table is not built above this many table entries (the largest `end_line` + 1). 5 million
+/// entries is 20 MB per file at 4 bytes each; a file past that runs the linear scan
+/// (TRDD-YH1U942P).
+const CALLER_INDEX_MAX_LINES: u64 = 5_000_000;
+/// The table is not built above this many painted lines (sum of all function spans, nested
+/// spans counted again): the build writes each of them once, so this bounds the build time, not
+/// the memory. Kept at the earlier 50 million so nested bundles still get the index.
 const CALLER_INDEX_MAX_PAINTED_LINES: u64 = 50_000_000;
 
 impl CallerIndex {
@@ -448,9 +453,7 @@ impl CallerIndex {
             .unwrap_or(0);
         // The table length follows the largest `end_line`, which the span sum does not bound
         // (one short function at a huge line number), so it has its own limit.
-        if painted > CALLER_INDEX_MAX_PAINTED_LINES
-            || table_len as u64 > CALLER_INDEX_MAX_PAINTED_LINES
-        {
+        if painted > CALLER_INDEX_MAX_PAINTED_LINES || table_len as u64 > CALLER_INDEX_MAX_LINES {
             return Self::Linear;
         }
         let mut order: Vec<usize> = (0..funcs.len())
@@ -1948,12 +1951,25 @@ mod tests {
 
     #[test]
     fn caller_index_over_threshold_is_linear() {
-        // One function whose painted lines alone exceed the threshold: no table is built.
-        let funcs = vec![caller_test_func("huge", 1, 50_000_001, None)];
-        assert!(matches!(CallerIndex::new(&funcs), CallerIndex::Linear));
+        // Eleven nested functions of 4_999_999 lines paint 55 million lines, over the painted
+        // limit, while the table length (5_000_000) is within its own: no table is built.
+        let nested = |n: usize| -> Vec<FuncDef> {
+            (0..n)
+                .map(|i| caller_test_func(&format!("f{i}"), 1, 4_999_999, None))
+                .collect()
+        };
+        assert!(matches!(CallerIndex::new(&nested(11)), CallerIndex::Linear));
+        // Two of them paint 10 million lines: still indexed (nested spans do not disable it).
+        assert!(matches!(
+            CallerIndex::new(&nested(2)),
+            CallerIndex::ByLine(_)
+        ));
+        // A table one entry past the table limit is not built either.
+        let wide = vec![caller_test_func("wide", 1, 5_000_000, None)];
+        assert!(matches!(CallerIndex::new(&wide), CallerIndex::Linear));
         // A short function at a huge line number paints one line, so only the table length
         // limit stops the allocation.
-        let far = vec![caller_test_func("far", 60_000_000, 60_000_000, None)];
+        let far = vec![caller_test_func("far", 6_000_000, 6_000_000, None)];
         assert!(matches!(CallerIndex::new(&far), CallerIndex::Linear));
     }
 
