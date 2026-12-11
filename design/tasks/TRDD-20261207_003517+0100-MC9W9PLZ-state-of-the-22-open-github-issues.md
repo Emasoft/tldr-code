@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-10T11:02:26+0100
+updated: 2026-12-11T10:45:46+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -35,6 +35,7 @@ Closing an issue needs the owner. Fixed on main, not released: 15 to 22, 24 to 2
 Reruns on the HEAD debug build (target/debug/tldr, mtime 09:40, newer than the last crates/ commit 43983b54), one run each at load 35-44, synthetic fixtures, no timing claims. Reports: reports/mc9w9plz-issue-rerun/20261209_095056+0100-issues-15-22.md and 20261209_094614+0100-issues-24-35.md. Symptom gone: 15 16 17 18 19 20 22 24 25 26 27 28 31 32 (24 and 31 share one run). Issue 17 is graded on the hint text only; the NAME DIR form is still not accepted. Issue 22: the large-tree slowness part is untested. NOT shown: 21 (needs a 37,700-file git root, not built) and 35 (the parent-root search timed out at 120 s, so the missed hit was neither seen nor fixed): the earlier claim here that 35 is fixed on main is unverified. Not rerun: 23, 29, 30, 33, 34, 5. Verified by the main agent: issues 28, 31 and 17 bodies match the reproducers used. No issue was closed or commented.
 Issue 35 follow-up 2026-12-09 10:33 (load 48.6/60.9/61.1): search --regex tldr_daemon crates/tldr-cli --lang rust -k 1000 -f text --no-callgraph on target/debug/tldr, parent root, exit 0, 1 result in 388 files: fn main at src/bin/tldr_daemon.rs:4-6. So the missed hit is NOT reproduced when the call graph is off. The earlier 120 s timeout was the default run with the call graph, i.e. the slowness of issues 29, 30 and 33, not a miss. Issue 35 symptom (hit missing under the parent root) is not seen on this build, one run. Also: id -u is 501 (the count-assertion tests on 8C9BR81A run as non-root).
 Contrast found 2026-12-09 10:55: search --regex duty on one explicit file with the unusual extension .trace (reports_dev/s1c/gov-loaded.trace, --lang text) returns 0 results from 0 files with the PATH tldr (~/.cargo/bin/tldr, the old Sep 24 build) and 1 result from 1 file with target/debug/tldr (HEAD). INFERRED, not shown: this looks like the issue 25 symptom (0 files searched) on the old binary; a synthetic .trace file and a .txt file both searched fine on HEAD, and the PATH binary was NOT run on that synthetic file, so a cause tied to that one file is not ruled out. One real file, one run per binary. It also means every search I ran with the bare tldr command in this session used the OLD binary; the reinstall of the PATH binary stays the owner's call.
+Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom gone (folder and named extensionless bash script both found). Issue 37: symptom gone for the named dotfile, with and without --lang text; a folder search still skips hidden files without a warning (tracked on TRDD-55TNC6W0). Issue 35: with the call graph the parent-root search of crates/tldr-cli (390 .rs files, 13 MB) exceeded a 400 s timeout; with --no-callgraph it found the hit in 3.6 s wall at 1-min load about 270. That slowness is issues 29, 30, 33 and the newer 38, tracked on TRDD-YH1U942P. Nothing was posted or closed on GitHub.
 
 ## Issue 36
 
