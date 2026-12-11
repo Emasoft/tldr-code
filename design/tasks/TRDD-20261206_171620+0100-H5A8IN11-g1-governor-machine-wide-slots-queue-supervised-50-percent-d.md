@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T13:21:11+0100
+updated: 2026-12-11T15:11:46+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -109,3 +109,5 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 2026-12-11 read of admission.rs admit_heavy and admit_light and gate.rs acquire_light: with no job held one heavy job is admitted whatever the load, further heavy jobs need spare capacity; light jobs never look at the load, only at the reserved light slots. So under saturation concurrent folder searches queue and can end in exit 75, and light jobs are not refused for load. CORRECTED the same day: only the body command takes the light lane (main.rs governor_lane, about line 807); structure, extract and search of one file are heavy jobs and can be refused for load, which matches the refused one-line .tsv structure call. The plan wanted single-file commands up to 2 MB in the light lane; that is not implemented. For the owner before any reinstall.
 2026-12-11 quiet gate has not fired while the 1-min load average stayed near 200 or higher: governor status showed external load 4.47 cores (under the gate limit of 5) while the 1-min load average was about 190; the gate also needs load average under 7. That 4.47 was one reading; others the same day showed 12 to 14 cores, over the limit, and the brief scores a run at load above 40 as not conclusive. So dropping the load-average condition would rarely fire it and could start runs that cannot be scored; not changed, no change proposed.
 2026-12-11 70cac261: structure, extract and search of one regular file up to 2 MiB take the light lane (report reports/H5A8IN11/20261211_130920+0100-light-lane.md; test 7 of 7 and clippy exit 0, rerun by the main agent after it replaced two panic calls in the test helper; the 3 light cases failed on the old code per the worker). Left as is: body is light at any size. Not shown: that this removes every busy refusal; the two light slots can still be full.
+- 2026-12-11, read from code, NOT run: light jobs count into T (admission.rs:78-83) and a heavy job skips the load rule only when T = 0 (admission.rs:123; acquire_heavy in gate.rs has no aging). Since 70cac261 more commands take light slots, so on a saturated host overlapping light jobs could keep a folder job waiting until exit 75. This is the light-lane T-count starvation check: test it before any reinstall.
+- 2026-12-11: NOT rerun after 70cac261: governor_kill_v1, governor_router_v1, governor_mcp_v1, daemon_never_computes_v1 (host load about 100 to 128). Run them before a push.
