@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T11:13:07+0100
+updated: 2026-12-11T13:21:11+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -108,3 +108,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 2026-12-11: a folder search was refused (busy, 1 jobs queued, exit 75, TLDR_QUEUE_TIMEOUT=300) while our own debug search held a heavy slot. In a later probe a second folder search started during a running heavy job, got two slots and exited 0 after 35 s; the governor showed free_cores 0 before it and 10 during it, so that run says nothing about a machine that stays saturated. The 35 s for a two-file search is unexplained (no trace on that call).
 2026-12-11 read of admission.rs admit_heavy and admit_light and gate.rs acquire_light: with no job held one heavy job is admitted whatever the load, further heavy jobs need spare capacity; light jobs never look at the load, only at the reserved light slots. So under saturation concurrent folder searches queue and can end in exit 75, and light jobs are not refused for load. CORRECTED the same day: only the body command takes the light lane (main.rs governor_lane, about line 807); structure, extract and search of one file are heavy jobs and can be refused for load, which matches the refused one-line .tsv structure call. The plan wanted single-file commands up to 2 MB in the light lane; that is not implemented. For the owner before any reinstall.
 2026-12-11 quiet gate has not fired while the 1-min load average stayed near 200 or higher: governor status showed external load 4.47 cores (under the gate limit of 5) while the 1-min load average was about 190; the gate also needs load average under 7. That 4.47 was one reading; others the same day showed 12 to 14 cores, over the limit, and the brief scores a run at load above 40 as not conclusive. So dropping the load-average condition would rarely fire it and could start runs that cannot be scored; not changed, no change proposed.
+2026-12-11 70cac261: structure, extract and search of one regular file up to 2 MiB take the light lane (report reports/H5A8IN11/20261211_130920+0100-light-lane.md; test 7 of 7 and clippy exit 0, rerun by the main agent after it replaced two panic calls in the test helper; the 3 light cases failed on the old code per the worker). Left as is: body is light at any size. Not shown: that this removes every busy refusal; the two light slots can still be full.
