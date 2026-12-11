@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T09:46:22+0100
+updated: 2026-12-11T09:51:11+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T15:29:06+0100
-implementation-commits: [78260ea5, 56115958, c2a6c716, 95730a40, ca9ebe81, cce0e3f7]
+implementation-commits: [78260ea5, 56115958, c2a6c716, 95730a40, ca9ebe81, cce0e3f7, 6013f668]
 ---
 
 # Every textual file format is searched and gets an outline
@@ -88,3 +88,4 @@ OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed
 2026-12-11 run on the rebuilt binary: '-f text' of a .sql file prints no rows although JSON lists table and type rows (open, third gap beside headings and folder runs; the list is not final while the kind-coverage check runs). A Rust sample prints no Elements rows; a .def probe prints provides and macro rows. Also owed before the output.rs commit: rerun test, clippy and fmt (output.rs changed after the last passing run), run extensionless_targets_v1, rewrite the worker report, which still says there is no file-type gate.
 2026-12-11 kind-coverage check (reports/outline/20261211_092845+0100-kind-coverage.md): of the kinds the outline, plain-text and dotfile scanners emit, '-f text' does not print heading (plain text), env (.env files) or pattern (ignore files). By source, outside that check: .sql rows and .csv/.tsv record and cell rows do not print either; printing cells would print values (XBNG9QF5). 'method' in the new list is emitted by no outline scanner. The worker's test, clippy and fmt chain passed after its last output.rs edit.
 2026-12-11 run on the final build: '-f text' also prints no headings for Markdown files (JSON lists them), and prints no rows for .tsv, .sql, .env and ignore files. A folder run shows no outline for any native outline format, including those this fix adds. Elements, logs and OOXML extractors were not checked for text output.
+2026-12-11 text-output fix committed 6013f668; related test files pass; a Makefile run lists its targets. Minor, not done: output.rs repeats the sql/ddl test instead of calling sqlscan::is_sql_path.
