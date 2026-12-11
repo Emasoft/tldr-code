@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-06T17:16:21+0100
+updated: 2026-12-12T00:11:33+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -23,3 +23,14 @@ parent-trdd: 20BE6NQT
 ## Approval log
 
 - 2026-12-06T17:16:21+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Design slice 1
+
+Source: M1 section of the plan in TRDD-20BE6NQT. Owner caps: all tldr processes together use at most 15 percent of physical RAM (about 9.6 GB on this 64 GB host); jobs queue while the budget is used; a job that cannot fit exits non-zero with an explicit error, never a partial answer.
+SLICE 1 = RAM tokens and footprint watchdog only. No BM25 or call-graph rewrite in slice 1.
+1. Cap = TLDR_RAM_CAP, default 15 percent of physical RAM (sysctl hw.memsize on macOS, MemTotal of /proc/meminfo on Linux), cut into 256 MB tokens, one flock file per token (ram-0..M-1.lock) in the governor dir, same crash-safe pattern as the CPU slots: the kernel drops a token when its holder dies.
+2. A job reserves max(1, ceil(estimate / 256 MB)) tokens together with its CPU slots, under the same turnstile, so the reservation is atomic. Estimate = input bytes times a per-command factor (a constant with its reason written next to it); unknown input size = 1 token.
+3. The supervisor (front process, already polling the child) reads the child footprint every 100 ms: proc_pid_rusage ri_phys_footprint on macOS, resident pages of /proc/PID/statm on Linux. Footprint above the reservation: try to take more tokens at once; none free within 5 s: SIGKILL the job group, drop the buffered stdout (the supervisor already prints it only on success), write 'tldr: memory budget exceeded (used X, reserved Y, cap Z)' to stderr with write(2) and exit 76.
+4. governor status lists tokens held and free. Docs: exit code 76 and TLDR_RAM_CAP in docs/governor.md, SKILL.md, CHANGELOG and --help.
+5. Tests, each must fail on the current binary: TLDR_RAM_CAP=64M with an over-budget job exits 76 and stdout is empty; two jobs whose reservations do not fit together run one after the other (trace overlap 1); a killed holder frees its tokens; governor status JSON lists tokens.
+Open before code: the per-command factors (measure peak RSS per command on a 30k-file tree with /usr/bin/time -l); whether a running job may take extra tokens while others queue (starvation of queued jobs). SLICE 2 later: bounded BM25 postings (u32 doc id, u16 tf, no per-document content), chunked call-graph build, ParserPool cap, each measured before and after with output byte-identical.
