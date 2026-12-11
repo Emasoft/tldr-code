@@ -303,6 +303,16 @@ struct ScanCache {
     /// Start offsets of every identifier token, by token text; built on the second
     /// [`rfind_token`] request.
     tokens: Option<std::collections::HashMap<String, Vec<usize>>>,
+    /// suffix (`": "`, `" = new "`) -> identifier run ending right before each occurrence ->
+    /// offset where the suffix starts; built on first use by [`rfind_typed`] (TRDD-YH1U942P).
+    suffix_index:
+        std::collections::HashMap<&'static str, std::collections::HashMap<String, Vec<usize>>>,
+    /// `var` + suffix -> ascending start offsets of the occurrences whose name is not glued to
+    /// an identifier byte on its left. Kept apart from `needles` (TRDD-YH1U942P).
+    typed_needles: std::collections::HashMap<String, Vec<usize>>,
+    /// Enclosing TypeScript class of each line (index = line - 1), built on first use
+    /// (TRDD-YH1U942P).
+    ts_classes: Option<Vec<Option<String>>>,
 }
 
 thread_local! {
@@ -323,6 +333,9 @@ impl ScanScope {
                 needles: std::collections::HashMap::new(),
                 token_requests: 0,
                 tokens: None,
+                suffix_index: std::collections::HashMap::new(),
+                typed_needles: std::collections::HashMap::new(),
+                ts_classes: None,
             });
         });
         ScanScope(())
@@ -400,7 +413,9 @@ fn lines_before_containing<'a>(
     call_line: u32,
     needle: &'a str,
 ) -> impl Iterator<Item = &'a str> + 'a {
-    lines_before(source, call_line, needle, false)
+    lines_before(source, call_line, move |head_len| {
+        rfind_needle(source, head_len, needle)
+    })
 }
 
 /// [`lines_before_containing`] for a caller that only looks at lines where `var_name`
@@ -413,17 +428,23 @@ fn lines_before_with_token<'a>(
     call_line: u32,
     var_name: &'a str,
 ) -> impl Iterator<Item = &'a str> + 'a {
-    lines_before(source, call_line, var_name, is_identifier(var_name))
+    let whole_token = is_identifier(var_name);
+    lines_before(source, call_line, move |head_len| {
+        if whole_token {
+            rfind_token(source, head_len, var_name)
+        } else {
+            rfind_needle(source, head_len, var_name)
+        }
+    })
 }
 
-/// Shared walk of [`lines_before_containing`] and [`lines_before_with_token`]:
-/// `whole_token` makes `needle` match only where it is a whole identifier token
-/// (`needle` must then be a plain identifier).
+/// Shared walk of [`lines_before_containing`], [`lines_before_with_token`] and
+/// [`lines_before_typed`]: `find(len)` returns the start of the last match of the needle
+/// inside `source[..len]`; the walk yields the line holding it, then goes up from there.
 fn lines_before<'a>(
     source: &'a str,
     call_line: u32,
-    needle: &'a str,
-    whole_token: bool,
+    mut find: impl FnMut(usize) -> Option<usize> + 'a,
 ) -> impl Iterator<Item = &'a str> + 'a {
     let mut head = call_line
         .checked_sub(1)
@@ -434,12 +455,7 @@ fn lines_before<'a>(
         });
     std::iter::from_fn(move || {
         let text = head?;
-        let found = if whole_token {
-            rfind_token(source, text.len(), needle)
-        } else {
-            rfind_needle(source, text.len(), needle)
-        };
-        let Some(hit) = found else {
+        let Some(hit) = find(text.len()) else {
             head = None;
             return None;
         };
@@ -453,6 +469,109 @@ fn lines_before<'a>(
         } else {
             line
         })
+    })
+}
+
+/// Last run of identifier bytes at the end of `var` (`b` in `a.b`, `$b` in `$b`); empty when
+/// `var` ends in another byte such as `)` or `.` (TRDD-YH1U942P).
+fn identifier_tail(var: &str) -> &str {
+    let start = var
+        .bytes()
+        .rposition(|b| !is_ident_byte(b))
+        .map_or(0, |at| at + 1);
+    &var[start..]
+}
+
+/// Every place `suffix` occurs in `source`, overlapping occurrences included (`" = new "`
+/// overlaps itself on its space), keyed by the identifier run that ends right before it;
+/// empty runs are not kept. Value = offset where the suffix starts. Built once per file
+/// (TRDD-YH1U942P).
+fn build_suffix_index(source: &str, suffix: &str) -> std::collections::HashMap<String, Vec<usize>> {
+    let bytes = source.as_bytes();
+    let mut index: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for end in 0..bytes.len() {
+        if !bytes[end..].starts_with(suffix.as_bytes()) {
+            continue;
+        }
+        let mut run = end;
+        while run > 0 && is_ident_byte(bytes[run - 1]) {
+            run -= 1;
+        }
+        if run < end {
+            index
+                .entry(source[run..end].to_string())
+                .or_default()
+                .push(end);
+        }
+    }
+    index
+}
+
+/// Ascending start offsets of `var` where it is directly followed by the suffix whose index
+/// is `index`, and not glued to an identifier byte on its left (the `is_boundary` test of the
+/// callers). `tail` is the identifier run at the end of `var` (TRDD-YH1U942P).
+fn typed_starts(
+    source: &str,
+    var: &str,
+    tail: &str,
+    index: &std::collections::HashMap<String, Vec<usize>>,
+) -> Vec<usize> {
+    let bytes = source.as_bytes();
+    let Some(ends) = index.get(tail) else {
+        return Vec::new();
+    };
+    ends.iter()
+        .filter_map(|&end| {
+            let start = end.checked_sub(var.len())?;
+            let left_clear = start == 0 || !is_ident_byte(bytes[start - 1]);
+            (left_clear && bytes.get(start..end) == Some(var.as_bytes())).then_some(start)
+        })
+        .collect()
+}
+
+/// [`rfind_needle`] for `needle` = `var` + `suffix`, where `var` is a name a typed caller looks
+/// for (TRDD-YH1U942P). Inside a [`ScanScope`] for this source the starts come from the
+/// per-file suffix index, so the name is not searched for on every line; a name whose tail
+/// is empty, or a needle with a newline, takes the plain search.
+fn rfind_typed(source: &str, head_len: usize, needle: &str, suffix: &'static str) -> Option<usize> {
+    let scoped = SCAN_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        let cache = guard.as_mut()?;
+        if cache.ptr != source.as_ptr() as usize || cache.len != source.len() {
+            return None;
+        }
+        let var = &needle[..needle.len() - suffix.len()];
+        let tail = identifier_tail(var);
+        if tail.is_empty() || needle.contains('\n') {
+            return None;
+        }
+        if !cache.typed_needles.contains_key(needle) {
+            let index = cache
+                .suffix_index
+                .entry(suffix)
+                .or_insert_with(|| build_suffix_index(source, suffix));
+            let starts = typed_starts(source, var, tail, index);
+            cache.typed_needles.insert(needle.to_string(), starts);
+        }
+        let starts = &cache.typed_needles[needle];
+        let fit = starts.partition_point(|at| at + needle.len() <= head_len);
+        Some(fit.checked_sub(1).map(|last| starts[last]))
+    });
+    scoped.unwrap_or_else(|| rfind_needle(source, head_len, needle))
+}
+
+/// [`lines_before_containing`] for a `var_name` followed by `suffix`, the lines where the
+/// needle occurs with the name not glued to an identifier byte on its left; the caller checks
+/// the line itself, so this only skips lines it would reject (TRDD-YH1U942P).
+fn lines_before_typed<'a>(
+    source: &'a str,
+    call_line: u32,
+    var_name: &str,
+    suffix: &'static str,
+) -> impl Iterator<Item = &'a str> + 'a {
+    let needle = format!("{var_name}{suffix}");
+    lines_before(source, call_line, move |head_len| {
+        rfind_typed(source, head_len, &needle, suffix)
     })
 }
 
@@ -533,7 +652,13 @@ fn find_type_annotation(source: &str, var_name: &str, call_line: u32) -> Option<
     } else {
         pattern.as_str()
     };
-    for line in lines_before(source, call_line, needle, whole_token) {
+    for line in lines_before(source, call_line, move |head_len| {
+        if whole_token {
+            rfind_token(source, head_len, needle)
+        } else {
+            rfind_needle(source, head_len, needle)
+        }
+    }) {
         // Pattern: `var_name: Type = ` or `var_name: Type`
         if let Some(idx) = line.find(&pattern) {
             // why: a plain substring match also matches "userid: " when var_name is
@@ -715,6 +840,53 @@ pub fn resolve_typescript_receiver_type(
 
 /// Find the TypeScript class containing a given line
 fn find_typescript_enclosing_class(source: &str, line: u32) -> Option<String> {
+    SCAN_CACHE.with(|cell| {
+        let mut guard = cell.borrow_mut();
+        if let Some(cache) = guard.as_mut() {
+            if cache.ptr == source.as_ptr() as usize && cache.len == source.len() {
+                let table = cache
+                    .ts_classes
+                    .get_or_insert_with(|| typescript_enclosing_class_table(source));
+                return line
+                    .checked_sub(1)
+                    .and_then(|index| table.get(index as usize))
+                    .cloned()
+                    .flatten();
+            }
+        }
+        typescript_enclosing_class_walk(source, line)
+    })
+}
+
+/// The value [`typescript_enclosing_class_walk`] gives for every line of `source` (index =
+/// line - 1), from one pass with the same brace logic (TRDD-YH1U942P).
+fn typescript_enclosing_class_table(source: &str) -> Vec<Option<String>> {
+    let mut table = Vec::new();
+    let mut current_class: Option<String> = None;
+    let mut brace_depth = 0;
+    let mut class_start_brace_depth = 0;
+    for line_content in source.lines() {
+        brace_depth += line_content.matches('{').count() as i32;
+        brace_depth -= line_content.matches('}').count() as i32;
+        if let Some(class_name) = extract_typescript_class_name(line_content.trim()) {
+            class_start_brace_depth = brace_depth;
+            current_class = Some(class_name);
+        }
+        table.push(match &current_class {
+            Some(class_name) if brace_depth >= class_start_brace_depth => Some(class_name.clone()),
+            _ => None,
+        });
+        if brace_depth < class_start_brace_depth && current_class.is_some() {
+            current_class = None;
+        }
+    }
+    table
+}
+
+/// The walk over the lines of `source` that [`find_typescript_enclosing_class`] uses outside a
+/// [`ScanScope`]; kept as the oracle that [`typescript_enclosing_class_table`] is tested
+/// against (TRDD-YH1U942P).
+fn typescript_enclosing_class_walk(source: &str, line: u32) -> Option<String> {
     let mut current_class: Option<(String, u32)> = None;
     let mut brace_depth = 0;
     let mut class_start_brace_depth = 0;
@@ -776,7 +948,7 @@ fn extract_typescript_class_name(line: &str) -> Option<String> {
 /// Find type annotation for TypeScript variable
 fn find_typescript_annotation(source: &str, var_name: &str, call_line: u32) -> Option<String> {
     // Search backwards from call_line
-    for line in lines_before_containing(source, call_line, &format!("{var_name}: ")) {
+    for line in lines_before_typed(source, call_line, var_name, ": ") {
         // Patterns: `const/let/var name: Type` or `name: Type` (in params/destructuring)
         for prefix in &["const ", "let ", "var ", ""] {
             let pattern = format!("{}{}: ", prefix, var_name);
@@ -825,7 +997,7 @@ fn extract_typescript_type(s: &str) -> Option<String> {
 /// Find constructor call for TypeScript variable
 fn find_typescript_constructor(source: &str, var_name: &str, call_line: u32) -> Option<String> {
     // Search backwards from call_line
-    for line in lines_before_containing(source, call_line, &format!("{var_name} = new ")) {
+    for line in lines_before_typed(source, call_line, var_name, " = new ") {
         // Patterns: `const/let/var name = new Type(...)` or `name = new Type(...)`
         for prefix in &["const ", "let ", "var ", ""] {
             let pattern = format!("{}{} = new ", prefix, var_name);
@@ -1863,6 +2035,64 @@ mod tests {
             find_generic_typed_declaration(source, "x", 6),
             Some("Foo".to_string())
         );
+    }
+
+    // TRDD-YH1U942P: the identifier-bounded typed lookup must answer exactly as the plain scan.
+    #[test]
+    fn typed_needle_lookup_equals_plain_scan() {
+        let source = "let q = 1;\r\nfunction g() {\r\n  a.b: T;\r\n}\r\nxb: T = 0;\nb: T = 1;\nconst b = new C();\nthis.b = new D();\nxb = new E();\n$b: F;\nf(): G;\nb = new H();\nx = new = new C();\nconst b: K = new L()";
+        let lines = source.lines().count() as u32;
+        for name in ["b", "a.b", "this.b", "$b", "xb", "f()", "new", "zz"] {
+            for call_line in 0..=lines + 2 {
+                let plain = (
+                    find_typescript_annotation(source, name, call_line),
+                    find_typescript_constructor(source, name, call_line),
+                );
+                let _scope = ScanScope::enter(source);
+                for _ in 0..2 {
+                    let scoped = (
+                        find_typescript_annotation(source, name, call_line),
+                        find_typescript_constructor(source, name, call_line),
+                    );
+                    assert_eq!(scoped, plain, "name {name:?}, call line {call_line}");
+                }
+            }
+        }
+        let _scope = ScanScope::enter(source);
+        let _ = find_typescript_annotation(source, "b", lines + 2);
+        let used = SCAN_CACHE.with(|cell| {
+            cell.borrow()
+                .as_ref()
+                .is_some_and(|cache| cache.typed_needles.contains_key("b: "))
+        });
+        assert!(used, "the typed index must be used inside a scope");
+    }
+
+    // TRDD-YH1U942P: the per-file class table must give the walk's answer on every line.
+    #[test]
+    fn enclosing_class_table_equals_walk() {
+        let sources = [
+            "export abstract class X<T> {\n  s = \"{\";\n  m() {\n  }\n}\nfunction f() {\n}\nclass Y extends Z {\n  class Inner {\n  }\n  n() {}\n}\nconst code = 1;\n",
+            "class A {\r\n  b() {}\r\n}\r\nclass B<T>{\r\n x\r\n}",
+            "let a = 1;\nfunction g() {}\n",
+        ];
+        for source in sources {
+            let lines = source.lines().count() as u32;
+            let _scope = ScanScope::enter(source);
+            for line in 0..=lines + 2 {
+                assert_eq!(
+                    find_typescript_enclosing_class(source, line),
+                    typescript_enclosing_class_walk(source, line),
+                    "line {line}"
+                );
+            }
+            let built = SCAN_CACHE.with(|cell| {
+                cell.borrow()
+                    .as_ref()
+                    .is_some_and(|cache| cache.ts_classes.is_some())
+            });
+            assert!(built, "the class table must be built inside a scope");
+        }
     }
 
     #[test]
