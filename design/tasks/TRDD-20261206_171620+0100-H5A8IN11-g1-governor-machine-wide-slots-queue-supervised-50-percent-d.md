@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-10T22:45:23+0100
+updated: 2026-12-11T09:46:25+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -104,3 +104,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - Cause of the busy refusals is NOT established, including the earlier guess that they waited behind the suite's own throttled job: lane and slot holders were never observed. structure_max_depth_v1 still fails in its default parallel mode on this loaded host.
 - Push blocker: structure_max_depth_v1 fails in its default parallel mode (busy, cause unknown); fix before any push.
 22:44, load average 131 on 14 cores, PATH tldr is the old ungoverned build: a 'search --regex' without --no-callgraph over crates/ had used 72 CPU-s in 9.7 min and was still running; another session's search of a different repository had been running 7.6 h (75 CPU-min). Cause not confirmed for these runs.
+2026-12-11 debug build: a one-line .tsv 'structure' call was refused twice with 'busy — 1 jobs queued, retry' (second time with TLDR_QUEUE_TIMEOUT=300) while the host load was high; a retry minutes later ran at once and 'governor status' showed no slots held. A small single-file call should not be refused; cause not investigated.
