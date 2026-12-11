@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T22:19:46+0100
+updated: 2026-12-11T22:45:33+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -118,3 +118,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - 2026-12-11 light-lane starvation test, RUN (reports_dev/starve/, release binary of the resolver commits, private governor dir, load 120): a folder job (structure of 420 python files) was admitted at once with no light load (queue wait 0.05 and 0.02 s) and with two loops of light body calls running (about 300 calls each during the job) it waited 0.58 and 0.02 s, exit 0 in all four; its duty dropped (0.32 to 0.13) because the light calls count as load. Starvation NOT reproduced for short light calls. Not tested: longer light jobs (structure or extract of a 2 MiB file) that would leave fewer gaps with T = 0. The gate run of 18:33 did not overlap my cargo runs (last at 18:07); the 3.9 external cores at its start came from other processes.
 - 2026-12-11 correction to the gate-contamination line above: no cargo run of mine was seen after 18:07 (from file times, not a process record); what held the 3.9 external cores at 18:33 was not identified.
 - 2026-12-11 (correction, supersedes 'came from other processes' in the previous line): the source of the 3.9 external cores at 18:33 was NOT identified.
+- 2026-12-11 STARVATION SEEN (starve2, partial, private governor dir, host load 257, 2 loops of light structure of a 416 KB TypeScript file, each call seconds long): the folder job B1 ran 0.77 s but took 30.5 s end to end, so it queued about 30 s; alone (A1, A2) it took 1.0 to 1.6 s. Unlike the first test (15 ms body calls) the light calls here leave few gaps with T = 0, and at that load the load rule denies. Read from code: admit_heavy skips the load rule only when held.total == 0, and light jobs count in held.total (admission.rs:123, gate.rs acquire_heavy). So since 70cac261 moved structure, extract and search of one file to the light lane, steady light traffic can hold a folder job to its 90 s queue timeout (exit 75). Remaining pairs of starve2 still running; proposed fix to settle with the advisor: progress rule on heavy == 0 instead of total == 0.
