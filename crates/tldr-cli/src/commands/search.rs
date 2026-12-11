@@ -53,9 +53,9 @@ pub struct SmartSearchArgs {
     pub path: PathBuf,
 
     /// Programming language. Restricts the search to files of this language.
-    /// Without it, `--regex` on a directory searches every supported language;
-    /// BM25 and `--hybrid` use the language auto-detected from the directory
-    /// (Python when none is detected). One language per run (not repeatable).
+    /// Without it, a directory search (BM25, `--regex` and `--hybrid`) takes every
+    /// non-binary file, selected by content (hidden files and folders are skipped).
+    /// One language per run (not repeatable).
     /// A single file named as the path is searched in every mode whatever its
     /// extension (a binary one is reported as skipped, with its reason); without
     /// `--lang` its language comes from its extension, else from its content (the
@@ -79,8 +79,8 @@ pub struct SmartSearchArgs {
 
     /// Use regex pattern matching instead of BM25 ranking.
     /// The query is interpreted as a regex pattern. Without `--lang`, a directory
-    /// is searched across EVERY supported language/format (code, Markdown, YAML,
-    /// JSON, ...), and the report lists them in `languages_searched`; with
+    /// search takes every non-binary file whatever its extension, and the report
+    /// lists the recognised languages in `languages_searched`; with
     /// `--lang`, only that language's files.
     #[arg(long, conflicts_with = "hybrid")]
     pub regex: bool,

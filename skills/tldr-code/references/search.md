@@ -21,8 +21,8 @@ pub struct SmartSearchArgs {
 ```
 
 **How it works:**
-1. **BM25 ranking**: tokenized relevance ranking over the files of ONE language
-   (`--lang`, else auto-detected from the directory, Python when none). A single
+1. **BM25 ranking**: tokenized relevance ranking over every non-binary file, or
+   over the files of one language with `--lang`. A single
    FILE named as the path is searched in every mode whatever its extension: its
    language is `--lang`, else its extension, else its shebang, else plain text. A
    binary or unreadable one is reported in `warnings` and `files_skipped`, exit 0
