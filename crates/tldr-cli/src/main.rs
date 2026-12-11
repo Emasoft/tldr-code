@@ -801,16 +801,35 @@ fn governor_status(_format: OutputFormat) -> Result<()> {
 }
 
 /// Governor lane of a command, `None` for the commands that run in-process: the long-lived
-/// daemon (phase 3) and `governor status`. Everything else is governed; `body` is the only
-/// light-lane command for now.
+/// daemon (phase 3) and `governor status`. `body` is always light. `structure`, `extract` and
+/// `search` are light when their path argument is one regular file of at most 2 MiB: such a
+/// read must not be refused as busy while a folder job holds the heavy lane. Everything else is
+/// heavy.
 #[cfg(unix)]
 fn governor_lane(cmd: &Command) -> Option<tldr_governor::slots::Lane> {
     use tldr_governor::slots::Lane;
     match cmd {
         Command::Daemon(_) | Command::Governor(_) => None,
         Command::Body(_) => Some(Lane::Light),
+        Command::Structure(args) if is_light_single_file(&args.path) => Some(Lane::Light),
+        Command::Extract(args) if is_light_single_file(&args.file) => Some(Lane::Light),
+        Command::SmartSearch(args) if is_light_single_file(&args.path) => Some(Lane::Light),
         _ => Some(Lane::Heavy),
     }
+}
+
+/// Largest regular file (bytes) that a single-file `structure`, `extract` or `search` may read
+/// on the light lane.
+#[cfg(unix)]
+const LIGHT_SINGLE_FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
+
+/// True when `path` is a regular file of at most `LIGHT_SINGLE_FILE_MAX_BYTES` bytes. Only the
+/// metadata is read, never the file. A folder, a FIFO, a missing path or a metadata error is not
+/// light, so the command takes the heavy lane as before.
+#[cfg(unix)]
+fn is_light_single_file(path: &std::path::Path) -> bool {
+    std::fs::metadata(path)
+        .is_ok_and(|meta| meta.is_file() && meta.len() <= LIGHT_SINGLE_FILE_MAX_BYTES)
 }
 
 fn run_command(cli: &Cli) -> Result<()> {
