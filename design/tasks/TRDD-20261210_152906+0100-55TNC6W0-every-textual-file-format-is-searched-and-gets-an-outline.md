@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T09:33:01+0100
+updated: 2026-12-11T09:42:31+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -86,3 +86,4 @@ OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed
 2026-12-11 SKILL.md (structure entry) describes the outline scanners and, since ca9ebe81, the open-quote limit, so that note is done. Probed in JSON: .fd .clo list provides and macro entries; .cls gives 0 definitions; a .desktop locale key such as Name[de] is dropped (open); a .json5 file with unquoted keys gives 0 definitions (open).
 2026-12-11 text-output fix in progress, not committed: main-agent decisions sent to the worker: show the new outline kinds, plus function, class and method (method is precautionary), in '-f text' only for plain-text files that are not SQL. Still open: '-f text' shows no plain-text 'heading' rows (not added, heading text can carry comment lines with secrets, see XBNG9QF5); a folder run produces no outline for these formats (the scanners run only for a single file). Owed with the output.rs commit: drop the 'does not show the TeX macro rows' clause in SKILL.md, add a CHANGELOG entry, run '-f text' on a Rust file.
 2026-12-11 run on the rebuilt binary: '-f text' of a .sql file prints no rows although JSON lists table and type rows (open, third gap beside headings and folder runs; the list is not final while the kind-coverage check runs). A Rust sample prints no Elements rows; a .def probe prints provides and macro rows. Also owed before the output.rs commit: rerun test, clippy and fmt (output.rs changed after the last passing run), run extensionless_targets_v1, rewrite the worker report, which still says there is no file-type gate.
+2026-12-11 kind-coverage check (reports/outline/20261211_092845+0100-kind-coverage.md): of the kinds the outline, plain-text and dotfile scanners emit, '-f text' does not print heading (plain text), env (.env files) or pattern (ignore files). By source, outside that check: .sql rows and .csv/.tsv record and cell rows do not print either; printing cells would print values (XBNG9QF5). 'method' in the new list is emitted by no outline scanner. The worker's test, clippy and fmt chain passed after its last output.rs edit.
