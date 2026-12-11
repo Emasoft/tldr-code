@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T15:43:21+0100
+updated: 2026-12-11T21:55:44+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -113,3 +113,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - 2026-12-11, read from code, NOT run: light jobs count into T (admission.rs:78-83) and a heavy job skips the load rule only when T = 0 (admission.rs:123; acquire_heavy in gate.rs has no aging). Since 70cac261 more commands take light slots, so on a saturated host overlapping light jobs could keep a folder job waiting until exit 75. This is the light-lane T-count starvation check: test it before any reinstall.
 - 2026-12-11: NOT rerun after 70cac261: governor_kill_v1, governor_router_v1, governor_mcp_v1, daemon_never_computes_v1 (host load about 100 to 128). Run them before a push.
 - 2026-12-11: the quiet-host gate still waiting tests the 1ff11507 binary, built before 70cac261, so its result will not cover the light-lane change.
+- 2026-12-11 18:33 the quiet-host gates FIRED (load 6.71) on the 1ff11507 binary and finished 18:38. Scores, report reports/H5A8IN11/20261211_215356+0100-quiet-gates-fired.md: gate 4 NOT CONCLUSIVE for a full lane (max 4 of 5 heavy; light body median 17.5 ms loaded against 14.6 unloaded, p95 19.3, max 36.7, 0 of 100 nonzero); gate 5 NOT CONCLUSIVE on its 300 s condition (script ends at t=214; no self-abort, max load 9.8, exit 75 in 1 of 328); CPU per thread PASS (max ratio 0.512 against 0.55, 30 of 30 exit 0). Not covered: 70cac261 light lane, resolver commits, the four suites listed above.
