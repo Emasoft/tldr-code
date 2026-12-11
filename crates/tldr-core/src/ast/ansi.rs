@@ -1,7 +1,9 @@
 //! Terminal-text parser: splits ANSI / ECMA-48 / xterm text into visible text and control sequences.
 //!
-//! Pure function: no I/O, never panics. The input is raw bytes, so 8-bit controls are seen as they
-//! are: a raw 0x80..=0x9F byte that is not part of a valid UTF-8 sequence is a C1 control.
+//! Pure function: no I/O, never panics. The input is raw bytes. ESC sequences and C1 characters
+//! encoded in UTF-8 (U+0080..=U+009F) are controls in both `parse` and `parse_c1`. A raw
+//! 0x80..=0x9F byte outside valid UTF-8 is plain text in `parse` (shown as U+FFFD) and an 8-bit
+//! C1 control only in `parse_c1`.
 //! Visible text is what a terminal would show: a lone CR moves the write position to the start of
 //! the line so that following characters overwrite, and a backspace moves it back one character.
 //! Every control is recorded in `controls` with its byte offset and byte length in the input.
@@ -19,7 +21,7 @@ const C1_APC: char = '\u{9f}';
 /// after the introducer.
 const STRING_SPAN_BYTES: usize = 4096;
 
-/// Result of [`parse`].
+/// Result of [`parse`] or [`parse_c1`]. A raw 0x80..=0x9F byte is a control only in `parse_c1`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnsiText {
     /// Visible text. Each visible line ends with `'\n'` where the input had a line end.
@@ -41,33 +43,58 @@ pub struct Control {
     pub offset: usize,
     /// Byte length of the control, introducer and terminator included.
     pub len: usize,
+    /// Kind of the control.
     pub kind: ControlKind,
     /// Searchable form: `CSI 31m`, `OSC 8;;https://...`, `DCS <payload>`, `C0 0x07`.
     pub decoded: String,
 }
 
+/// Kind of control sequence. Each C1 introducer below is a control when UTF-8 encoded
+/// (U+0080..=U+009F), and as a raw byte only in `parse_c1`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlKind {
+    /// Non-printing C0 control character (0x00..=0x1F, 0x7F), such as BEL, BS, CR or NUL.
     C0,
+    /// ESC sequence that is neither CSI nor a string control, such as `ESC ( B`.
     Esc,
+    /// Control Sequence Introducer: `ESC [`, or U+009B (raw byte 0x9B in `parse_c1` only).
     Csi,
+    /// Operating System Command: `ESC ]`, or U+009D (raw byte 0x9D in `parse_c1` only).
     Osc,
+    /// Device Control String: `ESC P`, or U+0090 (raw byte 0x90 in `parse_c1` only).
     Dcs,
+    /// Start of String: `ESC X`, or U+0098 (raw byte 0x98 in `parse_c1` only).
     Sos,
+    /// Privacy Message: `ESC ^`, or U+009E (raw byte 0x9E in `parse_c1` only).
     Pm,
+    /// Application Program Command: `ESC _`, or U+009F (raw byte 0x9F in `parse_c1` only).
     Apc,
 }
 
-/// True when the input contains an ESC or a C1 control: a raw 0x80..=0x9F byte outside valid
-/// UTF-8, or U+0080..=U+009F encoded as UTF-8. Stops at the first hit.
+/// True when the input contains an ESC or a UTF-8 encoded C1 control (U+0080..=U+009F). Raw
+/// 0x80..=0x9F bytes are data here, as in [`parse`]. Stops at the first hit.
 pub fn has_ansi(input: &[u8]) -> bool {
-    decode(input).any(|(_, c)| c == ESC || is_c1(c))
+    decode(input, false).any(|(_, c)| c == ESC || is_c1(c))
 }
 
-/// Splits `input` into visible text and control sequences.
+/// Splits `input` into visible text and control sequences. Raw 0x80..=0x9F bytes are text here
+/// (shown as U+FFFD, like any other byte outside valid UTF-8); use [`parse_c1`] to read them as
+/// 8-bit controls.
 pub fn parse(input: &[u8]) -> AnsiText {
+    parse_with(input, false)
+}
+
+/// Like [`parse`], but a raw 0x80..=0x9F byte outside valid UTF-8 is an 8-bit C1 control, the
+/// ECMA-48 8-bit form of ESC plus (byte - 0x40). Use it only for input known to carry 8-bit
+/// controls: in UTF-8 or Latin-1 style text such bytes are usually ordinary data.
+pub fn parse_c1(input: &[u8]) -> AnsiText {
+    parse_with(input, true)
+}
+
+/// Shared body of [`parse`] and [`parse_c1`]. `raw_c1` selects how raw 0x80..=0x9F bytes decode.
+fn parse_with(input: &[u8], raw_c1: bool) -> AnsiText {
     let mut parser = Parser {
-        units: decode(input).collect(),
+        units: decode(input, raw_c1).collect(),
         len: input.len(),
         pos: 0,
         line: 1,
@@ -85,15 +112,20 @@ pub fn parse(input: &[u8]) -> AnsiText {
 }
 
 /// Lazy decoder over raw bytes, yielding (byte offset, char) units. A valid UTF-8 sequence gives
-/// one char. A byte outside any valid sequence gives U+FFFD, except 0x80..=0x9F, which gives the
-/// C1 control with the same code point.
+/// one char. A byte outside any valid sequence gives U+FFFD, except that with `raw_c1` set,
+/// 0x80..=0x9F gives the C1 control with the same code point.
 struct Decoder<'a> {
     bytes: &'a [u8],
     i: usize,
+    raw_c1: bool,
 }
 
-fn decode(bytes: &[u8]) -> Decoder<'_> {
-    Decoder { bytes, i: 0 }
+fn decode(bytes: &[u8], raw_c1: bool) -> Decoder<'_> {
+    Decoder {
+        bytes,
+        i: 0,
+        raw_c1,
+    }
 }
 
 impl Iterator for Decoder<'_> {
@@ -113,7 +145,7 @@ impl Iterator for Decoder<'_> {
             _ => 0,
         };
         let multi = if width > 0 && i + width <= self.bytes.len() {
-            std::str::from_utf8(&self.bytes[i..i + width])
+            std::str::from_utf8(&self.bytes[i..i + width]) // ubs:ignore - i + width <= len is checked in the if above
                 .ok()
                 .and_then(|s| s.chars().next())
         } else {
@@ -124,7 +156,7 @@ impl Iterator for Decoder<'_> {
             return Some((i, c));
         }
         self.i += 1;
-        let c = if (0x80..=0x9f).contains(&b) {
+        let c = if self.raw_c1 && (0x80..=0x9f).contains(&b) {
             char::from(b)
         } else {
             '\u{FFFD}'
@@ -157,7 +189,7 @@ impl Parser {
     fn run(&mut self) {
         while self.pos < self.units.len() {
             let p = self.pos;
-            let c = self.units[p].1;
+            let c = self.units[p].1; // ubs:ignore - p < len is the while condition
             let off = self.byte_at(p);
             match c {
                 '\n' => {
@@ -192,7 +224,8 @@ impl Parser {
                 // A stray C1 control is the 8-bit form of ESC plus (char - 0x40) (ECMA-48 5.5).
                 c if is_c1(c) => {
                     let final_char = char::from((c as u32 - 0x40) as u8);
-                    self.record(ControlKind::Esc, p, p + 1, format!("ESC {final_char}"));
+                    let decoded = format!("ESC {final_char}"); // ubs:ignore - stored per control
+                    self.record(ControlKind::Esc, p, p + 1, decoded);
                 }
                 c => {
                     self.put(c, off);
@@ -225,7 +258,7 @@ impl Parser {
     /// Writes one visible char at the cursor, overwriting the char that is there.
     fn put(&mut self, c: char, off: usize) {
         if self.cursor < self.buf.len() {
-            self.buf[self.cursor] = (c, off);
+            self.buf[self.cursor] = (c, off); // ubs:ignore - cursor < len is checked in the if above
         } else {
             self.buf.push((c, off));
         }
@@ -237,7 +270,7 @@ impl Parser {
     }
 
     fn text(&self, from: usize, to: usize) -> String {
-        self.units[from..to].iter().map(|&(_, c)| c).collect()
+        self.units[from..to].iter().map(|&(_, c)| c).collect() // ubs:ignore - from and to are parser positions inside units
     }
 
     fn byte_at(&self, idx: usize) -> usize {
@@ -438,13 +471,28 @@ mod tests {
 
     #[test]
     fn raw_eight_bit_csi_byte_is_parsed() {
-        let parsed = parse(b"\x9b31mhi\n");
+        let parsed = parse_c1(b"\x9b31mhi\n");
         assert_eq!(parsed.visible, "hi\n");
         assert_eq!(parsed.controls.len(), 1);
         assert_eq!(parsed.controls[0].kind, ControlKind::Csi);
         assert_eq!(parsed.controls[0].decoded, "CSI 31m");
         assert_eq!(parsed.controls[0].offset, 0);
-        assert!(has_ansi(b"\x9b31m"));
+        assert!(!has_ansi(b"\x9b31m"));
+    }
+
+    #[test]
+    fn raw_c1_bytes_are_text_in_parse_and_controls_in_parse_c1() {
+        // ESC colour around a word; raw 0x9B 0x9E 0x9F sit at byte offsets 16, 17, 18.
+        let input = b"\x1b[31mNEEDLE\x1b[0m \x9b\x9e\x9f tail\n";
+        let plain = parse(input);
+        assert_eq!(plain.visible, "NEEDLE \u{FFFD}\u{FFFD}\u{FFFD} tail\n");
+        let colours: Vec<&str> = plain.controls.iter().map(|c| c.decoded.as_str()).collect();
+        assert_eq!(colours, ["CSI 31m", "CSI 0m"]);
+        let c1 = parse_c1(input);
+        assert!(c1
+            .controls
+            .iter()
+            .any(|c| c.offset == 16 && c.kind == ControlKind::Csi));
     }
 
     #[test]

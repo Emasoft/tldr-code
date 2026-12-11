@@ -26,6 +26,7 @@
 //! - `doclinks` - document link extraction: markdown/html/xml hyperlinks
 //!   as ImportInfo entries (doclinks-v1)
 
+pub mod ansi;
 pub mod count;
 pub mod csvscan;
 pub mod doclinks;
