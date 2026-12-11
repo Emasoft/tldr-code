@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T03:50:05+0100
+updated: 2026-12-11T04:54:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -54,3 +54,4 @@ CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with
 2026-12-11 ranked and hybrid search use visible text (search_ansi_v1 11 passed, search_all_text_v1 14 passed per log). Open: control-code and raw selector; raw ESC in structure preview of a named extensionless file with --lang; -f text shows the file's first line, not the matched line, for a file-level card; MCP and old daemon memo paths not run.
 2026-12-11 verified with the debug CLI: an ANSI capture holding one NUL byte gives 0 files (treated as binary); an 8480091-byte capture gives 0 results with no warning (over the 8 MiB limit, matched raw); -f text ranked card shows the first line of the preview window, not the matched line (enriched.rs:958). Both silent misses are open and must be fixed before this card closes. Memory of the parse in default ranked search is not measured.
 2026-12-11 correction: a NUL capture named directly is also skipped, with a 'Skipped ... binary file' notice; a folder search showed no notice. The -f text first-line limit was seen only for a log's file-level card, not for code cards. An old running daemon can still return a memoized raw report.
+2026-12-11 a1705bae: --ansi visible|codes|raw (codes and raw need --regex). Run with the debug CLI: link URL found in codes and raw, not visible; visible text not found in codes; oversize codes search prints a Skipped line. Open: NUL capture skipped; visible mode over 8 MiB matches raw with no warning; the oversize skip has no test.
