@@ -36,8 +36,10 @@ pub const STDOUT_GRACE: Duration = Duration::from_millis(200);
 /// supervisor sends SIGKILL.
 pub const TERM_GRACE: Duration = Duration::from_secs(1);
 /// How long `signal_group` waits for the child to become reapable after an EPERM before it
-/// reports the EPERM as an error.
-pub const EPERM_EXIT_WAIT: Duration = Duration::from_millis(500);
+/// reports the EPERM as an error. 5 s, not 500 ms (TRDD-H5A8IN11): a "supervise error" was seen
+/// on a host at load 250-550, and a 500 ms wait ending before the exiting child is reapable is
+/// the suspected cause, not yet shown by a run. Only a child that stays alive pays the full wait.
+pub const EPERM_EXIT_WAIT: Duration = Duration::from_secs(5);
 
 /// Poll granularity while waiting for the child or an interrupt.
 const POLL: Duration = Duration::from_millis(2);

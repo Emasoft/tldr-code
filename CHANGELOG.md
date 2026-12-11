@@ -32,14 +32,15 @@
   calls kept a folder job queued for 30 s or until exit 75. It now admits one heavy job when no
   heavy job is held, after the two ceilings. Cost: with only light jobs held, one heavy job runs
   at any load and the free-core check is skipped, so a saturated host takes one more heavy job.
-  Five paired runs on a loaded host: 2 of 5 folder runs ended in exit 75 before, 0 of 5 after
-  (light pressure was lower in the second set).
+  Five paired runs on a loaded host: 2 of 5 folder runs ended in exit 75 before, none of 5 after;
+  the second set had less light pressure (one light call per loop, against 4 to 23 before), so it
+  does not prove the gap is closed (folder job with light loops 1.4 to 5.0 s, alone 1.3 to 7.2 s).
 - **The call graph behind `search` is cheaper on large bundled files** (TRDD-YH1U942P). The
   type resolver searched the whole file once per variable name and once per `this.` call, and
   `resolve_caller_name` and the intra-file call lookup scanned every function of the file for
-  every call; each now uses an index built once per file. Output is byte-identical to the
-  build before these changes on the seven comparisons made: call graphs of TypeScript (a folder and an 11 MB
-  bundle), Python, Go and Rust, and the JSON and text of a search. On one TypeScript package
+  every call; each now uses an index built once per file. Output is byte-identical to the build
+  before these changes on the seven comparisons made: call graphs of TypeScript (a folder and an
+  11 MB bundle), Python, Go and Rust, and the JSON and text of a search. On one TypeScript package
   whose `dist/` holds two bundles, a default `search` took 21 instead of 78 CPU-seconds (one
   run each on a loaded host; one package only). The same package's own `src` folder took about
   7 percent less CPU in five paired runs, and a Rust folder the same CPU (six paired runs).
