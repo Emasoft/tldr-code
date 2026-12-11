@@ -380,12 +380,9 @@ impl Parser {
         if !matches!(final_char, 'K' | 'C' | 'G') || !params.bytes().all(|b| b.is_ascii_digit()) {
             return;
         }
-        let n = params
-            .bytes()
-            .fold(0usize, |n, b| {
-                n.saturating_mul(10).saturating_add(usize::from(b - b'0'))
-            })
-            .min(CSI_CURSOR_MAX);
+        let n = params.bytes().fold(0usize, |n, b| {
+            n.saturating_mul(10).saturating_add(usize::from(b - b'0'))
+        });
         match final_char {
             'K' => match n {
                 0 => self.buf.truncate(self.cursor),
@@ -406,7 +403,11 @@ impl Parser {
                 let cap = self.buf.len().saturating_add(CSI_CURSOR_MAX);
                 self.cursor = self.cursor.saturating_add(n.max(1)).min(cap);
             }
-            _ => self.cursor = n.max(1) - 1,
+            // G: same relative cap, so a column far along a long line is reached.
+            _ => {
+                let cap = self.buf.len().saturating_add(CSI_CURSOR_MAX);
+                self.cursor = (n.max(1) - 1).min(cap);
+            }
         }
     }
 
@@ -565,6 +566,15 @@ mod tests {
         let parsed = parse(&input);
         assert!(parsed.visible.ends_with("a b\n"));
         assert_eq!(parsed.visible.chars().count(), 5003);
+    }
+
+    #[test]
+    fn cursor_to_column_past_4096_on_a_long_line() {
+        let mut input = vec![b'a'; 5000];
+        input.extend_from_slice(b"\x1b[4500Gb\n");
+        let parsed = parse(&input);
+        assert_eq!(parsed.visible.chars().nth(4499), Some('b'));
+        assert_eq!(parsed.visible.chars().count(), 5001);
     }
 
     #[test]
