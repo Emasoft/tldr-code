@@ -113,6 +113,7 @@ impl Decision {
 /// Heavy admission for one new thread (the turnstile holder admits at most one per tick).
 ///
 /// * progress rule: with `T = 0` one heavy job is admitted whatever the load;
+/// * progress rule, light jobs: with no heavy job held (heavy = 0) one heavy job is admitted whatever the load, after the two ceilings;
 /// * hard ceiling: deny when `T + 1 > floor(ncpu / 2)`, whatever the load;
 /// * heavy share: deny when `heavy + 1` passes `heavy_ceiling` (the slot partition keeps
 ///   the light slots free);
@@ -128,6 +129,12 @@ pub fn admit_heavy(ncpu: usize, e: f64, held: Held, per_core_busy: Option<&[f64]
     }
     if held.heavy + 1 > heavy_ceiling(ncpu) {
         return Decision::Deny(Denial::HeavyCeiling);
+    }
+    // why (TRDD-H5A8IN11): a light job holds a reserved light slot, so it must not stop the
+    // progress guarantee. With light jobs running and no heavy job held, one heavy job is
+    // admitted whatever the load, as with nothing held. The ceilings above still apply.
+    if held.heavy == 0 {
+        return Decision::Admit;
     }
     let lhs = e + 0.5 * (held.total as f64 + 1.0);
     let rhs = 0.5 * ncpu as f64 - 0.5;
@@ -363,5 +370,32 @@ mod tests {
         assert!(close(duty, 0.5));
         // And a lower duty is restored, never reduced, in the same situation.
         assert!(adjust_duty(NCPU, e, r, 0.3) > 0.3);
+    }
+
+    #[test]
+    fn heavy_progress_rule_ignores_light_jobs() {
+        let held = Held { total: 2, heavy: 0 };
+        let busy = vec![0.95; NCPU];
+        assert_eq!(admit_heavy(NCPU, 13.0, held, Some(&busy)), Decision::Admit);
+    }
+
+    #[test]
+    fn heavy_progress_rule_still_obeys_the_ceiling() {
+        assert_eq!(
+            admit_heavy(2, 0.0, Held { total: 1, heavy: 0 }, None),
+            Decision::Deny(Denial::Ceiling)
+        );
+        assert_eq!(
+            admit_heavy(NCPU, 0.0, Held { total: 7, heavy: 0 }, None),
+            Decision::Deny(Denial::Ceiling)
+        );
+    }
+
+    #[test]
+    fn heavy_progress_rule_needs_no_heavy_held() {
+        assert_eq!(
+            admit_heavy(NCPU, 13.0, Held { total: 3, heavy: 1 }, None),
+            Decision::Deny(Denial::Load)
+        );
     }
 }
