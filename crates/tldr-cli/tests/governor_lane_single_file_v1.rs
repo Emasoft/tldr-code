@@ -68,6 +68,17 @@ fn extract_on_a_small_file_takes_the_light_lane() {
     assert_eq!(lane_of(&["extract", file.to_str().unwrap()]), "light");
 }
 
+// (b2) `tldr imports` on one small regular file takes the light lane; on a missing path it
+// stays heavy.
+#[test]
+fn imports_on_a_small_file_takes_the_light_lane() {
+    let fx = TempDir::new().unwrap();
+    let file = small_file(fx.path());
+    assert_eq!(lane_of(&["imports", file.to_str().unwrap()]), "light");
+    let missing = fx.path().join("missing.py");
+    assert_eq!(lane_of(&["imports", missing.to_str().unwrap()]), "heavy");
+}
+
 // (c) `tldr search` on one small named file takes the light lane.
 #[test]
 fn search_on_a_small_named_file_takes_the_light_lane() {

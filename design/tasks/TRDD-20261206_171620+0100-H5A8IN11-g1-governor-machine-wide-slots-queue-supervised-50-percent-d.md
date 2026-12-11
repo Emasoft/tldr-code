@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T23:28:47+0100
+updated: 2026-12-11T23:46:05+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -126,3 +126,7 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 ## Progress rule fix result
 
 2026-12-11 starve3 (fixed binary c410858a, load avg ~185-243 vs 257-560 in the old run): B (2 light loops + folder job) 2.6/1.4/1.5/4.6/5.0 s vs A 2.6/1.5/1.3/1.9/7.2 s, all exit 0, no exit 75. Old binary: B 30 s, exit 75 twice (120 s), exit 1 once. CAVEATS: each light loop finished only 1 call per round (old runs 4-23), so light pressure was lower; load differed; 5 runs. Supports the T-count cause, not proof. Side effect: with only light jobs held one heavy job is admitted at any load and the per-core free-core check is skipped (one more heavy job on a saturated host).
+
+## Observations 2026-12-11
+
+Unexplained intermittent failure: supervisor::tests::leftover_that_ignores_sigterm_is_killed_after_the_term_grace failed once in a full 21-test run (SIGKILL after 73.9 ms, grace is 1 s), passed 3 of 3 alone; log reports_dev/starve/test-supervisor.log. Cause unknown; the EPERM path may be involved. Worst case of the 5 s EPERM wait: a child that stays alive after EPERM holds signal_group 5 s per call (each SIGSTOP/SIGCONT of the duty cycle) before the job errors; not measured.

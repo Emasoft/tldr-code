@@ -66,8 +66,8 @@ governed in a later phase).
 ## Lanes and admission
 
 - Light lane: 2 reserved slots (at most `ceiling - 1`), own turnstile, no load check, fixed
-  duty 0.5. `body` is light, and so are `structure`, `extract` and `search` when the path is one
-  regular file of at most 2 MiB.
+  duty 0.5. `body` is light, and so are `structure`, `extract`, `imports` and `search` when the
+  path is one regular file of at most 2 MiB.
 - Heavy lane: every other command. A heavy job takes one slot, plus more while the rules keep
   admitting, up to `TLDR_MAX_THREADS_PER_JOB`. It is admitted while
   `E + 0.5*(T+1) <= 0.5*ncpu - 0.5` and at least one core is under 45% busy over the last

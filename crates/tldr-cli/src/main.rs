@@ -801,10 +801,10 @@ fn governor_status(_format: OutputFormat) -> Result<()> {
 }
 
 /// Governor lane of a command, `None` for the commands that run in-process: the long-lived
-/// daemon (phase 3) and `governor status`. `body` is always light. `structure`, `extract` and
-/// `search` are light when their path argument is one regular file of at most 2 MiB: such a
-/// read must not be refused as busy while a folder job holds the heavy lane. Everything else is
-/// heavy.
+/// daemon (phase 3) and `governor status`. `body` is always light. `structure`, `extract`,
+/// `imports` and `search` are light when their path argument is one regular file of at most
+/// 2 MiB: such a read must not be refused as busy while a folder job holds the heavy lane.
+/// Everything else is heavy.
 #[cfg(unix)]
 fn governor_lane(cmd: &Command) -> Option<tldr_governor::slots::Lane> {
     use tldr_governor::slots::Lane;
@@ -814,12 +814,13 @@ fn governor_lane(cmd: &Command) -> Option<tldr_governor::slots::Lane> {
         Command::Structure(args) if is_light_single_file(&args.path) => Some(Lane::Light),
         Command::Extract(args) if is_light_single_file(&args.file) => Some(Lane::Light),
         Command::SmartSearch(args) if is_light_single_file(&args.path) => Some(Lane::Light),
+        Command::Imports(args) if is_light_single_file(&args.file) => Some(Lane::Light),
         _ => Some(Lane::Heavy),
     }
 }
 
-/// Largest regular file (bytes) that a single-file `structure`, `extract` or `search` may read
-/// on the light lane.
+/// Largest regular file (bytes) that a single-file `structure`, `extract`, `imports` or `search`
+/// may read on the light lane.
 #[cfg(unix)]
 const LIGHT_SINGLE_FILE_MAX_BYTES: u64 = 2 * 1024 * 1024;
 

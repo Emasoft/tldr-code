@@ -4,9 +4,9 @@
 
 ### Added
 
-- **Single-file reads take the governor light lane** (TRDD-H5A8IN11). `structure`, `extract` and
-  `search` on one file of at most 2 MiB no longer wait behind a folder job; before, only `body`
-  used that lane.
+- **Single-file reads take the governor light lane** (TRDD-H5A8IN11). `structure`, `extract`,
+  `imports` and `search` on one file of at most 2 MiB no longer wait behind a folder job; before,
+  only `body` used that lane.
 - **`structure -f text` lists the rows of plain-text outline files** (TRDD-55TNC6W0). For a single
   build, block, TeX or diff file the text output now shows rows such as TeX macros and
   Makefile targets that only JSON showed before. SQL and code files print as before.
@@ -27,7 +27,7 @@
 
 ### Fixed
 
-- **A folder job is no longer starved by single-file jobs** (TRDD-H5A8IN11). The progress rule
+- **A folder job is starved less by single-file jobs** (TRDD-H5A8IN11). The progress rule
   admitted a heavy job whatever the load only when no job at all was held, so two slow light
   calls kept a folder job queued for 30 s or until exit 75. It now admits one heavy job when no
   heavy job is held, after the two ceilings. Cost: with only light jobs held, one heavy job runs
