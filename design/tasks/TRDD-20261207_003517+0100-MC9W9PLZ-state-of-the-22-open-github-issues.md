@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-11T10:45:46+0100
+updated: 2026-12-11T11:13:19+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -36,6 +36,7 @@ Reruns on the HEAD debug build (target/debug/tldr, mtime 09:40, newer than the l
 Issue 35 follow-up 2026-12-09 10:33 (load 48.6/60.9/61.1): search --regex tldr_daemon crates/tldr-cli --lang rust -k 1000 -f text --no-callgraph on target/debug/tldr, parent root, exit 0, 1 result in 388 files: fn main at src/bin/tldr_daemon.rs:4-6. So the missed hit is NOT reproduced when the call graph is off. The earlier 120 s timeout was the default run with the call graph, i.e. the slowness of issues 29, 30 and 33, not a miss. Issue 35 symptom (hit missing under the parent root) is not seen on this build, one run. Also: id -u is 501 (the count-assertion tests on 8C9BR81A run as non-root).
 Contrast found 2026-12-09 10:55: search --regex duty on one explicit file with the unusual extension .trace (reports_dev/s1c/gov-loaded.trace, --lang text) returns 0 results from 0 files with the PATH tldr (~/.cargo/bin/tldr, the old Sep 24 build) and 1 result from 1 file with target/debug/tldr (HEAD). INFERRED, not shown: this looks like the issue 25 symptom (0 files searched) on the old binary; a synthetic .trace file and a .txt file both searched fine on HEAD, and the PATH binary was NOT run on that synthetic file, so a cause tied to that one file is not ruled out. One real file, one run per binary. It also means every search I ran with the bare tldr command in this session used the OLD binary; the reinstall of the PATH binary stays the owner's call.
 Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom gone (folder and named extensionless bash script both found). Issue 37: symptom gone for the named dotfile, with and without --lang text; a folder search still skips hidden files without a warning (tracked on TRDD-55TNC6W0). Issue 35: symptom gone on the issue's own default command (one run, exit 0, hit in src/bin/tldr_daemon.rs, 390 .rs files searched, 736 s wall for 33.6 CPU-seconds at 1-min load about 250, governed debug build). With --no-callgraph it took 3.6 s wall. This is one slow case, possibly related to issues 29, 30, 33 and 38; none of their reproducers was run. Tracked on TRDD-YH1U942P. Nothing was posted or closed on GitHub.
+2026-12-11: the 2026-12-09 verdicts predate later search changes (78260ea5 and the ANSI search commits), so none may be quoted on GitHub until rerun on HEAD. GitHub 38 node_modules suggestion: on a two-file fixture neither the HEAD debug build nor the installed build returned a hit from node_modules.
 
 ## Issue 36
 

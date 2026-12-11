@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T09:46:25+0100
+updated: 2026-12-11T11:13:07+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -105,3 +105,6 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - Push blocker: structure_max_depth_v1 fails in its default parallel mode (busy, cause unknown); fix before any push.
 22:44, load average 131 on 14 cores, PATH tldr is the old ungoverned build: a 'search --regex' without --no-callgraph over crates/ had used 72 CPU-s in 9.7 min and was still running; another session's search of a different repository had been running 7.6 h (75 CPU-min). Cause not confirmed for these runs.
 2026-12-11 debug build: a one-line .tsv 'structure' call was refused twice with 'busy — 1 jobs queued, retry' (second time with TLDR_QUEUE_TIMEOUT=300) while the host load was high; a retry minutes later ran at once and 'governor status' showed no slots held. A small single-file call should not be refused; cause not investigated.
+2026-12-11: a folder search was refused (busy, 1 jobs queued, exit 75, TLDR_QUEUE_TIMEOUT=300) while our own debug search held a heavy slot. In a later probe a second folder search started during a running heavy job, got two slots and exited 0 after 35 s; the governor showed free_cores 0 before it and 10 during it, so that run says nothing about a machine that stays saturated. The 35 s for a two-file search is unexplained (no trace on that call).
+2026-12-11 read of admission.rs admit_heavy and admit_light and gate.rs acquire_light: with no job held one heavy job is admitted whatever the load, further heavy jobs need spare capacity; light jobs never look at the load, only at the reserved light slots. So under saturation concurrent folder searches queue and can end in exit 75, while single-file reads are not refused for load (read in code, not run). For the owner before any reinstall.
+2026-12-11 quiet gate cannot fire as written: governor status showed external load 4.47 cores (under the gate limit of 5) while the 1-min load average was about 190; the gate also needs load average under 7. Changing that criterion is a decision to put to the owner; not changed.
