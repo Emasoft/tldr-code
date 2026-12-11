@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T23:58:25+0100
+updated: 2026-12-12T00:08:38+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -94,3 +94,7 @@ OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed
 ## Issue 33 recheck 2026-12-11
 
 GitHub issue 33 (search --regex on ~/.zshrc never returns): re-run with the build of c410858a (target-shared, release) on the real 20 KB ~/.zshrc: 'curl' gave 'No results found' in 0.05 s, 'export' found line 97 in the same time, JSON output; a scratch dotfile with sibling folders returned in 0.12 s. Not reproduced, so it looks fixed by the named-file and content-based selection work, but the reporter's condition (heavy memory pressure, home folder of about 480 entries) was not recreated and no regression test names a home-folder dotfile. Nothing posted on the issue (owner decision).
+
+## Issue 33 correction 2026-12-12
+
+Corrects the 2026-12-11 note: search_root_v1.rs::named_file_search_never_opens_its_siblings does test a named .zshrc, in a temp fixture (not a home folder of about 480 entries). The attribution to the named-file work is a guess; the 'curl' result was not checked against the file. Binary was the c410858a release build. Also issue 21: the absent-symbol case still runs over 150 s (governor-throttled to about 6 percent CPU at load 130-190), see reports/issues-recheck/*-issue-21-absent-symbol-correction.md.
