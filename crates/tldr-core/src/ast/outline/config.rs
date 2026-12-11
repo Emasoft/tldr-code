@@ -150,7 +150,7 @@ fn plausible_key(name: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::scan;
+    use super::{scan, scan_quotes};
 
     #[test]
     fn ini_sections_and_keys_report_kind_name_and_line() {
@@ -483,5 +483,23 @@ mod tests {
             .map(|d| (d.kind.as_str(), d.name.as_str()))
             .collect();
         assert_eq!(got, [("key", "k"), ("key", "next")]);
+    }
+
+    #[test]
+    fn scan_quotes_reports_the_quote_left_open() {
+        let dq = Some("\"");
+        let triple = Some("\"\"\"");
+        // an escaped quote does not close
+        assert_eq!(scan_quotes("a = \"x \\\""), dq);
+        // an escaped quote does not open
+        assert_eq!(scan_quotes("a = \\\""), None);
+        // an apostrophe inside a triple-quoted value neither opens nor closes
+        assert_eq!(scan_quotes("a = \"\"\"it\x27s"), triple);
+        assert_eq!(scan_quotes("a = \"\"\"it\x27s\"\"\""), None);
+        // inside a quote, a comment-shaped tail is text, so the quote stays open
+        assert_eq!(scan_quotes("a = \"\"\"x # y"), triple);
+        assert_eq!(scan_quotes("a = \"x ; y"), dq);
+        // outside a quote, the comment ends the scan
+        assert_eq!(scan_quotes("a = 1 # \""), None);
     }
 }
