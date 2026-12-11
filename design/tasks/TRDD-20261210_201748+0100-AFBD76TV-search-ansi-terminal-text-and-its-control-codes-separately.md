@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T01:18:10+0100
+updated: 2026-12-11T01:51:27+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -15,7 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T20:17:48+0100
-implementation-commits: [0ef4d285, f59bd269, 36a079f6]
+implementation-commits: [0ef4d285, f59bd269, 36a079f6, 8b98f3c8, 11f37147]
 ---
 
 # Search ANSI terminal text and its control codes separately
@@ -48,3 +48,4 @@ Also: such files must never be classed as binary; structure and body show visibl
 - Decision, replaces the ESC-byte rule above (it would still misread a coloured Windows-1252 capture): raw bytes 0x80-0x9F are plain text by default; 8-bit controls are parsed only with an explicit option. UTF-8 encoded C1 and ESC sequences are always parsed. The parser needs that switch, and a test mixing ESC colour codes with bytes 0x9B, 0x9E and 0x9F, before wiring.
 Parser in the build at 36a079f6 (14 tests, clippy and fmt pass; ubs 0 critical, warnings waived on a sample). Decision: no C1 variant of has_ansi; search wiring must call parse_c1 directly when the 8-bit option is set and never gate it on has_ansi.
 Open before search wiring (traced by review, not run): CSI erase and cursor moves do not change visible text, so 'Downloading 100%' CR ESC[K 'Done' reads 'Doneloading 100%' and a ESC[1C b reads 'ab'; handle CSI K, C and G with tests. Memory: about 25 bytes per input byte (units plus offset_map), so wiring must parse in line chunks or cap the file size.
+CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with search wiring: cursor back (D), position (H) and screen erase (J) leave redrawn text wrong; ESC[1K and ESC[2K cost line length each (quadratic on crafted input); once the padding budget is spent, columns are joined with no space; memory limit as above.
