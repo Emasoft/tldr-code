@@ -27,6 +27,13 @@
 
 ### Fixed
 
+- **The call graph behind `search` is cheaper on large bundled files** (TRDD-YH1U942P). The
+  type resolver searched the whole file once per variable name and once per `this.` call, and
+  `resolve_caller_name` and the intra-file call lookup scanned every function of the file for
+  every call; each now uses an index built once per file. Output is byte-identical to the
+  previous build on the four trees compared (TypeScript, an 11 MB bundle, Rust, and a search
+  report; Python pending). On one TypeScript package whose `dist/` holds two bundles, a default
+  `search` took 21 instead of 78 CPU-seconds (one run each, loaded host).
 - **`search` without `--lang` selects files by content, not by extension**
   (TRDD-55TNC6W0). A folder search took only the extension lists of the languages, so a
   Latin-1 `.tex`, a UTF-16 text or an unlisted extension was skipped. Now `--regex`, ranked and

@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T21:55:44+0100
+updated: 2026-12-11T22:02:38+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -114,3 +114,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - 2026-12-11: NOT rerun after 70cac261: governor_kill_v1, governor_router_v1, governor_mcp_v1, daemon_never_computes_v1 (host load about 100 to 128). Run them before a push.
 - 2026-12-11: the quiet-host gate still waiting tests the 1ff11507 binary, built before 70cac261, so its result will not cover the light-lane change.
 - 2026-12-11 18:33 the quiet-host gates FIRED (load 6.71) on the 1ff11507 binary and finished 18:38. Scores, report reports/H5A8IN11/20261211_215356+0100-quiet-gates-fired.md: gate 4 NOT CONCLUSIVE for a full lane (max 4 of 5 heavy; light body median 17.5 ms loaded against 14.6 unloaded, p95 19.3, max 36.7, 0 of 100 nonzero); gate 5 NOT CONCLUSIVE on its 300 s condition (script ends at t=214; no self-abort, max load 9.8, exit 75 in 1 of 328); CPU per thread PASS (max ratio 0.512 against 0.55, 30 of 30 exit 0). Not covered: 70cac261 light lane, resolver commits, the four suites listed above.
+- 2026-12-11 gate 4 cannot reach a full heavy lane by this criterion (read from admission.rs admit_heavy, not run): a fifth heavy thread needs E + 0.5*(T+1) <= 6.5 with T = 4, so E <= 4.0 (E <= 3.5 when a light slot is held). The run had E = 5.6 to 7.7; the trigger fires at external load under 5 and the harness own loops count as external. Proposed, not done: change the criterion to 'admissions follow the rule at the measured E' or the trigger to external load under 3.5 sustained. Also from gate 5: single-file imports had median 14.5 s, max 90 s and the one exit 75, on a binary where only body was light; imports takes one file (ImportsArgs.file) and is still heavy on HEAD, so it is the next light-lane candidate (not changed).
