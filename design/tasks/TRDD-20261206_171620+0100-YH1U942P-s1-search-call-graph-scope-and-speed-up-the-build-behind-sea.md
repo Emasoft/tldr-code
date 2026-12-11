@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T13:08:54+0100
+updated: 2026-12-11T15:16:51+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -54,3 +54,5 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 2026-12-11 release run of the same search: binary target-shared/release/tldr built from 1ff11507 (older code than the 6013f668 debug run, so the difference is not the build profile alone): exit 0, 188.9 s wall, 6.7 s user plus 0.6 s sys (trace), duty 0.100. Same release binary with --no-callgraph: 0.9 s wall, 0.03 s user plus 0.08 s sys (trace), duty 0.400 (one run, host load differed). So the call graph is nearly all the cost of this search (about 7.3 against 0.1 CPU-seconds) for one result among 390 files; a cheaper call graph is still worth doing.
 2026-12-11 read of enriched.rs search_with_inner_ansi (about lines 1868-1884): on HEAD the graph is built only if the root is a folder and at least one result card can use it. So a search with 0 matches (the shape of GitHub 29) and a search of one named file (the shape of GitHub 33) should build no graph. Read, not yet run.
 2026-12-11 second real slow case: search --regex 'lane=|TLDR_GOVERNOR_TRACE' crates --lang rust -k 20 -f text. Installed build (Sep 24, no governor): not finished after 15 min and 3 min 2 s of CPU when the main agent stopped it, so slow or hung is unknown. Release build of 1ff11507 (older than HEAD): exit 0, 896 files with call graph, 133.5 s wall, 9.6 s user plus 0.7 s sys, duty 0.100. It ran with a private TLDR_GOVERNOR_DIR, outside the machine-wide queue. Only CPU time is comparable; nothing is shown about HEAD.
+2026-12-11 owner order binding this work (recorded on TRDD-20BE6NQT): 'read ALL skills about rust optimization. then optimize it further with the techniques from blazing-rust skill'. Here that means a baseline first, one change at a time, and keep only gains above the noise.
+2026-12-11 TypeScript baseline, running, not yet scored: release binary of 1ff11507 (search/ changed since, callgraph/ and ast/parser.rs did not); tree /tmp/tldr-ts-llmext, a copy of llm-externalizer scripts/llm-ext, likely the tree of GitHub 38 (matched by file counts only: 646 .ts in src against 'about 750'); script and outputs in reports_dev/yh1u942p-ts/; one run per case, src default twice, no hyperfine, host load about 120, so compare CPU time only. Before saying anything about 29 or 38 on current code, repeat the zero-match case on a HEAD build. Delete /tmp/tldr-ts-llmext after scoring.

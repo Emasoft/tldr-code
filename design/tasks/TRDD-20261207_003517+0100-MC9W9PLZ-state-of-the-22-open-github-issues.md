@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-11T15:11:50+0100
+updated: 2026-12-11T15:17:00+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -41,6 +41,7 @@ Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom
 2026-12-11 rerun on the debug build of current code (report reports/mc9w9plz-issue-rerun/20261211_112321+0100-head-rerun.md; binary source commit not verified, no code commit since it was built). Main-agent grades: symptom gone 15 16 17 18 19 20 24 25 26 27 28 31 32 (the worker marked 17 and 19 partly; 17: the issue asked for a hint OR the NAME DIR form and the hint is there; 19: the cut is now announced and -k 0 works, the real total is in total_matches), plus 35 36 37. Partly: 22 (large-tree timing and its --quick form not run). Stand-in runs only: 29 and 33. Not verified: 21. Nothing posted on GitHub.
 2026-12-11 control: the stand-ins for GitHub 29 and 33 on the installed old build are fast too (29: 0 results from 2000 files, regex+structure, no callgraph, 0.42 s wall; 33: 0 results from 0 files in 0.05 s, the symptom of 25). So they do not reproduce either hang and say nothing about whether current code fixes it. A real large TypeScript tree is still needed for 29 and 38.
 2026-12-11 limit for any GitHub comment, replaces 'fixed in tldr search only': 25 and 27 are verified only through tldr search; no MCP or daemon run. Known gaps there, from TRDD-55TNC6W0, not run: MCP and tldr-daemon pattern search do not decode non-UTF-8 text and stop at 1000 files; MCP ranked search selects files by extension.
+2026-12-11 correction to the line above: 1000 files is the MCP default, which a caller can raise (crates/tldr-mcp/src/tools/search.rs), not a hard stop; the decoding gap comes from the card note and the code was not re-read.
 
 ## Issue 36
 
