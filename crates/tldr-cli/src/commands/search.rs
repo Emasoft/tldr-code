@@ -55,7 +55,8 @@ pub struct SmartSearchArgs {
     /// Programming language. Restricts the search to files of this language.
     /// Without it, a directory search (BM25, `--regex` and `--hybrid`) takes every
     /// non-binary file, selected by content (hidden files and folders are skipped).
-    /// One language per run (not repeatable).
+    /// Callers and callees still cover one language: this one, else the one
+    /// detected for the directory. One language per run (not repeatable).
     /// A single file named as the path is searched in every mode whatever its
     /// extension (a binary one is reported as skipped, with its reason); without
     /// `--lang` its language comes from its extension, else from its content (the
