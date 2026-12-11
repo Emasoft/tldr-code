@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T22:12:23+0100
+updated: 2026-12-11T22:19:46+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -117,3 +117,4 @@ RESULT of the loaded-host run (raw files reports_dev/s1c/gov-loaded.*, local): t
 - 2026-12-11 gate 4 cannot reach a full heavy lane by this criterion (read from admission.rs admit_heavy, not run): a fifth heavy thread needs E + 0.5*(T+1) <= 6.5 with T = 4, so E <= 4.0 (E <= 3.5 when a light slot is held). The run had E = 5.6 to 7.7; the trigger fires at external load under 5 and the harness own loops count as external. Proposed, not done: change the criterion to 'admissions follow the rule at the measured E' or the trigger to external load under 3.5 sustained. Also from gate 5: single-file imports had median 14.5 s, max 90 s and the one exit 75, on a binary where only body was light; imports takes one file (ImportsArgs.file) and is still heavy on HEAD, so it is the next light-lane candidate (not changed).
 - 2026-12-11 light-lane starvation test, RUN (reports_dev/starve/, release binary of the resolver commits, private governor dir, load 120): a folder job (structure of 420 python files) was admitted at once with no light load (queue wait 0.05 and 0.02 s) and with two loops of light body calls running (about 300 calls each during the job) it waited 0.58 and 0.02 s, exit 0 in all four; its duty dropped (0.32 to 0.13) because the light calls count as load. Starvation NOT reproduced for short light calls. Not tested: longer light jobs (structure or extract of a 2 MiB file) that would leave fewer gaps with T = 0. The gate run of 18:33 did not overlap my cargo runs (last at 18:07); the 3.9 external cores at its start came from other processes.
 - 2026-12-11 correction to the gate-contamination line above: no cargo run of mine was seen after 18:07 (from file times, not a process record); what held the 3.9 external cores at 18:33 was not identified.
+- 2026-12-11 (correction, supersedes 'came from other processes' in the previous line): the source of the 3.9 external cores at 18:33 was NOT identified.
