@@ -31,9 +31,10 @@
   type resolver searched the whole file once per variable name and once per `this.` call, and
   `resolve_caller_name` and the intra-file call lookup scanned every function of the file for
   every call; each now uses an index built once per file. Output is byte-identical to the
-  previous build on the five comparisons made (call graphs of TypeScript, an 11 MB bundle, Python
-  and Rust, and a search report). On one TypeScript package whose `dist/` holds two bundles, a default
-  `search` took 21 instead of 78 CPU-seconds (one run each, loaded host).
+  previous build on the seven comparisons made: call graphs of TypeScript (a folder and an 11 MB
+  bundle), Python, Go and Rust, and the JSON and text of a search. On one TypeScript package
+  whose `dist/` holds two bundles, a default `search` took 21 instead of 78 CPU-seconds (one
+  run each on a loaded host; one package only).
 - **`search` without `--lang` selects files by content, not by extension**
   (TRDD-55TNC6W0). A folder search took only the extension lists of the languages, so a
   Latin-1 `.tex`, a UTF-16 text or an unlisted extension was skipped. Now `--regex`, ranked and

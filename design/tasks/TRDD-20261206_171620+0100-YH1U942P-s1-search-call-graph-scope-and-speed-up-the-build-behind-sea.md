@@ -4,7 +4,7 @@ title: S1 search call graph - scope and speed up the build behind search
 column: todo
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-11T22:02:39+0100
+updated: 2026-12-11T22:12:26+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -68,3 +68,4 @@ Read import_resolver.rs 56-215 and 763-882: the resolve cache key includes the c
 2026-12-11 RESULT of both resolver fixes (8a66f861 and the per-file function index): output byte-identical to 6b30e7d1 on calls -f json (TypeScript src, the 11 MB bundle, a Rust tree), search -f json, and the root search text. CPU (user+sys, governor trace, one run each, loaded host): root search 78.0 to 21.1 s (wall 974 to 277 s); calls on the bundle 28.7 to 5.3 s; calls on src 5.2 to 2.4 s; calls on the Rust tree 3.2 to 3.5 s (no gain there; one run, noise not measured). The per-fix share was not separated. Not explained: the 14 to 16 CPU-minutes of GitHub 38 on the installed build. Open owner question: parse dist/ at all. Temp copies to delete: /tmp/tldr-ts-llmext, /tmp/tldr-ts-bundle, /tmp/tldr-rs-tree.
 2026-12-11 corrections to the result line above (from review): the old build took 4.3 and 5.2 CPU-s on src in two runs, 3.2 and 2.8 on the Rust tree (ref-rust-a, ref-rust-b), 28.7 twice on the bundle; the new build took 2.4, 5.3 and 3.5 in one run each. So the Rust tree is 9 to 26 percent slower on the new build in one run, a possible small cost of the per-file indexes that is not shown to be noise. The speed-up is the two resolver commits 8a66f861 and 9b1336a3 together; the checks run were the call-graph unit tests and clippy on tldr-core only, no tldr-cli suite. The dist/ saving of 86.6 to 5.3 CPU-s predates the fix and is unmeasured on the new build. The guard test (table length) is commit after 714b27de.
 2026-12-11 two rows of the result table are UNCONFIRMED: src (old 4.3 to 5.2 CPU-s at governor duty 0.100, new 2.4 at duty 0.400, 288 against 1530 or 4206 cycles) and the Rust tree (old 2.8 to 3.2, new 3.5). Only root search 78.0 to 21.1 and bundle 28.7 to 5.3 stand. Host load was 160 at 21:59, so no alternating repeat was possible; to do on a quiet host: alternate old and new, 5 or more runs each. The installed binary on the /tmp copy of the package root is being timed (one thread, nice 19, timeout 1500): it decides whether GitHub 38 is reproduced here.
+2026-12-11 identity checks, old against new, calls -f json with the cap lifted: TypeScript src, the 11 MB bundle, Rust, Python (24400 edges, truncated false), Go (62 edges, 16 files of another project, copied to /tmp), plus search JSON and the root search text: all byte-identical, old build stable run to run. Not run: a tldr-cli integration suite for calls or search.
