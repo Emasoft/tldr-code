@@ -551,6 +551,13 @@ pub fn format_structure_text(structure: &tldr_core::CodeStructure) -> String {
         // files upstream, `-f json` is always complete). A file under the
         // cap renders every row exactly as before. Depth-less rows (json/
         // yaml/toml keys, selectors, entries, …) render at the base indent.
+        // outline-scope: the added kinds render only for plain-text outline files (not SQL or DDL,
+        // which also resolve to Text), so code and SQL structure text stays exactly as before
+        let outline_file = structure.language == Some(tldr_core::Language::Text)
+            && !file
+                .path
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("sql") || e.eq_ignore_ascii_case("ddl"));
         let elements: Vec<&tldr_core::types::DefinitionInfo> = file
             .definitions
             .iter()
@@ -558,7 +565,53 @@ pub fn format_structure_text(structure: &tldr_core::CodeStructure) -> String {
                 matches!(
                     d.kind.as_str(),
                     "key" | "section" | "document" | "element" | "selector" | "at-rule" | "entry"
-                )
+                ) || (outline_file
+                    && matches!(
+                        d.kind.as_str(),
+                        "message"
+                            | "enum"
+                            | "service"
+                            | "rpc"
+                            | "type"
+                            | "interface"
+                            | "input"
+                            | "union"
+                            | "scalar"
+                            | "query"
+                            | "mutation"
+                            | "subscription"
+                            | "fragment"
+                            | "resource"
+                            | "data"
+                            | "module"
+                            | "variable"
+                            | "output"
+                            | "provider"
+                            | "locals"
+                            | "terraform"
+                            | "mixin"
+                            | "extension"
+                            | "struct"
+                            | "macro"
+                            | "filter"
+                            | "block"
+                            | "task"
+                            | "stage"
+                            | "target"
+                            | "project"
+                            | "hunk"
+                            | "file"
+                            | "string"
+                            | "label"
+                            | "citation"
+                            | "environment"
+                            | "provides"
+                            | "font-shape"
+                            | "option"
+                            | "function"
+                            | "class"
+                            | "method"
+                    ))
             })
             .collect();
         if !elements.is_empty() {
@@ -3050,3 +3103,68 @@ pub fn format_clones_sarif(report: &tldr_core::analysis::ClonesReport) -> String
 #[cfg(test)]
 #[path = "output_tests.rs"]
 mod output_tests;
+
+#[cfg(test)]
+mod structure_text_kind_tests {
+    use super::format_structure_text;
+
+    fn definition(kind: &str, name: &str) -> tldr_core::types::DefinitionInfo {
+        tldr_core::types::DefinitionInfo {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            line_start: 1,
+            line_end: 1,
+            definition_line: None,
+            byte_start: Some(0),
+            byte_end: Some(1),
+            signature: String::new(),
+            container: None,
+            depth: None,
+        }
+    }
+
+    fn probe_structure(
+        path: &str,
+        language: tldr_core::Language,
+    ) -> tldr_core::types::CodeStructure {
+        tldr_core::types::CodeStructure {
+            root: std::path::PathBuf::from("/proj"),
+            language: Some(language),
+            files: vec![tldr_core::types::FileStructure {
+                path: std::path::PathBuf::from(path),
+                functions: Vec::new(),
+                classes: Vec::new(),
+                methods: Vec::new(),
+                method_infos: Vec::new(),
+                imports: Vec::new(),
+                definitions: vec![
+                    definition("macro", "probecmd"),
+                    definition("provides", "probepkg"),
+                    definition("function", "probefn"),
+                ],
+            }],
+            files_skipped: 0,
+            warnings: Vec::new(),
+            jsonl_stream: None,
+        }
+    }
+
+    #[test]
+    fn text_outline_lists_a_macro_definition() {
+        let plain = probe_structure("probe.def", tldr_core::Language::Text);
+        let text = format_structure_text(&plain);
+        assert!(text.contains("macro probecmd"), "{text}");
+        assert!(text.contains("provides probepkg"), "{text}");
+        assert!(text.contains("function probefn"), "{text}");
+        let rust = probe_structure("probe.def", tldr_core::Language::Rust);
+        let code = format_structure_text(&rust);
+        assert!(!code.contains("macro probecmd"), "{code}");
+        assert!(!code.contains("function probefn"), "{code}");
+        for name in ["x.sql", "x.ddl"] {
+            let sql = probe_structure(name, tldr_core::Language::Text);
+            let out = format_structure_text(&sql);
+            assert!(!out.contains("macro probecmd"), "{out}");
+            assert!(!out.contains("function probefn"), "{out}");
+        }
+    }
+}

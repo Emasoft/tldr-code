@@ -4,6 +4,9 @@
 
 ### Added
 
+- **`structure -f text` lists the rows of plain-text outline files** (TRDD-55TNC6W0). For a single
+  build, block, TeX or diff file the text output now shows rows such as TeX macros and
+  Makefile targets that only JSON showed before. SQL and code files print as before.
 - **`search` matches the visible text of ANSI terminal files** (ansi-search-v1,
   TRDD-AFBD76TV). In text, log and extensionless files up to 8 MiB that hold escape codes, a
   word split by color codes is found and reported at its original line, with `--regex`,
