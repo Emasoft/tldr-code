@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T02:23:56+0100
+updated: 2026-12-11T02:36:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -50,3 +50,4 @@ Parser in the build at 36a079f6 (14 tests, clippy and fmt pass; ubs 0 critical, 
 Open before search wiring (traced by review, not run): CSI erase and cursor moves do not change visible text, so 'Downloading 100%' CR ESC[K 'Done' reads 'Doneloading 100%' and a ESC[1C b reads 'ab'; handle CSI K, C and G with tests. Memory: about 25 bytes per input byte (units plus offset_map), so wiring must parse in line chunks or cap the file size.
 CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with search wiring: cursor back (D), position (H) and screen erase (J) leave redrawn text wrong; ESC[1K and ESC[2K cost line length each (quadratic on crafted input); once the padding budget is spent, columns are joined with no space; memory limit as above.
 2026-12-11 fc23fe9b: regex search matches visible text (text, log, extensionless, up to 8 MiB, ESC byte present). search_ansi_v1 5 passed. Open: control-code search mode; raw mode; ranked search still raw; previews of code-parsed shebang or .ans files stay raw; NUL-containing files unchanged; 8-bit option not wired.
+2026-12-11 debug CLI on a real colored capture (script + git log color): search --regex finds text across codes at lines 2 and 3. No-final-newline, escape-only-line and CRLF cases pass. Next: apply visible text to ranked search at the shared read point (advisor), then one visible/controls/raw selector. Owed: warning when an ESC file is matched raw; memory about 25 bytes per input byte before any install.
