@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T00:11:33+0100
+updated: 2026-12-12T00:40:07+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -34,3 +34,9 @@ SLICE 1 = RAM tokens and footprint watchdog only. No BM25 or call-graph rewrite 
 4. governor status lists tokens held and free. Docs: exit code 76 and TLDR_RAM_CAP in docs/governor.md, SKILL.md, CHANGELOG and --help.
 5. Tests, each must fail on the current binary: TLDR_RAM_CAP=64M with an over-budget job exits 76 and stdout is empty; two jobs whose reservations do not fit together run one after the other (trace overlap 1); a killed holder frees its tokens; governor status JSON lists tokens.
 Open before code: the per-command factors (measure peak RSS per command on a 30k-file tree with /usr/bin/time -l); whether a running job may take extra tokens while others queue (starvation of queued jobs). SLICE 2 later: bounded BM25 postings (u32 doc id, u16 tf, no per-document content), chunked call-graph build, ParserPool cap, each measured before and after with output byte-identical.
+
+## Measured RSS 2026-12-12
+
+Report reports/AP4YKG3G/20261212_003242+0100-rss-per-command.md (cheap-worker, read whole by the main agent). Release build c410858a, one run per cell, host load 20 to 103, two-point data only.
+Max RSS (the __job child, /usr/bin/time -l): crates folder (1191 files, 26.8 MB): call-graph search 202 MB, calls 201 MB, structure 42 MB; 420-file synthetic Python tree (1.67 MB): structure 18 MB, calls 59 MB. Process floor about 12.7 MB. The front adds 10 to 21 MB on its own. Not scaling data: the two zero-hit T1 searches and the T2 search stopped at its 200-match limit after 9 files.
+Consequences for the design: no per-input-MB factor can be set from two points of different language mixes. A 202 MB peak on a 27 MB tree against 256 MB tokens means one token is too small for a call-graph job on a few thousand files; a 30k-file tree was NOT measured, and the footprint (ri_phys_footprint) the watchdog reads was not measured either (the report quotes max RSS, which can differ). Before the 5 s kill is switched on, measure footprint on a 30k-file tree and make the first release warn instead of kill, because a wrong factor kills correct jobs.
