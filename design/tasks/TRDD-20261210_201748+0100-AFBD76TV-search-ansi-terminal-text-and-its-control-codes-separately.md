@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T01:10:41+0100
+updated: 2026-12-11T01:18:10+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -47,3 +47,4 @@ Also: such files must never be classed as binary; structure and body show visibl
 - Open before wiring: raw bytes 0x80-0x9F are read as C1 controls, so Windows-1252 text would be misread and bytes such as 0x9D can swallow the following text. A UTF-8 gate would also disable raw 8-bit controls. Proposed rule: honor raw C1 only in files that also contain an ESC byte, otherwise treat them as text; add a Windows-1252 test.
 - Decision, replaces the ESC-byte rule above (it would still misread a coloured Windows-1252 capture): raw bytes 0x80-0x9F are plain text by default; 8-bit controls are parsed only with an explicit option. UTF-8 encoded C1 and ESC sequences are always parsed. The parser needs that switch, and a test mixing ESC colour codes with bytes 0x9B, 0x9E and 0x9F, before wiring.
 Parser in the build at 36a079f6 (14 tests, clippy and fmt pass; ubs 0 critical, warnings waived on a sample). Decision: no C1 variant of has_ansi; search wiring must call parse_c1 directly when the 8-bit option is set and never gate it on has_ansi.
+Open before search wiring (traced by review, not run): CSI erase and cursor moves do not change visible text, so 'Downloading 100%' CR ESC[K 'Done' reads 'Doneloading 100%' and a ESC[1C b reads 'ab'; handle CSI K, C and G with tests. Memory: about 25 bytes per input byte (units plus offset_map), so wiring must parse in line chunks or cap the file size.
