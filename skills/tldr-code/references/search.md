@@ -38,11 +38,11 @@ pub struct SmartSearchArgs {
    shown` when the build fails. A single-file PATH never builds a graph.
    `search_mode` has no `+callgraph` when no graph was built
 4. **Regex mode** (`--regex`): the query is a regex. Without `--lang` a directory
-   is searched across EVERY supported language/format; a named single file is
-   searched as given. Files with no extension, or an extension no supported
-   language owns, are not searched
-5. **Hybrid mode** (`--hybrid PAT`): BM25 ranking, intersected with a regex over
-   the same language's files (not widened to every language)
+   is searched across EVERY non-binary file whatever its extension, selected by
+   content (hidden files and folders are skipped); a named single file is
+   searched unless it is binary
+5. **Hybrid mode** (`--hybrid PAT`): BM25 ranking, intersected with a regex.
+   Without `--lang` it selects files the same way as regex mode
 
 Searches skip hidden entries and build/vendor directories (`node_modules`,
 `target`, ...); a `bin` directory is searched (Cargo `src/bin`).
@@ -68,8 +68,8 @@ tldr search "error handling" src/ -k 0 --no-callgraph
 # Skip call graph (faster)
 tldr search "validate" src/ --no-callgraph
 
-# Regex mode: every supported language/format under src/ (code, Markdown,
-# YAML, JSON, ...); the report lists them in `languages_searched`. Without -k the
+# Regex mode: every non-binary file under src/ whatever its extension; the report
+# lists the recognised languages in `languages_searched`. Without -k the
 # list stops at 10 cards and says "showing N of M results"; for every match add
 # `-k 0` (and `--no-callgraph`, which is faster on a large tree)
 tldr search "get.*user" src/ --regex
