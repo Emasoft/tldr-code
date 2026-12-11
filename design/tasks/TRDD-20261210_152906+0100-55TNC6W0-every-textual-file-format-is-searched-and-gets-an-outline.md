@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-11T07:24:47+0100
+updated: 2026-12-11T07:32:06+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -82,3 +82,4 @@ Outline scanners committed c2a6c716. Still to do: direct scan_quotes tests, SKIL
 OWED on c2a6c716: lint, the ast::outline tests and extensionless_targets_v1 have not run on its final source (ubs:ignore comments came after). Run when no worker is editing, and say if the tree then holds ANSI edits.
 OWED checks done at 4541d9ce (outline plus ANSI commits): ast::outline 56 passed, extensionless_targets_v1 11 passed, both clippy runs with -D warnings exit 0.
 2026-12-11 direct scan_quotes tests added in 95730a40 (25 passed). Still open from the outline follow-ups: SKILL.md note on the open-quote limit, warning where a config outline stopped.
+2026-12-11 probed (debug build, structure): .def .fd .clo reach the TeX scanner and JSON lists provides and macro entries, but '-f text' shows none of them (open bug). .sty and .cls resolve to Latex and give 0 definitions for ProvidesPackage, newcommand and def (open). .reg keeps the section but drops a quoted key; .npmrc drops a scoped key (open). CHANGELOG and SKILL.md already describe the new scanners, so that earlier requirement is closed. Clippy on tldr-core after 95730a40: exit 0.
