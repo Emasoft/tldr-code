@@ -1951,6 +1951,10 @@ mod tests {
         // One function whose painted lines alone exceed the threshold: no table is built.
         let funcs = vec![caller_test_func("huge", 1, 50_000_001, None)];
         assert!(matches!(CallerIndex::new(&funcs), CallerIndex::Linear));
+        // A short function at a huge line number paints one line, so only the table length
+        // limit stops the allocation.
+        let far = vec![caller_test_func("far", 60_000_000, 60_000_000, None)];
+        assert!(matches!(CallerIndex::new(&far), CallerIndex::Linear));
     }
 
     /// Test: resolve_call for intra-file calls
