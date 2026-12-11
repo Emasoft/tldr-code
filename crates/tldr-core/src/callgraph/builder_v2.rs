@@ -24,14 +24,14 @@
 //! ```
 
 use std::borrow::Cow;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::str::FromStr;
 
 use rayon::prelude::*;
 
-use super::cross_file_types::{CallGraphIR, CallSite, CallType, FileIR};
+use super::cross_file_types::{CallGraphIR, CallSite, CallType, FileIR, FuncDef};
 use super::import_resolver::{ImportResolver, ReExportTracer};
 use super::module_index::ModuleIndex;
 use super::type_resolver::{expand_union_type, MAX_UNION_EXPANSION};
@@ -61,7 +61,7 @@ pub use super::types::{
 use super::module_path::{extract_definitions, normalize_path_relative_to_root};
 use super::resolution::{
     compute_via_import, enclosing_class_for_call, first_base_for_class, resolve_caller_name,
-    resolve_constructor_target, resolve_method_in_bases, resolve_method_in_class,
+    resolve_constructor_target, resolve_method_in_bases, resolve_method_in_class, CallerIndex,
 };
 use super::scanner::{is_supported_language, normalize_language_string};
 use super::types::PYTHON_BUILTINS;
@@ -394,6 +394,8 @@ pub fn extract_and_resolve_calls(
     let mut builder_context = BuilderResolutionContext {
         resolution_context: context,
     };
+    // why: resolve_intra_call used to scan file_ir.funcs once per call; the map is built once per file.
+    let intra_funcs = intra_function_map(&file_ir.funcs);
 
     for call_sites in file_ir.calls.values() {
         for call_site in call_sites {
@@ -412,6 +414,7 @@ pub fn extract_and_resolve_calls(
                 call_site,
                 &mut builder_context,
                 &mut result,
+                &intra_funcs,
             ) {
                 CallSiteResolution::Handled => {}
                 CallSiteResolution::Resolved(target) => {
@@ -519,9 +522,10 @@ fn resolve_call_site_for_builder(
     call_site: &CallSite,
     context: &mut BuilderResolutionContext<'_, '_, '_>,
     result: &mut ResolvedCalls,
+    intra_funcs: &HashMap<&str, &FuncDef>,
 ) -> CallSiteResolution {
     let resolved = match call_site.call_type {
-        CallType::Intra => resolve_intra_call(file_ir, call_site, context),
+        CallType::Intra => resolve_intra_call(file_ir, call_site, context, intra_funcs),
         CallType::Static => resolve_static_call(file_ir, call_site, context),
         CallType::Method | CallType::Attr => {
             return resolve_method_or_attr_call(call_site, context, result);
@@ -539,16 +543,13 @@ fn resolve_intra_call(
     file_ir: &FileIR,
     call_site: &CallSite,
     context: &mut BuilderResolutionContext<'_, '_, '_>,
+    intra_funcs: &HashMap<&str, &FuncDef>,
 ) -> Option<ResolvedTarget> {
     let class_index = context.resolution_context.class_index;
     let func_index = context.resolution_context.func_index;
     let language = context.resolution_context.language;
 
-    if let Some(func) = file_ir
-        .funcs
-        .iter()
-        .find(|func| func.name == call_site.target && !func.is_method)
-    {
+    if let Some(func) = intra_funcs.get(call_site.target.as_str()) {
         return Some(ResolvedTarget {
             file: file_ir.path.clone(),
             name: func.name.clone(),
@@ -579,6 +580,16 @@ fn resolve_intra_call(
         return context.resolve_call(&call_site.target, &call_site.call_type);
     }
     context.resolve_call(&call_site.target, &call_site.call_type)
+}
+
+/// Maps each non-method function name to the first such function in `funcs`: the same answer
+/// the per-call `find` in `resolve_intra_call` used to return.
+fn intra_function_map(funcs: &[FuncDef]) -> HashMap<&str, &FuncDef> {
+    let mut map: HashMap<&str, &FuncDef> = HashMap::new();
+    for func in funcs.iter().filter(|func| !func.is_method) {
+        map.entry(func.name.as_str()).or_insert(func);
+    }
+    map
 }
 
 fn resolve_static_call(
@@ -1192,10 +1203,12 @@ pub fn build_project_call_graph_v2(
         let resolved_calls = extract_and_resolve_calls(&file_ir, &mut resolution_context);
 
         // Step 10d: Add resolved edges to the IR (both cross-file and intra-file)
+        // why: one lookup table per file; resolve_caller_name used to scan every function per call.
+        let caller_index = CallerIndex::new(&file_ir.funcs);
         for (call_site, target) in resolved_calls.resolved {
             use super::cross_file_types::CrossFileCallEdge;
 
-            let src_func = resolve_caller_name(&file_ir, &call_site);
+            let src_func = resolve_caller_name(&file_ir, &caller_index, &call_site);
             let via_import = compute_via_import(&call_site, &import_map, &module_imports);
             let edge = CrossFileCallEdge {
                 src_file: file_path.clone(),
@@ -1427,6 +1440,28 @@ def main():
         assert_eq!(target.class_name, Some("User".to_string()));
         assert_eq!(target.qualified_name(), "User.save");
     }
+
+    #[test]
+    fn intra_function_map_matches_linear_find() {
+        let funcs = vec![
+            FuncDef::method("run", "Worker", 1, 3),
+            FuncDef::function("run", 5, 8),
+            FuncDef::function("run", 10, 12),
+            FuncDef::method("only_method", "Worker", 14, 16),
+        ];
+        let map = intra_function_map(&funcs);
+        for name in ["run", "only_method", "missing"] {
+            let linear = funcs.iter().find(|f| f.name == name && !f.is_method);
+            let mapped = map.get(name).copied();
+            assert_eq!(
+                linear.map(|f| f as *const FuncDef),
+                mapped.map(|f| f as *const FuncDef),
+                "name {name}"
+            );
+        }
+        assert_eq!(map.get("run").map(|f| f.line), Some(5));
+    }
+
     /// Test: extract_and_resolve_calls processes all calls in a FileIR
     #[test]
     fn test_extract_and_resolve_calls() {

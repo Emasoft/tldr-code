@@ -415,17 +415,103 @@ fn find_best_vartype(
     best_scoped.or(best_module).map(|vt| vt.type_name.clone())
 }
 
+/// Per-file lookup for `resolve_caller_name`: the innermost function containing a line.
+///
+/// `ByLine` holds `by_line`, where `by_line[l]` is the index into `FileIR::funcs` of the function
+/// the linear scan picks for line `l` (smallest span, first in `funcs` on a tie), or `u32::MAX`
+/// when none contains the line. why: the caller used to scan every function of the file for
+/// every call; the table answers the same question with one array read.
+pub(crate) enum CallerIndex {
+    ByLine(Vec<u32>),
+    /// Too many painted lines to build the table: every lookup runs the linear scan.
+    Linear,
+}
+
+/// The table is not built above this many painted lines (sum of all function spans) or this
+/// many table entries (the largest `end_line` + 1).
+const CALLER_INDEX_MAX_PAINTED_LINES: u64 = 50_000_000;
+
+impl CallerIndex {
+    /// Builds the table for `funcs`; for every line the lookup equals `innermost_func_scan`.
+    pub(crate) fn new(funcs: &[FuncDef]) -> Self {
+        // Functions that end before they start contain no line; the scan skips them too.
+        let painted: u64 = funcs
+            .iter()
+            .filter(|f| f.end_line >= f.line)
+            .map(|f| u64::from(f.end_line - f.line) + 1)
+            .sum();
+        let table_len = funcs
+            .iter()
+            .filter(|f| f.end_line >= f.line)
+            .map(|f| f.end_line as usize + 1)
+            .max()
+            .unwrap_or(0);
+        // The table length follows the largest `end_line`, which the span sum does not bound
+        // (one short function at a huge line number), so it has its own limit.
+        if painted > CALLER_INDEX_MAX_PAINTED_LINES
+            || table_len as u64 > CALLER_INDEX_MAX_PAINTED_LINES
+        {
+            return Self::Linear;
+        }
+        let mut order: Vec<usize> = (0..funcs.len())
+            .filter(|&i| funcs[i].end_line >= funcs[i].line)
+            .collect();
+        // Widest span first, highest index first: the last write to a line is the narrowest
+        // span and, on a span tie, the lowest index, which is the scan's winner.
+        order.sort_by_key(|&i| {
+            let span = funcs[i].end_line.saturating_sub(funcs[i].line);
+            (std::cmp::Reverse(span), std::cmp::Reverse(i))
+        });
+        let mut by_line = vec![u32::MAX; table_len];
+        for i in order {
+            let func = &funcs[i];
+            by_line[func.line as usize..=func.end_line as usize].fill(i as u32);
+        }
+        Self::ByLine(by_line)
+    }
+
+    /// The function `resolve_caller_name` names for `line`.
+    fn lookup<'a>(&self, funcs: &'a [FuncDef], line: u32) -> Option<&'a FuncDef> {
+        match self {
+            Self::ByLine(by_line) => by_line
+                .get(line as usize)
+                .filter(|&&i| i != u32::MAX)
+                .map(|&i| &funcs[i as usize]),
+            Self::Linear => innermost_func_scan(funcs, line),
+        }
+    }
+}
+
 /// Resolve the best caller name for a call site, qualifying methods with class names when possible.
-pub(crate) fn resolve_caller_name(file_ir: &FileIR, call_site: &CallSite) -> String {
+pub(crate) fn resolve_caller_name(
+    file_ir: &FileIR,
+    index: &CallerIndex,
+    call_site: &CallSite,
+) -> String {
     let line = match call_site.line {
         Some(l) => l,
         None => return call_site.caller.clone(),
     };
 
+    if let Some(func) = index.lookup(&file_ir.funcs, line) {
+        if func.is_method {
+            if let Some(ref class_name) = func.class_name {
+                return format!("{}.{}", class_name, func.name);
+            }
+        }
+        return func.name.clone();
+    }
+
+    call_site.caller.clone()
+}
+
+/// Linear scan for the innermost function containing `line`: smallest span, first in `funcs`
+/// on a tie. It is the `CallerIndex::Linear` lookup and the test oracle.
+fn innermost_func_scan(funcs: &[FuncDef], line: u32) -> Option<&FuncDef> {
     let mut best: Option<&FuncDef> = None;
     let mut best_span: u32 = u32::MAX;
 
-    for func in &file_ir.funcs {
+    for func in funcs {
         if line < func.line || line > func.end_line {
             continue;
         }
@@ -439,17 +525,7 @@ pub(crate) fn resolve_caller_name(file_ir: &FileIR, call_site: &CallSite) -> Str
             best = Some(func);
         }
     }
-
-    if let Some(func) = best {
-        if func.is_method {
-            if let Some(ref class_name) = func.class_name {
-                return format!("{}.{}", class_name, func.name);
-            }
-        }
-        return func.name.clone();
-    }
-
-    call_site.caller.clone()
+    best
 }
 
 fn resolve_reexported_name(
@@ -1827,6 +1903,54 @@ mod tests {
         assert!(target.is_method);
         assert_eq!(target.class_name, Some("User".to_string()));
         assert_eq!(target.qualified_name(), "User.save");
+    }
+
+    /// Builds a `FuncDef` for the caller-index test; `class` makes it a method of that class.
+    fn caller_test_func(name: &str, line: u32, end_line: u32, class: Option<&str>) -> FuncDef {
+        FuncDef {
+            name: name.to_string(),
+            line,
+            end_line,
+            is_method: class.is_some(),
+            class_name: class.map(str::to_string),
+            return_type: None,
+            parent_function: None,
+        }
+    }
+
+    #[test]
+    fn caller_index_equals_linear_scan() {
+        let funcs = vec![
+            caller_test_func("outer", 1, 30, None),
+            caller_test_func("inner", 5, 10, None),
+            caller_test_func("deepest", 6, 7, None),
+            caller_test_func("twin_first", 12, 20, None),
+            caller_test_func("twin_second", 12, 20, None),
+            caller_test_func("overlap", 15, 25, None),
+            caller_test_func("reversed", 40, 35, None),
+            caller_test_func("save", 50, 55, Some("User")),
+        ];
+        let table = CallerIndex::new(&funcs);
+        // Tie on span and line range: the first function in `funcs` wins.
+        assert_eq!(
+            table.lookup(&funcs, 12).map(|f| f.name.as_str()),
+            Some("twin_first")
+        );
+        let largest_end = funcs.iter().map(|f| f.end_line).max().unwrap_or(0);
+        for index in [table, CallerIndex::Linear] {
+            for line in 0..=largest_end + 3 {
+                let via_index = index.lookup(&funcs, line).map(|f| f as *const FuncDef);
+                let via_scan = innermost_func_scan(&funcs, line).map(|f| f as *const FuncDef);
+                assert_eq!(via_index, via_scan, "line {line}");
+            }
+        }
+    }
+
+    #[test]
+    fn caller_index_over_threshold_is_linear() {
+        // One function whose painted lines alone exceed the threshold: no table is built.
+        let funcs = vec![caller_test_func("huge", 1, 50_000_001, None)];
+        assert!(matches!(CallerIndex::new(&funcs), CallerIndex::Linear));
     }
 
     /// Test: resolve_call for intra-file calls
