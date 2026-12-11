@@ -482,9 +482,10 @@ Every `tldr` command except `--help`, `--version`, `daemon` and `governor status
 machine-wide queue and runs at most 50% duty per thread (Unix only; Windows runs ungoverned), so
 parallel agents cannot pin the machine. Exit **75** with `tldr: busy — N jobs queued, retry` on
 stderr means no slot freed within `TLDR_QUEUE_TIMEOUT` seconds (default 90): wait and retry, do
-not loop tight. `tldr governor status` shows the slots, queue and load as JSON. `body` uses a
-reserved light lane, so it does not wait behind a long search. There is no off switch; the
-variables and the contract are in `docs/governor.md`.
+not loop tight. `tldr governor status` shows the slots, queue and load as JSON. `body`, and
+`structure`, `extract` or `search` on one file of at most 2 MiB, use a reserved light lane, so
+they do not wait behind a long search (two light slots: they can still fill up). There is no off
+switch; the variables and the contract are in `docs/governor.md`.
 
 ## Editing code with fastedit (the WRITE companion)
 

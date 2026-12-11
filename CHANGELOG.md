@@ -4,6 +4,9 @@
 
 ### Added
 
+- **Single-file reads take the governor light lane** (TRDD-H5A8IN11). `structure`, `extract` and
+  `search` on one file of at most 2 MiB no longer wait behind a folder job; before, only `body`
+  used that lane.
 - **`structure -f text` lists the rows of plain-text outline files** (TRDD-55TNC6W0). For a single
   build, block, TeX or diff file the text output now shows rows such as TeX macros and
   Makefile targets that only JSON showed before. SQL and code files print as before.
