@@ -34,7 +34,8 @@
   previous build on the seven comparisons made: call graphs of TypeScript (a folder and an 11 MB
   bundle), Python, Go and Rust, and the JSON and text of a search. On one TypeScript package
   whose `dist/` holds two bundles, a default `search` took 21 instead of 78 CPU-seconds (one
-  run each on a loaded host; one package only).
+  run each on a loaded host; one package only). The same package's own `src` folder took about
+  7 percent less CPU in five paired runs, and a Rust folder the same CPU (six paired runs).
 - **`search` without `--lang` selects files by content, not by extension**
   (TRDD-55TNC6W0). A folder search took only the extension lists of the languages, so a
   Latin-1 `.tex`, a UTF-16 text or an unlisted extension was skipped. Now `--regex`, ranked and
