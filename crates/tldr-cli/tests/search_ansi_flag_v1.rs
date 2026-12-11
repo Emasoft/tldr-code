@@ -130,6 +130,33 @@ fn codes_mode_reports_every_control_on_a_line() {
 }
 
 #[test]
+fn codes_mode_skips_a_scrollback_file_over_the_size_cap_with_a_warning() {
+    let dir = TempDir::new().unwrap();
+    // just over 8 MiB, every line with a color code: the codes size cap applies
+    let line = "\x1b[31mred\x1b[0m line\n";
+    let big = line.repeat(8 * 1024 * 1024 / line.len() + 1);
+    std::fs::write(dir.path().join("big.log"), big).unwrap();
+    let path = dir.path().to_str().unwrap();
+
+    let out = run_tldr(&[
+        "search", "--regex", "red", "--ansi", "codes", "-f", "json", path,
+    ]);
+    let json = String::from_utf8_lossy(&out.stdout).to_string();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(json.contains("\"total_results\": 0"), "{json}");
+    assert!(json.contains("Skipped "), "{json}");
+    assert!(json.contains("big.log"), "{json}");
+    assert!(
+        json.contains("too large for --ansi codes (over 8 MiB)"),
+        "{json}"
+    );
+}
+
+#[test]
 fn raw_mode_escapes_control_bytes_in_card_signature() {
     let dir = TempDir::new().unwrap();
     // an ESC byte inside a default argument: it is part of the function's signature card
