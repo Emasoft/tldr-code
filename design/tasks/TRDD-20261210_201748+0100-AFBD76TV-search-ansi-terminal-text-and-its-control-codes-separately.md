@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-11T01:08:19+0100
+updated: 2026-12-11T01:10:41+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -15,6 +15,7 @@ mandated-by: none
 approved: true
 approval-judge: main-agent@tldr-code
 approval-datetime: 2026-12-10T20:17:48+0100
+implementation-commits: [0ef4d285, f59bd269, 36a079f6]
 ---
 
 # Search ANSI terminal text and its control codes separately
