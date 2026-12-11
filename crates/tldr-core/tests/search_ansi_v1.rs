@@ -116,7 +116,7 @@ fn regex_all_langs_enriched_search_reports_word_at_original_line_only_for_log() 
 #[test]
 fn text_search_keeps_raw_lines_when_a_c1_character_comes_without_esc() {
     let dir = TempDir::new().unwrap();
-    let bytes = "alpha \u{9d} one\nNEEDLE two\n".as_bytes();
+    let bytes = "alpha one\n\u{9d} NEEDLE two\n".as_bytes();
     fs::write(dir.path().join("c1.txt"), bytes).unwrap();
 
     let matches = search(
@@ -132,4 +132,38 @@ fn text_search_keeps_raw_lines_when_a_c1_character_comes_without_esc() {
 
     assert_eq!(matches.len(), 1, "{matches:?}");
     assert_eq!(matches[0].line, 2);
+}
+
+/// Real captures often lack a final newline, end in a bare escape code, hold escape-only
+/// lines or use CRLF. None of these may silently drop back to raw-line matching.
+#[test]
+fn text_search_stays_on_visible_text_for_ragged_captures() {
+    let cases: [(&str, &[u8], u32); 4] = [
+        ("no_final_newline", b"a\nNEE\x1b[1mDLE", 2),
+        ("escape_only_last_line", b"a\nNEE\x1b[1mDLE\n\x1b[0m", 2),
+        (
+            "escape_only_middle_line",
+            b"a\n\x1b[0m\nNEE\x1b[1mDLE\nz\n",
+            3,
+        ),
+        ("crlf", b"a\r\nNEE\x1b[1mDLE\r\n\x1b[0m\r\n", 2),
+    ];
+    for (name, bytes, line) in cases {
+        let dir = TempDir::new().unwrap();
+        fs::write(dir.path().join("capture.log"), bytes).unwrap();
+
+        let matches = search(
+            "NEEDLE",
+            dir.path(),
+            Some(&extensions(".log")),
+            0,
+            100,
+            100,
+            None,
+        )
+        .unwrap();
+
+        assert_eq!(matches.len(), 1, "{name}: {matches:?}");
+        assert_eq!(matches[0].line, line, "{name}");
+    }
 }
