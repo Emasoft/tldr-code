@@ -4,7 +4,7 @@ title: Outlines print secret values from env, data and config files
 column: todo
 status: tasked
 created: 2026-12-11T00:43:44+0100
-updated: 2026-12-11T00:46:58+0100
+updated: 2026-12-11T07:43:13+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: security
@@ -29,6 +29,7 @@ approval-datetime: 2026-12-11T00:43:44+0100
 - .env is deliberate and tested: dotfiles.rs:155 puts the value into signature.
 - Config outlines still leak in these shapes (traced, not all run): a stray quote pairing with a real opener on one line; a quote after an unquoted ' #' or ' ;'; an unquoted wrapped value line read as a key; a value line shaped [..].
 - Likely, not run: the other plain-text heading rules (all caps, underlined, numbered, section word) can print secret lines too.
+2026-12-11 probed with fake values: structure of a .tsv file prints cell values (JSON output). A .jsonl file gave no definitions, only a stream summary. The owner question must name TSV too.
 
 ## Owner decisions
 
