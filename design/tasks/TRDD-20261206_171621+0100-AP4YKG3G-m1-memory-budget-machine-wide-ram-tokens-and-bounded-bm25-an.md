@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T03:48:45+0100
+updated: 2026-12-12T04:10:43+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -60,3 +60,7 @@ fc7c873c: MemWatch in the gate run, kill after 5 s grace (provisional), CLI fron
 ## Candidate token factors 2026-12-12
 
 From reports/AP4YKG3G/20261212_003242+0100-rss-per-command.md (one run per cell, loaded host, two trees): peak RSS of the job child on 26.8 MB of mixed-language input was structure 42 MB, calls 201 MB, search with call graph 202 MB; on 1.7 MB of Python, calls 59 MB, structure 18 MB; process floor about 13 MB. Candidate estimate in bytes: 13 MB plus 2 x input for structure, plus 8 x input for calls and call-graph search, 1 token (256 MB) minimum; a job over its estimate is killed by the watchdog so the factors must err high. NOT adopted: needs a measurement on a large tree (30k files), and an input-size scan before admission would cost a walk per command. Decision for the main agent or owner: adopt these as the first factors, or keep per_job at 0 until measured.
+
+## Exit 76 outcome and kill test 2026-12-12
+
+d71f95d5: run_cancellable sets outcome.code to gate::EXIT_MEMORY on a watchdog kill, so MCP and trace see 76 (by reading; no test reads a trace line). New gate-level test kills a 320 MiB child under a one-token reservation: passed 4 times at load 33-51, never run at load 60+. run_cancellable_stops_the_job_on_cancel fails inside the run_ group at load 40+ (assertion < 10 s, took 30-36 s) and passes alone (0.4 s at load 41); it also failed in the group before this slice, so it is a group-under-load flake, cause not found. Reader search for code 137 in tldr-cli/src never finished.
