@@ -4,7 +4,7 @@ title: coupling --timeout cannot fire while the project call graph is built
 column: todo
 status: tasked
 created: 2026-12-08T01:55:18+0100
-updated: 2026-12-08T01:55:18+0100
+updated: 2026-12-12T14:33:14+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -24,3 +24,7 @@ Found by the 0M2P188T investigation (reports/0M2P188T/20261208_014750+0100-coupl
 ## Approval log
 
 - 2026-12-08T01:55:18+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+
+## Worker attempt 2026-12-12
+
+A worker was sent with the three files named on this card and stopped without edits: the fix also needs crates/tldr-core/src/callgraph/builder.rs (build_project_call_graph builds the BuildConfig internally with no way to pass a deadline, and map_build_error is an exhaustive match so a new BuildError variant needs an arm). Other exhaustive BuildError matches and the BuildConfig literal sites are UNKNOWN: the whole-crate searches never finished at load 70 to 110. Alternative the worker declined: call build_project_call_graph_v2 directly from coupling.rs, which duplicates build_ir. Next time: widen the file list to builder.rs and types.rs and run the single-scope search 'BuildError::FeatureNotEnabled' first. The coupling call is inside augment_with_project_call_graph (about line 1515 by the report, not verified). The worker left three whole-tree searches running; I killed them (they were this session's processes). Card stays todo, no code changed. Report: reports/coupling-deadline/.
