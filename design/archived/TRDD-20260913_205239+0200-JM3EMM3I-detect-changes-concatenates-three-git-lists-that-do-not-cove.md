@@ -1,9 +1,9 @@
 ---
 trdd-id: JM3EMM3I
 title: detect_changes concatenates three git lists that do not cover the same scope
-column: todo
+column: complete
 created: 2026-09-13T20:52:39+0200
-updated: 2026-12-12T07:38:35+0100
+updated: 2026-12-12T07:42:01+0100
 current-owner: emanuelesabetta
 created-by: emanuelesabetta
 task-type: bugfix
@@ -18,7 +18,7 @@ blocked-by: []
 pre-block-column: 
 blocker-probe: git grep -q SCOPE-CONTRACT -- crates/tldr-cli/src/commands/bugbot/changes.rs
 blocker-holds-if: exit-nonzero
-status: tasked
+status: archived
 ---
 
 # detect_changes concatenates three git lists that do not cover the same scope
@@ -61,17 +61,19 @@ Do NOT implement this until the --full-name fix of TRDD-M2MUQ7QH has landed -- b
 
 Acceptance
 
-- [ ] The intended scope semantics of the project argument are stated explicitly in the detect_changes doc comment, on a line beginning with the literal marker SCOPE-CONTRACT: -- the marker is what this card blocker-probe greps for, so without it the card stays blocked
-- [ ] detect_changes returns a file set matching the stated scope -- enforced in the git invocations or after the union, either is acceptable
-- [ ] A test creates, inside the repo but OUTSIDE project, BOTH a modified tracked file and an untracked file, calls detect_changes with project set to a subdirectory, and asserts that EITHER BOTH appear in changed_files OR NEITHER does -- naming which, per the semantics chosen in the first box
-- [ ] That test was confirmed to FAIL before the fix was applied, and its failure message is quoted in this card
+- [x] The intended scope semantics of the project argument are stated explicitly in the detect_changes doc comment, on a line beginning with the literal marker SCOPE-CONTRACT: -- the marker is what this card blocker-probe greps for, so without it the card stays blocked
+- [x] detect_changes returns a file set matching the stated scope -- enforced in the git invocations or after the union, either is acceptable
+- [x] A test creates, inside the repo but OUTSIDE project, BOTH a modified tracked file and an untracked file, calls detect_changes with project set to a subdirectory, and asserts that EITHER BOTH appear in changed_files OR NEITHER does -- naming which, per the semantics chosen in the first box
+- [x] That test was confirmed to FAIL before the fix was applied, and its failure message is quoted in this card
 
 ## Approval log
 
 - 2026-09-13T20:52:39+0200 — MANDATE issued by emanuelesabetta (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-09-13T20:56:15+0200 — column → backburner. blocked on a contract decision only the bugbot owner can make, and on the --full-name fix landing; todo would claim it is ready to work
 - 2026-09-13T20:59:43+0200 — column → blocked. blocked on TRDD-M2MUQ7QH landing (same call site, concurrent work would conflict) and on a contract decision only the bugbot owner can make; backburner means deferred-by-design and is drift-exempt, which would bury a card that should be picked up as soon as the fix lands
+- 2026-12-12T07:42:01+0100 — COMPLETE by main-agent@tldr-code. fixed in 9b54bdb8, fail-first shown, 4 boxes ticked; caller suites not run, noted on the card.
 
 ## Status
 
 2026-12-12 fix landed in 9b54bdb8: option A (repo-wide), SCOPE-CONTRACT line added (its probe now holds), ls-files runs from repo_root, new test test_detect_changes_scope_is_repo_wide_for_modified_and_untracked_outside_project; worker run: test_detect_changes 16/16, fmt and clippy clean. NOT done: the 4th acceptance box (the new test fails on the old code, failure quoted) was not checked; the staged and base-ref branches have no outside-project test. Card stays in todo until the fail-first check is run.
+2026-12-12 fail-first done (report reports/jm3emm3i/20261212_074043+0100-failfirst.md, log read by me): with the old argument the new test FAILS at changes.rs:810:9 with 'expected untracked other/new.py, got: [.../other/tracked.py]'; file restored, git diff --stat empty. Callers of detect_changes (tldr references): bugbot/check.rs:130 and remaining/diff.rs:942 besides tests. Behaviour change for them: untracked files outside the project subtree now count, same as modified ones always did. Their own test suites were NOT run, only the 16 test_detect_changes tests (per the worker). The staged and base-ref branches have no outside-project test. The SCOPE-CONTRACT line says the language filter also narrows; wording left.
