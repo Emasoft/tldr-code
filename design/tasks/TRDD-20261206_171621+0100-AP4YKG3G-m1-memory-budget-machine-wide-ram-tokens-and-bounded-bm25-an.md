@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T00:40:07+0100
+updated: 2026-12-12T01:48:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -40,3 +40,7 @@ Open before code: the per-command factors (measure peak RSS per command on a 30k
 Report reports/AP4YKG3G/20261212_003242+0100-rss-per-command.md (cheap-worker, read whole by the main agent). Release build c410858a, one run per cell, host load 20 to 103, two-point data only.
 Max RSS (the __job child, /usr/bin/time -l): crates folder (1191 files, 26.8 MB): call-graph search 202 MB, calls 201 MB, structure 42 MB; 420-file synthetic Python tree (1.67 MB): structure 18 MB, calls 59 MB. Process floor about 12.7 MB. The front adds 10 to 21 MB on its own. Not scaling data: the two zero-hit T1 searches and the T2 search stopped at its 200-match limit after 9 files.
 Consequences for the design: no per-input-MB factor can be set from two points of different language mixes. A 202 MB peak on a 27 MB tree against 256 MB tokens means one token is too small for a call-graph job on a few thousand files; a 30k-file tree was NOT measured, and the footprint (ri_phys_footprint) the watchdog reads was not measured either (the report quotes max RSS, which can differ). Before the 5 s kill is switched on, measure footprint on a 30k-file tree and make the first release warn instead of kill, because a wrong factor kills correct jobs.
+
+## Slice 1a done 2026-12-12
+
+crates/tldr-governor/src/ram.rs added (parse_size, physical_ram_bytes, cap_bytes, token_count, tokens_for_estimate, footprint_bytes) with no change to any job path; worker report reports/AP4YKG3G/20261212_014523+0100-ram-module.md (it lists its tool-contract breaches). Main agent read ram.rs whole, fixed one wrong doc claim, added a known-allocation footprint test (touch 200 MiB, footprint grows by 100 MiB or more), ran tldr-governor lib ram tests (10 passed) and clippy -D warnings on macOS (exit 0, logs in reports_dev/starve). Linux branches compiled by the worker (musl clippy), never run. Not done: the Linux target clippy fails on an older slots.rs:235 unnecessary_cast. Still open for slice 1: token flock files and atomic reservation with the CPU slots, the supervisor footprint watchdog (warn first), governor status fields, exit 76 and docs.

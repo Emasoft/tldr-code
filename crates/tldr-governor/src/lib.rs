@@ -13,6 +13,7 @@ pub mod admission;
 pub mod gate;
 pub mod job;
 pub mod load;
+pub mod ram;
 pub mod slots;
 pub mod supervisor;
 
