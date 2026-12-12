@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 
 use crate::admission;
 use crate::load;
+use crate::ram::{self, TokenGuard};
 use crate::slots::{self, Holder, Lane, SlotGuard};
 use crate::supervisor::{self, Duty, Outcome};
 
@@ -39,6 +40,12 @@ pub struct Config {
     pub ncpu: usize,
     pub max_threads_per_job: usize,
     pub queue_timeout: Duration,
+    /// RAM tokens a job reserves on admission (TRDD-AP4YKG3G). 0 (the default) reserves
+    /// nothing and touches no token file, so the gate behaves as before the RAM budget.
+    pub ram_tokens_per_job: usize,
+    /// Tokens the RAM cap is cut into (`ram::token_count` of `ram::cap_bytes`); only read
+    /// when `ram_tokens_per_job > 0`.
+    pub ram_total_tokens: usize,
 }
 
 fn env_number(name: &str) -> Option<u64> {
@@ -54,10 +61,12 @@ pub fn logical_cpus() -> usize {
 
 impl Config {
     /// Read `TLDR_GOVERNOR_DIR`, `TLDR_MAX_WORKERS` (applied to the ceiling at once),
-    /// `TLDR_MAX_THREADS_PER_JOB` and `TLDR_QUEUE_TIMEOUT`.
+    /// `TLDR_MAX_THREADS_PER_JOB`, `TLDR_QUEUE_TIMEOUT` and `TLDR_RAM_CAP` (for the token
+    /// total only: the per-job reservation stays 0, so no job reserves RAM yet).
     pub fn from_env() -> Config {
         let max_workers = env_number("TLDR_MAX_WORKERS").unwrap_or(0);
         admission::set_max_workers(usize::try_from(max_workers).unwrap_or(0));
+        let ram_cap = std::env::var("TLDR_RAM_CAP").ok();
         Config {
             dir: slots::resolve_dir(),
             ncpu: logical_cpus(),
@@ -68,6 +77,11 @@ impl Config {
             queue_timeout: Duration::from_secs(
                 env_number("TLDR_QUEUE_TIMEOUT").unwrap_or(DEFAULT_QUEUE_TIMEOUT_SECS),
             ),
+            // Opt-in (TRDD-AP4YKG3G M1 slice 1): off until a caller sets it.
+            ram_tokens_per_job: 0,
+            ram_total_tokens: ram::cap_bytes(ram_cap.as_deref(), ram::physical_ram_bytes())
+                .map(ram::token_count)
+                .unwrap_or(0),
         }
     }
 }
@@ -88,11 +102,13 @@ impl From<io::Error> for AcquireError {
     }
 }
 
-/// The slots a job holds. They are released when the grant is dropped.
+/// The slots a job holds, and its RAM tokens when the config reserves any. Both are released
+/// when the grant is dropped (fields drop in declaration order: the slots, then the tokens).
 #[derive(Debug)]
 pub struct Grant {
     slots: Vec<SlotGuard>,
     pub lane: Lane,
+    tokens: Option<TokenGuard>,
 }
 
 impl Grant {
@@ -104,6 +120,44 @@ impl Grant {
     pub fn slots(&self) -> &[SlotGuard] {
         &self.slots
     }
+
+    /// RAM tokens the job holds (0 when the config reserves none).
+    pub fn ram_tokens(&self) -> usize {
+        self.tokens.as_ref().map_or(0, TokenGuard::count)
+    }
+}
+
+/// Turn the admitted `slots` into a grant, reserving `cfg.ram_tokens_per_job` RAM tokens all
+/// or nothing (TRDD-AP4YKG3G). The caller still holds its turnstile, so no other job of the
+/// lane can slip in between the slot and the token decision. `Ok(None)` when the tokens are
+/// not free: `slots` was consumed and is dropped here, so the caller waits holding nothing and
+/// a queue timeout cannot leak a slot. With `ram_tokens_per_job == 0` no token file is touched
+/// (not even the dir), so the gate behaves exactly as before the RAM budget. A reservation
+/// larger than the whole budget can never be met, so it is an `InvalidInput` error at once
+/// instead of a wait that would always run out the queue timeout and look like a busy machine.
+fn finish_grant(cfg: &Config, slots: Vec<SlotGuard>, lane: Lane) -> io::Result<Option<Grant>> {
+    let tokens = if cfg.ram_tokens_per_job == 0 {
+        None
+    } else {
+        if cfg.ram_tokens_per_job > cfg.ram_total_tokens {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "a job reserves {} RAM tokens but the budget has only {}",
+                    cfg.ram_tokens_per_job, cfg.ram_total_tokens
+                ),
+            ));
+        }
+        match ram::try_acquire_tokens(&cfg.dir, cfg.ram_total_tokens, cfg.ram_tokens_per_job)? {
+            Some(guard) => Some(guard),
+            None => return Ok(None),
+        }
+    };
+    Ok(Some(Grant {
+        slots,
+        lane,
+        tokens,
+    }))
 }
 
 /// Sequence number that keeps the waiter files of one process apart.
@@ -223,11 +277,11 @@ fn acquire_light(cfg: &Config) -> Result<Grant, AcquireError> {
         if let Some(turnstile) = slots::try_turnstile(&cfg.dir, Lane::Light)? {
             loop {
                 if let Some(slot) = slots::try_acquire_in(&cfg.dir, range.clone())? {
-                    drop(turnstile);
-                    return Ok(Grant {
-                        slots: vec![slot],
-                        lane: Lane::Light,
-                    });
+                    // RAM tokens not free: the slot was released in `finish_grant`; wait on.
+                    if let Some(grant) = finish_grant(cfg, vec![slot], Lane::Light)? {
+                        drop(turnstile);
+                        return Ok(grant);
+                    }
                 }
                 wait.pause(None)?;
             }
@@ -291,11 +345,15 @@ fn acquire_heavy(cfg: &Config) -> Result<Grant, AcquireError> {
                         let held = admission::Held { total: 1, heavy: 1 };
                         take_extras(cfg, &range, &mut taken, held, e, per_core)?;
                     }
-                    drop(turnstile);
-                    return Ok(Grant {
-                        slots: taken,
-                        lane: Lane::Heavy,
-                    });
+                    if let Some(grant) = finish_grant(cfg, taken, Lane::Heavy)? {
+                        drop(turnstile);
+                        return Ok(grant);
+                    }
+                    // RAM tokens not free: the slots were released in `finish_grant`. Wait one
+                    // tick inside the queue deadline (still holding the turnstile) and decide
+                    // again from a fresh read of the slot totals.
+                    wait.pause(Some(ADMISSION_TICK))?;
+                    continue;
                 }
             }
             let load = load::measure(&cfg.dir, true)?;
@@ -312,11 +370,12 @@ fn acquire_heavy(cfg: &Config) -> Result<Grant, AcquireError> {
                         heavy: held.heavy + 1,
                     };
                     take_extras(cfg, &range, &mut taken, held, e, per_core)?;
-                    drop(turnstile);
-                    return Ok(Grant {
-                        slots: taken,
-                        lane: Lane::Heavy,
-                    });
+                    // RAM tokens not free: the slots were released in `finish_grant`; the
+                    // pause below is the wait inside the same queue deadline.
+                    if let Some(grant) = finish_grant(cfg, taken, Lane::Heavy)? {
+                        drop(turnstile);
+                        return Ok(grant);
+                    }
                 }
             }
             wait.pause(Some(ADMISSION_TICK))?;
@@ -778,6 +837,8 @@ mod tests {
             ncpu: NCPU,
             max_threads_per_job: threads,
             queue_timeout: Duration::from_millis(timeout_ms),
+            ram_tokens_per_job: 0,
+            ram_total_tokens: 0,
         }
     }
 
@@ -857,6 +918,89 @@ mod tests {
         // The light lane is independent of a full heavy lane.
         assert!(acquire(&cfg, Lane::Light).is_ok());
         drop(held);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// TRDD-AP4YKG3G M1 slice 1: a job reserves its RAM tokens with its slots, all or nothing;
+    /// a job that finds them taken waits holding no slot and times out with the busy error.
+    #[test]
+    fn ram_tokens_are_reserved_with_the_slots_and_block_a_second_job() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-ram-tokens");
+        let cfg = Config {
+            ram_total_tokens: 2,
+            ram_tokens_per_job: 2,
+            ..config(&dir, 400, 1)
+        };
+        // Light lane: 2 light slots and no load check, so the second job always finds a free
+        // slot and only the RAM tokens can make it wait.
+        let first = acquire(&cfg, Lane::Light).unwrap();
+        assert_eq!(ram::tokens_held(&dir, 2).unwrap(), 2);
+        let started = Instant::now();
+        match acquire(&cfg, Lane::Light) {
+            Err(AcquireError::Timeout { .. }) => {}
+            other => panic!("expected a timeout, got {other:?}"),
+        }
+        assert!(started.elapsed() >= Duration::from_millis(400));
+        // The failed attempt released its slot and its waiter file.
+        assert_eq!(slots::read_totals(&dir, NCPU).unwrap().held.total, 1);
+        assert_eq!(queued(&dir), 0);
+        drop(first);
+        assert_eq!(ram::tokens_held(&dir, 2).unwrap(), 0);
+        let second = acquire(&cfg, Lane::Light).unwrap();
+        assert_eq!(ram::tokens_held(&dir, 2).unwrap(), 2);
+        drop(second);
+        // Heavy lane, nothing held (T = 0 path): tokens taken outside any grant make it time
+        // out without keeping a slot, and it succeeds once they are free.
+        let outside = ram::try_acquire_tokens(&dir, 2, 2).unwrap().unwrap();
+        assert!(matches!(
+            acquire(&cfg, Lane::Heavy),
+            Err(AcquireError::Timeout { .. })
+        ));
+        assert_eq!(slots::read_totals(&dir, NCPU).unwrap().held.total, 0);
+        drop(outside);
+        let heavy = acquire(&cfg, Lane::Heavy).unwrap();
+        assert_eq!(heavy.ram_tokens(), 2);
+        assert_eq!(ram::tokens_held(&dir, 2).unwrap(), 2);
+        drop(heavy);
+        assert_eq!(ram::tokens_held(&dir, 2).unwrap(), 0);
+        // A reservation larger than the whole budget fails at once, holding no slot, instead
+        // of waiting out the queue timeout.
+        let oversized = Config {
+            ram_total_tokens: 1,
+            ..cfg.clone()
+        };
+        let started = Instant::now();
+        assert!(matches!(
+            acquire(&oversized, Lane::Light),
+            Err(AcquireError::Io(ref e)) if e.kind() == io::ErrorKind::InvalidInput
+        ));
+        assert!(started.elapsed() < Duration::from_millis(400));
+        assert_eq!(slots::read_totals(&dir, NCPU).unwrap().held.total, 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// With `ram_tokens_per_job == 0` (the default) the gate grants as before and never
+    /// touches a RAM token file.
+    #[test]
+    fn ram_tokens_off_by_default_reserve_nothing() {
+        // (temp_dir below holds the serial lock)
+        let dir = temp_dir("gate-ram-off");
+        let cfg = config(&dir, 5000, 1);
+        assert_eq!(cfg.ram_tokens_per_job, 0);
+        // Heavy first, with nothing held (T = 0, no load check), then light (no load check).
+        let heavy = acquire(&cfg, Lane::Heavy).unwrap();
+        let light = acquire(&cfg, Lane::Light).unwrap();
+        assert_eq!(heavy.threads(), 1);
+        assert_eq!(light.threads(), 1);
+        assert_eq!(ram::tokens_held(&dir, 64).unwrap(), 0);
+        let token_files = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with("ram-"))
+            .count();
+        assert_eq!(token_files, 0);
+        drop((heavy, light));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

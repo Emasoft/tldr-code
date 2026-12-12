@@ -339,6 +339,8 @@ fn nested_tldr_runs_in_process_inside_the_parent_grant() {
         ncpu: gate::logical_cpus(),
         max_threads_per_job: 1,
         queue_timeout: Duration::from_secs(20),
+        ram_tokens_per_job: 0,
+        ram_total_tokens: 0,
     };
     let grant = gate::acquire(&cfg, slots::Lane::Heavy).expect("the only heavy slot");
     assert_eq!(grant.threads(), 1);
@@ -668,6 +670,8 @@ fn descendant_in_another_process_group_queues_and_leaves_the_slot_held() {
         ncpu: gate::logical_cpus(),
         max_threads_per_job: 1,
         queue_timeout: Duration::from_secs(20),
+        ram_tokens_per_job: 0,
+        ram_total_tokens: 0,
     };
     let heavy = slots::slot_range(cfg.ncpu, slots::Lane::Heavy).start;
     let job = {

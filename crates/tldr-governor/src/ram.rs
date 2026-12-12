@@ -2,8 +2,10 @@
 //!
 //! Slice 1a: the byte cap, its cut into 256 MB tokens, the token count for an estimate, the
 //! physical RAM of the host and the live footprint of a process. Slice 1c: the token files
-//! (one flock file per token, taken all or nothing, counted without creating anything). Nothing
-//! here is called by the gate or the supervisor yet, so no job changes behaviour.
+//! (one flock file per token, taken all or nothing, counted without creating anything). Only the
+//! gate calls it, and only when `Config::ram_tokens_per_job > 0` (off by default, so no job
+//! changes behaviour yet); the supervisor does not use it. The flock crash-safety is inherited
+//! from the CPU slots and has no killed-holder test of its own.
 
 use std::path::{Path, PathBuf};
 
