@@ -4,7 +4,7 @@ title: Five analysis bugs the rewritten tests exposed
 column: todo
 status: tasked
 created: 2026-12-07T00:26:36+0100
-updated: 2026-12-12T11:07:43+0100
+updated: 2026-12-12T11:18:32+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -63,3 +63,7 @@ Bug 3 fixed for the reported shape in 43bbd00b (builder_v2.rs: a bare Swift call
 ## Swift tests and mutation check 2026-12-12
 
 2f5ae609 adds exposed_3_swift_bare_call_from_free_function_binds_to_the_global_function (4 files: type A, extension A with a bare helper call, global helper, free function with a bare helper call). I ran exposed_3 myself on the current tree: 1 of 1 passed before the new test existed. Mutation check by hand (guard language == swift changed to swiftx, run, restored; git shows no diff after): both Swift tests FAIL without the arm: exposed_3 (caller list is Heap.push only) and the new test at its A.own -> A.helper assertion (edges show A.own -> b.swift helper, the old wrong binding). Only that third assertion was shown able to fail: the two on freeFn pass with or without the arm, so they guard against over-binding in a future change and were not mutation-tested for that. Load 12 at launch. Destination file of A.own -> A.helper (a_ext.swift) remains wrong and is not asserted; the Swift box stays open for it.
+
+## Restored-tree rerun 2026-12-12
+
+After the mutation check and the hand restore of builder_v2.rs (git shows no diff for it), exposed_3 filter rerun on the restored tree: 2 passed, 0 failed, load about 12; both Swift tests green with the arm. The two freeFn assertions are still not shown able to fail.
