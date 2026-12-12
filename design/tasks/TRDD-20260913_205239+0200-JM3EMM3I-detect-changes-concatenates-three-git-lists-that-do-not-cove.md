@@ -1,9 +1,9 @@
 ---
 trdd-id: JM3EMM3I
 title: detect_changes concatenates three git lists that do not cover the same scope
-column: blocked
+column: todo
 created: 2026-09-13T20:52:39+0200
-updated: 2026-09-13T21:03:34+0200
+updated: 2026-12-12T07:38:35+0100
 current-owner: emanuelesabetta
 created-by: emanuelesabetta
 task-type: bugfix
@@ -14,10 +14,11 @@ mandated-by: user
 approved: true
 approval-judge: emanuelesabetta
 approval-datetime: 2026-09-13T20:52:39+0200
-blocked-by: TRDD-M2MUQ7QH
-pre-block-column: todo
+blocked-by: []
+pre-block-column: 
 blocker-probe: git grep -q SCOPE-CONTRACT -- crates/tldr-cli/src/commands/bugbot/changes.rs
 blocker-holds-if: exit-nonzero
+status: tasked
 ---
 
 # detect_changes concatenates three git lists that do not cover the same scope
@@ -70,3 +71,7 @@ Acceptance
 - 2026-09-13T20:52:39+0200 — MANDATE issued by emanuelesabetta (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
 - 2026-09-13T20:56:15+0200 — column → backburner. blocked on a contract decision only the bugbot owner can make, and on the --full-name fix landing; todo would claim it is ready to work
 - 2026-09-13T20:59:43+0200 — column → blocked. blocked on TRDD-M2MUQ7QH landing (same call site, concurrent work would conflict) and on a contract decision only the bugbot owner can make; backburner means deferred-by-design and is drift-exempt, which would bury a card that should be picked up as soon as the fix lands
+
+## Status
+
+2026-12-12 fix landed in 9b54bdb8: option A (repo-wide), SCOPE-CONTRACT line added (its probe now holds), ls-files runs from repo_root, new test test_detect_changes_scope_is_repo_wide_for_modified_and_untracked_outside_project; worker run: test_detect_changes 16/16, fmt and clippy clean. NOT done: the 4th acceptance box (the new test fails on the old code, failure quoted) was not checked; the staged and base-ref branches have no outside-project test. Card stays in todo until the fail-first check is run.
