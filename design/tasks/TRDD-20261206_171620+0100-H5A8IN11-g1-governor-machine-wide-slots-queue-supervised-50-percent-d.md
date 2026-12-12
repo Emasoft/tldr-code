@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-12T08:08:47+0100
+updated: 2026-12-12T08:37:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -142,3 +142,7 @@ Correction: the cap gate is NOT reports_dev/yh1u942p-ts/gate-run2.sh (that is th
 ## Status
 
 2026-12-12 quiet-gate rerun on the 9de46e9b release build (report reports/H5A8IN11/20261212_080643+0100-quiet-gates-rerun-9de46e9b.md, scored by a worker, read by me; one run per gate; window fired 07:45:33 at external_load_cores 3.85 but the cpu step ran at external 7 to 9.2 cores, 1-min load up to 29.85, so not a quiet host throughout). PASS as upper bounds: cpu ratio max 0.508 (<= 0.55), duty max 0.500, 30 of 30 exit 0, 13 of 30 runs throttled to duty 0.1; gate4 loaded light calls median 15.0 ms, p95 19.9 ms (20 ms contract, margin 0.1 ms, max 21.7); gate5 no self-abort, 0 s above load 40. NOT CONCLUSIVE as on 2026-12-11: gate4 heavy lane never full (max 3 jobs, 4 slots), gate5 never reached 300 s (drain end t=275). NOT SCORED: gate5 exit 75 18 of 302 = 5.96 percent, about 20x the 2026-12-11 rate (0.30), below 2026-12-09 (9.0), no numeric threshold exists; calls, search and structure took the 75s, body, extract, imports none. The thresholds are the ones of the 2026-12-11 report (my own picks). Still untested: light-lane starvation, governor_kill_v1, governor_router_v1, governor_mcp_v1, daemon_never_computes_v1; the build contains the RAM-watchdog and light-lane commits (70cac261 is an ancestor of 9de46e9b), but the watchdog is inert while ram_tokens_per_job is 0.
+
+## Suite runs 2026-12-12
+
+Four governor suites run once each on the debug build compiled from the current tree (HEAD 9b54bdb8 plus docs), CARGO_TARGET_DIR target-shared, load 1-min 9 to 10 at launch: governor_kill_v1 9 of 9 passed (5.57 s; SIGKILL and SIGTERM of the front while the job runs and while it is stopped, nested tldr and linter children, supervisor-is-parent and not-parent cases), governor_router_v1 4 of 4 (2.11 s), governor_mcp_v1 6 of 6 (6.25 s), daemon_never_computes_v1 9 of 9 (2.76 s). Raw output reports_dev/gk/. Passing says the code paths these suites assert behave as written; it does not verify the 50 percent cap or the queue under a quiet host (gate rerun still open). The light-lane starvation suite was not run in this entry. Single runs, no flake check.
