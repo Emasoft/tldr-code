@@ -141,6 +141,10 @@ pub fn run_front(lane: Lane, args: &[std::ffi::OsString]) -> ExitCode {
 pub fn status_json() -> std::io::Result<serde_json::Value> {
     let cfg = Config::from_env();
     let s = gate::status(&cfg)?;
+    let ram_cap = tldr_governor::ram::cap_bytes(
+        std::env::var("TLDR_RAM_CAP").ok().as_deref(),
+        tldr_governor::ram::physical_ram_bytes(),
+    );
     let holders: Vec<_> = s
         .holders
         .iter()
@@ -166,6 +170,10 @@ pub fn status_json() -> std::io::Result<serde_json::Value> {
         "busy_cores": s.busy_cores,
         "external_load_cores": s.external_load,
         "free_cores": s.free_cores,
+        // Reported only: the cap is not enforced yet (TRDD-AP4YKG3G slice 1).
+        "ram_cap_bytes": ram_cap,
+        "ram_tokens": ram_cap.map(tldr_governor::ram::token_count),
+        "ram_enforced": false,
         "governor_dir": cfg.dir,
     }))
 }

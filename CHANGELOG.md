@@ -4,6 +4,9 @@
 
 ### Added
 
+- **`tldr governor status` reports the RAM cap** (TRDD-AP4YKG3G). New fields `ram_cap_bytes`
+  (`TLDR_RAM_CAP`, e.g. `2G`, or 15 percent of physical RAM), `ram_tokens` (the cap in 256 MB
+  tokens) and `ram_enforced`, which is `false`: nothing is queued or stopped by the cap yet.
 - **Single-file reads take the governor light lane** (TRDD-H5A8IN11). `structure`, `extract`,
   `imports` and `search` on one file of at most 2 MiB no longer wait behind a folder job; before,
   only `body` used that lane.

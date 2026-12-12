@@ -98,8 +98,12 @@ the command exits 1: a job never runs unthrottled.
 
 Prints JSON: `ncpu`, `ceiling`, `light_slots`, `heavy_slots`, `slots_held` (slot, lane, pid,
 `cpu_rate_cores`, `duty`), `threads_held`, `queued`, `tldr_load_cores` (R), `busy_cores`,
-`external_load_cores` (E), `free_cores`, `governor_dir`. `busy_cores`, `external_load_cores` and
-`free_cores` are `null` while no load baseline exists.
+`external_load_cores` (E), `free_cores`, `ram_cap_bytes`, `ram_tokens`, `ram_enforced`,
+`governor_dir`. `busy_cores`, `external_load_cores` and `free_cores` are `null` while no load
+baseline exists. `ram_cap_bytes` is `TLDR_RAM_CAP` or 15 percent of physical RAM (`null` when
+neither is known), `ram_tokens` is that cap in 256 MB tokens, and `ram_enforced` is `false`: the
+RAM cap is only reported so far, no job is queued or stopped by it (TRDD-AP4YKG3G, slice 1 in
+progress).
 
 ## Environment variables
 
@@ -109,6 +113,7 @@ Prints JSON: `ncpu`, `ceiling`, `light_slots`, `heavy_slots`, `slots_held` (slot
 | `TLDR_MAX_WORKERS` | `floor(ncpu/2)` | lowers the hard ceiling (it cannot raise it above `floor(ncpu/2)`) |
 | `TLDR_MAX_THREADS_PER_JOB` | 4 | most threads one heavy job takes |
 | `TLDR_QUEUE_TIMEOUT` | 90 | seconds to wait for a slot before exit 75 |
+| `TLDR_RAM_CAP` | 15 percent of physical RAM | RAM cap for all tldr processes (`64M`, `2G`, bytes); shown by `governor status`, not enforced yet |
 | `TLDR_GOVERNOR_TRACE` | unset | file that receives one `start` and one `end` line per job (pid, lane, threads, cycles, wall, user and sys CPU, duty); used by the tests |
 
 ## Exit codes

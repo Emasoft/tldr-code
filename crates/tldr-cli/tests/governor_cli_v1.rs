@@ -739,9 +739,29 @@ fn governor_status_is_valid_json() {
         "busy_cores",
         "external_load_cores",
         "free_cores",
+        "ram_cap_bytes",
+        "ram_tokens",
+        "ram_enforced",
     ] {
         assert!(v.get(key).is_some(), "missing {key}");
     }
     drop(held);
     // (the slot guard is released here)
+}
+
+/// `TLDR_RAM_CAP` sets the reported RAM cap and its token count (256 MB tokens); the cap is
+/// reported but not yet enforced (TRDD-AP4YKG3G slice 1).
+#[test]
+fn status_reports_the_ram_cap_and_tokens() {
+    let gov = TempDir::new().unwrap();
+    let out = tldr(gov.path())
+        .env("TLDR_RAM_CAP", "1G")
+        .args(["governor", "status"])
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    assert_eq!(v["ram_cap_bytes"].as_u64(), Some(1024 * 1024 * 1024));
+    assert_eq!(v["ram_tokens"].as_u64(), Some(4));
+    assert_eq!(v["ram_enforced"].as_bool(), Some(false));
 }
