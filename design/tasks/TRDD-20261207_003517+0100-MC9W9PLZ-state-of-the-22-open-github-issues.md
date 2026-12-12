@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-11T15:35:28+0100
+updated: 2026-12-12T08:24:28+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -47,3 +47,7 @@ Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom
 ## Issue 36
 
 2026-12-10: issue 36 (opened after the reruns) is fixed locally in 3cfa1147, card 2DRHH1X6 complete. The named-file half was already fixed by J67Z5SR9. Not posted or closed on GitHub: owner only.
+
+## Issue 21 rerun on HEAD (2026-12-12)
+
+Release build target-shared/release/tldr at HEAD, llm-externalizer scripts/llm-ext/src/bench-spawn.test.ts, no --project, -v: found spawnDetachedBench via its relative import in 0.86 s wall, 13 MB RSS, exit 0; absent symbol (worst case, full fallback walk) exits 20 'not found' in 1.92 s, 14 MB RSS. The -v line now names the auto-detected root (scripts/llm-ext, the package marker, not the ~37,700-file git root) and says it walks only if the name is missing from the file and its relative imports. Both 'Expected' items of issue 21 are met on this pair. Not reproduced: the issue's root detection may have picked the git root then; a file with no package marker below the git root was not tested. Raw output reports_dev/issue21/. Nothing posted or closed on GitHub (owner-only).
