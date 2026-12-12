@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-12T00:08:56+0100
+updated: 2026-12-12T02:01:57+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -134,3 +134,7 @@ Unexplained intermittent failure: supervisor::tests::leftover_that_ignores_sigte
 ## Governor suites 2026-12-12
 
 Run one at a time on target-shared at host load 130-190 (log reports_dev/starve/suites.log): governor_kill_v1 9 passed, governor_router_v1 4, governor_mcp_v1 6, daemon_never_computes_v1 9, governor_cli_v1 16 (all ok). tldr-governor --lib: 93 passed, 2 FAILED in a full parallel run (gate::tests::child_cpu_time_of_a_busy_process_grows, run_cancellable_stops_the_job_on_cancel); both pass alone (1 of 1 each, 0.15 s and 0.42 s). The first is a 150 ms wall busy loop asserting more than 50 ms CPU, which a saturated host can starve; the second is timing based. Not shown to be caused by c410858a or 7d7a4c42 (gate.rs untouched), but the intermittent supervisor failure from 2026-12-11 is still unexplained and the lib module has no green full run yet. Not run: the supervisor leak check (loop the module, snapshot the process table on failure).
+
+## Cap gate runner 2026-12-12
+
+Correction: the cap gate is NOT reports_dev/yh1u942p-ts/gate-run2.sh (that is the YH1U942P call-graph identity gate); my session cron 205714f6 named it by mistake and is deleted. The real runner is reports_dev/quiet-gates/run.sh: it builds the release binary of the current HEAD into target-shared (started 2026-12-12 02:01 at head bd5ac92e), then polls every 60 s until the 1-minute load is under 7, the 5-minute load under 10 and governor status external_load_cores under 5 (these thresholds are the 2026-12-11 choice of the main agent, not an owner order), then runs gate4, gate5 and cpu from reports_dev/soak3 and writes reports_dev/quiet-gates/log.txt, gate4.out, gate5.out, cpu.out and status before/after JSON. Pass criteria are in reports/H5A8IN11/20261211_215356+0100-quiet-gates-fired.md (gate 4: light body calls stay fast beside a full heavy lane; gate 5: mixed soak, no self-abort, exit 75 rate low, trace starts equal ends; cpu: (user+sys)/(wall x threads) at most 0.55, duty at most 0.5). It runs unattended in the background of this session; if the session or the machine restarts it must be started again with: bash reports_dev/quiet-gates/run.sh. Results still need scoring by hand against those criteria.
