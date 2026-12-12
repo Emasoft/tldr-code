@@ -993,13 +993,19 @@ mod tests {
         let _s = serial();
         let me = std::process::id();
         let before = child_cpu_secs(me).expect("cpu time of self");
+        // Spin until the CPU time itself has grown, not for a fixed wall time: on a loaded host
+        // a 150 ms wall loop can get under 50 ms of CPU (this test failed that way in a full
+        // parallel run at load 130 to 190). The wall bound only stops a clock that never moves.
         let t = Instant::now();
         let mut x = 0u64;
-        while t.elapsed() < Duration::from_millis(150) {
-            x = x.wrapping_add(std::hint::black_box(1));
+        let mut after = before;
+        while after - before <= 0.05 && t.elapsed() < Duration::from_secs(30) {
+            for _ in 0..1_000_000 {
+                x = x.wrapping_add(std::hint::black_box(1));
+            }
+            after = child_cpu_secs(me).expect("cpu time of self");
         }
         assert!(x > 0);
-        let after = child_cpu_secs(me).expect("cpu time of self");
         assert!(after - before > 0.05, "{before} -> {after}");
     }
 
