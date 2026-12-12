@@ -96,7 +96,15 @@ tldr dead src/ --max-items 50
 # Create .tldrignore
 echo "vendor/" >> .tldrignore
 echo "node_modules/" >> .tldrignore
+echo "dist/" >> .tldrignore     # bundled build output, if it is not authored source
 ```
+
+   The call graph also parses `.js`, `.mjs` and `.cjs` files, `dist/` included. On one TypeScript
+   package, two bundled `.js` files in `dist/` (25.9 MB) accounted for about 8.9 of the 10.8 CPU-seconds
+   of a search with the call graph, and that run used 19 times the memory of the same search without
+   them (one tree, three runs per arm, loaded host).
+   Ignoring `dist/` also changed the callers and callees listed on two authored cards, so use it only
+   when `dist/` holds build output and not source you want in the graph.
 
 ### Out of memory on large codebase
 
