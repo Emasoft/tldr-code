@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T06:52:11+0100
+updated: 2026-12-12T10:28:44+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -70,3 +70,7 @@ d71f95d5: run_cancellable sets outcome.code to gate::EXIT_MEMORY on a watchdog k
 ## Decision: per-job RAM reservation stays 0 2026-12-12
 
 Main agent decision, reversible: ram_tokens_per_job stays 0 in from_env until a run on a large tree (about 30k files) measures both peak RSS and physical footprint for structure, calls and call-graph search. Reason: the candidate factors are single runs of peak RSS, the watchdog kills on physical footprint (different metric), and a wrong factor kills legitimate jobs after 5 s with exit 76. Checked readers of code 137: only tldr-mcp job.rs lines 207-226 and governor_front run_front; governor_cli_v1.rs only asserts signaled is false for a zero-token run.
+
+## Memory measurement on a substitute tree 2026-12-12
+
+Tree: the llm-externalizer repo root (TypeScript; about 37,700 .ts files per issue 21, not counted here), NOT the 33,895-file Python tree of the incident; release binary 07:06 (9de46e9b gate build), governed, one run per command, 1500 s cap each, 1-min load 8 to 91 during the runs (start 9, end 90.8). Structure: exit 124 at 1500 s, no peak (the time -l row is the front only, 9.9 MB; the job was not sampled for this run). Calls: exit 124 at 1500 s; job RSS sampled every 30 s from ps (rss.log): 0.43 GB at 5 min, 1.54 GB at 11 min, 2.78 GB at 24.5 min and still growing at the kill, so the true peak is higher and unmeasured. Search --regex spawnDetachedBench --lang typescript -k 1000: exit 0, 613 s wall, 86.7 s user + 14.8 s sys, max RSS 1.84 GB by time -l (sampled job maximum 1.74 GB, so sampling at 30 s missed about 0.1 GB). RSS only, not the physical footprint the watchdog kills on; one run each; a different language and tree than the earlier 33,895-file Python figures, so it is not a basis for a per-command factor and ram_tokens_per_job stays 0. What it does show: whole-tree calls on a 37k-file tree exceeds the 2.78 GB RSS after 25 governed minutes, about 11 tokens of 256 MB and over the 38-token cap's 7 percent; a search of the same tree peaks near 1.8 GB. Raw files reports_dev/m1mem/.
