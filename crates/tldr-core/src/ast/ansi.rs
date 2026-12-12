@@ -376,11 +376,13 @@ impl Parser {
         }
     }
 
-    /// Applies the CSI final bytes that change visible text on the current line: K (erase in
-    /// line), C (cursor forward) and G (cursor to column). Other finals change nothing visible,
-    /// and neither does a parameter that is not plain decimal digits (`?`, `;`, intermediates).
+    /// line), C (cursor forward), D (cursor back) and G (cursor to column). Other finals change
+    /// nothing visible, and neither does a parameter that is not plain decimal digits (`?`, `;`,
+    /// intermediates).
     fn apply_csi(&mut self, final_char: char, params: &str) {
-        if !matches!(final_char, 'K' | 'C' | 'G') || !params.bytes().all(|b| b.is_ascii_digit()) {
+        if !matches!(final_char, 'K' | 'C' | 'D' | 'G')
+            || !params.bytes().all(|b| b.is_ascii_digit())
+        {
             return;
         }
         let n = params.bytes().fold(0usize, |n, b| {
@@ -413,6 +415,9 @@ impl Parser {
                 }
                 _ => {}
             },
+            // D: cursor back n columns, stopping at column 0 (the cursor moves only; the text
+            // under it stays until a write overwrites it).
+            'D' => self.cursor = self.cursor.saturating_sub(n.max(1)),
             // The cap is relative to the line, so a long line never moves the cursor backward.
             'C' => {
                 let cap = self.buf.len().saturating_add(CSI_CURSOR_MAX);
@@ -770,5 +775,19 @@ mod tests {
     #[test]
     fn line_erases_within_the_budget_still_blank_text() {
         assert_eq!(parse_str("abc\x1b[2K").visible, "   ");
+    }
+
+    #[test]
+    fn cursor_back_lets_a_write_overwrite_earlier_text() {
+        // abc, back two columns, X: the cursor sits on b.
+        assert_eq!(parse_str("abc\x1b[2DX").visible, "aXc");
+        // No count means one column.
+        assert_eq!(parse_str("abc\x1b[DX").visible, "abX");
+    }
+
+    #[test]
+    fn cursor_back_stops_at_column_zero() {
+        assert_eq!(parse_str("ab\x1b[99DX").visible, "Xb");
+        assert_eq!(parse_str("ab\x1b[99999999999999999999DX").visible, "Xb");
     }
 }

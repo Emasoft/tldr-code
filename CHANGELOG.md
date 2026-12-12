@@ -27,6 +27,9 @@
 
 ### Fixed
 
+- **ANSI cursor-back (`ESC[nD`) is applied to the visible text** (TRDD-AFBD76TV). A redraw such
+  as `abc ESC[2D X` read `abcX`; it now reads `aXc`, and the cursor stops at column 0. Cursor
+  position (`H`) and screen erase (`J`) stay unhandled: there is no screen model.
 - **`search --regex ... --lang X` on a folder no longer hangs on a FIFO** (TRDD-55TNC6W0). A FIFO,
   socket or device whose name matched the extension list (a `p.py` made with `mkfifo`) was
   opened by the search, and opening a FIFO with no writer blocks forever; a folder run gave no

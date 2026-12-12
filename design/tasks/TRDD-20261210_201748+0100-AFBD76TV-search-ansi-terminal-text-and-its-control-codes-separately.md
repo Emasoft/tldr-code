@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-12T01:22:39+0100
+updated: 2026-12-12T01:37:38+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -68,3 +68,7 @@ All six acceptance boxes ticked on a run of tldr-core search_ansi_v1 (21 passed,
 ## Erase budget 2026-12-12
 
 Quadratic ESC[1K/2K fixed: erase_left budget (2 x input units + 1024) in crates/tldr-core/src/ast/ansi.rs. Measured before: crafted line of a followed by ESC[1K, 100 KB 0.09 CPU-s, 400 KB 1.3 CPU-s, 1.6 MB over 200 s wall (release c410858a). New test repeated_line_erases_stay_within_the_erase_budget fails with an unlimited budget (412 s) and passes with it; ansi lib tests 39 passed, search_ansi_v1 21 passed. Not rerun on the release binary or at 1.6 MB with the fix. Trade: once the budget is spent further erases are skipped, erased text stays visible.
+
+## Cursor back 2026-12-12
+
+ESC[nD (cursor back) handled in apply_csi: abc ESC[2D X reads aXc, stops at column 0, huge counts saturate; 2 new tests, ansi lib 41 passed (2 ignored), search_ansi_v1 21 passed. Cursor position H and screen erase J stay unhandled by design (no screen model); the card's first-version rule was one line, CR and BS only.
