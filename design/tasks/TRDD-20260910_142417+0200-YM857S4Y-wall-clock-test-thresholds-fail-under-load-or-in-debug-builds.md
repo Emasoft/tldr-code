@@ -3,7 +3,7 @@ trdd-id: YM857S4Y
 title: Wall-clock test thresholds fail under load or in debug builds
 column: todo
 created: 2026-09-10T14:24:17+0200
-updated: 2026-09-10T14:24:17+0200
+updated: 2026-12-12T02:05:34+0100
 current-owner: session-claude
 task-type: bugfix
 scope: project
@@ -94,3 +94,7 @@ For each bucket, on evidence, with the reason recorded:
   there too.
 
 ## Notes
+
+## CPU-time test 2026-12-12
+
+gate::tests::child_cpu_time_of_a_busy_process_grows now spins until child_cpu_secs has grown by 50 ms (30 s wall bound) instead of a fixed 150 ms wall loop; full tldr-governor lib run 111 passed at load about 17 (reports_dev/starve/test-lib3.log). One run; the flake is not shown gone. Not changed: run_cancellable_stops_the_job_on_cancel (failed once in the load 130-190 run, passes alone) and the supervisor leftover_that_ignores_sigterm test (failed once at 74 ms, cause unknown).
