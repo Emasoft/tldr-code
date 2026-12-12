@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T03:46:57+0100
+updated: 2026-12-12T03:48:45+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -56,3 +56,7 @@ Correction: governor status fields (ram_cap_bytes, ram_tokens, ram_enforced=fals
 ## Watchdog wiring 2026-12-12
 
 fc7c873c: MemWatch in the gate run, kill after 5 s grace (provisional), CLI front exits 76 with no stdout; inert while ram_tokens_per_job is 0. OPEN: no end-to-end kill test; trace and MCP still show 137; direct child only; no more-tokens-before-kill; mib rounds down; 5 s grace and 100 ms interval unmeasured; docs not updated; turnstile held on token miss; nothing sets ram_tokens_per_job so the cap is still not enforced.
+
+## Candidate token factors 2026-12-12
+
+From reports/AP4YKG3G/20261212_003242+0100-rss-per-command.md (one run per cell, loaded host, two trees): peak RSS of the job child on 26.8 MB of mixed-language input was structure 42 MB, calls 201 MB, search with call graph 202 MB; on 1.7 MB of Python, calls 59 MB, structure 18 MB; process floor about 13 MB. Candidate estimate in bytes: 13 MB plus 2 x input for structure, plus 8 x input for calls and call-graph search, 1 token (256 MB) minimum; a job over its estimate is killed by the watchdog so the factors must err high. NOT adopted: needs a measurement on a large tree (30k files), and an input-size scan before admission would cost a walk per command. Decision for the main agent or owner: adopt these as the first factors, or keep per_job at 0 until measured.
