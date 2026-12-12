@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-12T08:26:47+0100
+updated: 2026-12-12T08:32:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -55,3 +55,7 @@ Release build target-shared/release/tldr, binary mtime 2026-12-12 07:06 = the 9d
 ## Issue 33 rerun and open count (2026-12-12)
 
 Issue 33 command run as filed (search --regex curl on the home-folder .zshrc, -k 1000) with the same 9de46e9b-era release binary: 0.05 s wall, 11 MB RSS, exit 0, no stall. Stdout (126 bytes) was deleted unread because the file may hold credentials, so the result count is unknown; 0.05 s fits the quick empty of issue 25, not a walk. This does not show the stall fixed under load; no claim for GitHub. Live open list read from GitHub on 2026-12-12: 25 issues (5 and 15 to 38); the card title says 22 and predates 35 to 37.
+
+## Issue 21 git-root pair (2026-12-12)
+
+Issue's own pair (a.ts, b.ts importing ./a, folder with no package marker, under the llm-externalizer git root; binary 07:06 gate build, only later crate commit bugbot). -v line: 'Cross-file project root: /Volumes/EmaUITEK4TBSSD/Code/llm-externalizer (auto-detected ...)'; other markers than package.json were not checked. Relative-import case, no --project: exit 0, a.ts line 1, 0.08 s wall. Symbol absent from the pair (full fallback walk): killed by the 130 s cap, exit 124, no output, wall 130.16 s but only 0.13 s user and 0.72 s sys, 10 MB RSS: the lookup was waiting, not computing; cause not shown (directory walk I/O, governor duty or load all fit). So the import-first half of the issue's Expected is met on its own pair; the fallback walk on the 37,700-file root still does not finish in 130 s. Scratch fixtures deleted. Nothing posted on GitHub (owner-only).
