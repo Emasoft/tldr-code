@@ -4,7 +4,7 @@ title: coupling --timeout cannot fire while the project call graph is built
 column: todo
 status: tasked
 created: 2026-12-08T01:55:18+0100
-updated: 2026-12-12T14:33:14+0100
+updated: 2026-12-12T14:47:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -28,3 +28,7 @@ Found by the 0M2P188T investigation (reports/0M2P188T/20261208_014750+0100-coupl
 ## Worker attempt 2026-12-12
 
 A worker was sent with the three files named on this card and stopped without edits: the fix also needs crates/tldr-core/src/callgraph/builder.rs (build_project_call_graph builds the BuildConfig internally with no way to pass a deadline, and map_build_error is an exhaustive match so a new BuildError variant needs an arm). Other exhaustive BuildError matches and the BuildConfig literal sites are UNKNOWN: the whole-crate searches never finished at load 70 to 110. Alternative the worker declined: call build_project_call_graph_v2 directly from coupling.rs, which duplicates build_ir. Next time: widen the file list to builder.rs and types.rs and run the single-scope search 'BuildError::FeatureNotEnabled' first. The coupling call is inside augment_with_project_call_graph (about line 1515 by the report, not verified). The worker left three whole-tree searches running; I killed them (they were this session's processes). Card stays todo, no code changed. Report: reports/coupling-deadline/.
+
+## Plan approved 2026-12-12
+
+Main agent (mandate, min-approval none) approves the plan in reports/coupling-deadline/20261212_142956+0100-fix.md: files types.rs, builder_v2.rs, builder.rs, coupling.rs and lib.rs re-export if needed; new BuildConfig.deadline (Option<Instant>, Default None), BuildError::Timeout mapped to TldrError::Timeout in map_build_error, wrapper build_project_call_graph_with_deadline sharing build_ir, check at the top of the Step-10 per-file loop (builder_v2.rs about L1198), coupling.rs passes the remaining --timeout budget and no longer swallows the error in augment_with_project_call_graph. Not the direct build_project_call_graph_v2 route (duplicates build_ir). Reason: stays inside the existing wrapper path so coupling and calls cannot drift. Risk: a BuildConfig literal without ..Default::default() breaks on the new field; cargo check of the workspace tests will show it.
