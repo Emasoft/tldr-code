@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T04:10:43+0100
+updated: 2026-12-12T04:15:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -64,3 +64,7 @@ From reports/AP4YKG3G/20261212_003242+0100-rss-per-command.md (one run per cell,
 ## Exit 76 outcome and kill test 2026-12-12
 
 d71f95d5: run_cancellable sets outcome.code to gate::EXIT_MEMORY on a watchdog kill, so MCP and trace see 76 (by reading; no test reads a trace line). New gate-level test kills a 320 MiB child under a one-token reservation: passed 4 times at load 33-51, never run at load 60+. run_cancellable_stops_the_job_on_cancel fails inside the run_ group at load 40+ (assertion < 10 s, took 30-36 s) and passes alone (0.4 s at load 41); it also failed in the group before this slice, so it is a group-under-load flake, cause not found. Reader search for code 137 in tldr-cli/src never finished.
+
+## Decision: per-job RAM reservation stays 0 2026-12-12
+
+Main agent decision, reversible: ram_tokens_per_job stays 0 in from_env until a run on a large tree (about 30k files) measures both peak RSS and physical footprint for structure, calls and call-graph search. Reason: the candidate factors are single runs of peak RSS, the watchdog kills on physical footprint (different metric), and a wrong factor kills legitimate jobs after 5 s with exit 76. Checked readers of code 137: only tldr-mcp job.rs lines 207-226 and governor_front run_front; governor_cli_v1.rs only asserts signaled is false for a zero-token run.
