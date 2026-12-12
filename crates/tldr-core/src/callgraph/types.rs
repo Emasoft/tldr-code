@@ -86,6 +86,8 @@ pub(crate) const PYTHON_BUILTINS: &[&str] = &[
 /// - `respect_ignore`: true (respect .tldrignore patterns)
 /// - `parallelism`: 0 (auto-detect based on CPU cores)
 /// - `verbose`: false
+/// - `focus`: None
+/// - `deadline`: None (no time limit)
 #[derive(Clone, Debug)]
 pub struct BuildConfig {
     /// Language to analyze (e.g., "python", "typescript")
@@ -116,6 +118,13 @@ pub struct BuildConfig {
     /// the calls of every file. Parsing and the function/class indices stay
     /// project-wide either way.
     pub focus: Option<CallGraphFocus>,
+
+    /// coupling-deadline-v1 (TRDD-YOM9FCHM): stop the build with
+    /// `BuildError::Timeout` once this instant has passed. Checked at the top of
+    /// each file of Step 10 (call resolution), the step that runs for minutes on
+    /// a large project, so a caller with a `--timeout` is not held past it.
+    /// `None` (the default) never stops the build.
+    pub deadline: Option<std::time::Instant>,
 }
 
 /// search-callgraph-scope-v1 (TRDD-YH1U942P): what a search needs from the call
@@ -152,6 +161,7 @@ impl Default for BuildConfig {
             parallelism: 0, // Auto-detect
             verbose: false,
             focus: None,
+            deadline: None,
         }
     }
 }
@@ -203,6 +213,13 @@ pub enum BuildError {
         /// Instructions or additional context
         message: String,
     },
+
+    /// coupling-deadline-v1 (TRDD-YOM9FCHM): `BuildConfig::deadline` passed
+    /// before call resolution finished. A caller with a wall-clock budget
+    /// (`tldr coupling --timeout`) needs this as its own variant so it can
+    /// report a timeout instead of treating it like any other build failure.
+    #[error("Call graph build timed out: the deadline passed")]
+    Timeout,
 }
 
 // =============================================================================

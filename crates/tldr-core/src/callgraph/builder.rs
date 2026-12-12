@@ -4,6 +4,7 @@
 //! which implements the full cross-file call graph pipeline.
 
 use std::path::Path;
+use std::time::Instant;
 
 use crate::types::{CallEdge, FunctionInfo, Language, ProjectCallGraph, WorkspaceConfig};
 use crate::TldrResult;
@@ -34,7 +35,32 @@ pub fn build_project_call_graph(
     workspace_config: Option<&WorkspaceConfig>,
     respect_ignore: bool,
 ) -> TldrResult<ProjectCallGraph> {
-    let ir = build_ir(root, language, workspace_config, respect_ignore, None)?;
+    build_project_call_graph_with_deadline(root, language, workspace_config, respect_ignore, None)
+}
+
+/// Build the project-wide call graph, stopping once `deadline` has passed.
+///
+/// coupling-deadline-v1 (TRDD-YOM9FCHM): `tldr coupling --timeout` could not
+/// stop a call graph build that ran for minutes, because the build had no way
+/// to be told the budget. Same build as [`build_project_call_graph`] (it shares
+/// `build_ir`, so the edges are the same as `tldr calls`); with `deadline` set,
+/// the build returns `TldrError::Timeout` once that instant passes. `None` never
+/// stops the build.
+pub fn build_project_call_graph_with_deadline(
+    root: &Path,
+    language: Language,
+    workspace_config: Option<&WorkspaceConfig>,
+    respect_ignore: bool,
+    deadline: Option<Instant>,
+) -> TldrResult<ProjectCallGraph> {
+    let ir = build_ir(
+        root,
+        language,
+        workspace_config,
+        respect_ignore,
+        None,
+        deadline,
+    )?;
     Ok(project_graph_from_ir(ir))
 }
 
@@ -57,7 +83,7 @@ pub fn build_project_call_graph_focused(
     respect_ignore: bool,
     focus: CallGraphFocus,
 ) -> TldrResult<FocusedGraph> {
-    let mut ir = build_ir(root, language, None, respect_ignore, Some(focus))?;
+    let mut ir = build_ir(root, language, None, respect_ignore, Some(focus), None)?;
     let skipped = ir
         .warnings
         .iter()
@@ -75,11 +101,13 @@ fn build_ir(
     workspace_config: Option<&WorkspaceConfig>,
     respect_ignore: bool,
     focus: Option<CallGraphFocus>,
+    deadline: Option<Instant>,
 ) -> TldrResult<CallGraphIR> {
     let mut config = BuildConfig {
         language: language.as_str().to_string(),
         respect_ignore,
         focus,
+        deadline,
         ..Default::default()
     };
     config.use_type_resolution = true;
@@ -166,6 +194,12 @@ fn map_build_error(err: BuildError) -> crate::error::TldrError {
             message,
             suggestion: None,
         },
+        // coupling-deadline-v1 (TRDD-YOM9FCHM): the build passed its deadline.
+        // Map it to the existing Timeout error (exit 32) so a caller can tell a
+        // timeout apart from a parse or IO failure.
+        BuildError::Timeout => {
+            TldrError::Timeout("call graph build passed its deadline".to_string())
+        }
     }
 }
 
@@ -409,5 +443,101 @@ mod tests {
             "no edge may start under the ignored directory ign/: {:?}",
             edges
         );
+    }
+
+    /// coupling-deadline-v1 (TRDD-YOM9FCHM): two Python files with one
+    /// cross-file call, so Step 10 has files to visit and the graph has an edge.
+    fn deadline_fixture() -> tempfile::TempDir {
+        let dir = tempfile::TempDir::new().unwrap();
+        std::fs::write(
+            dir.path().join("a.py"),
+            "from b import b\n\ndef a():\n    b()\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("b.py"), "def b():\n    pass\n").unwrap();
+        dir
+    }
+
+    /// coupling-deadline-v1 (TRDD-YOM9FCHM): a deadline that has already passed
+    /// stops the build in Step 10 with `BuildError::Timeout`, so the caller gets
+    /// no IR and no edges; the public wrapper maps it to `TldrError::Timeout`,
+    /// which `tldr coupling` matches. `Instant::now()` is used (not `now - d`,
+    /// which can panic): the check is `now >= deadline`, which a later `now()`
+    /// always meets.
+    #[test]
+    fn test_expired_deadline_returns_timeout() {
+        let dir = deadline_fixture();
+        let config = BuildConfig {
+            language: "python".to_string(),
+            deadline: Some(Instant::now()),
+            ..Default::default()
+        };
+
+        let result = build_project_call_graph_v2(dir.path(), config);
+        assert!(
+            matches!(result, Err(BuildError::Timeout)),
+            "an expired deadline must return BuildError::Timeout, not an IR with edges"
+        );
+
+        let wrapped = build_project_call_graph_with_deadline(
+            dir.path(),
+            Language::Python,
+            None,
+            true,
+            Some(Instant::now()),
+        );
+        assert!(
+            matches!(wrapped, Err(crate::TldrError::Timeout(_))),
+            "the wrapper must return TldrError::Timeout and no graph"
+        );
+    }
+
+    /// coupling-deadline-v1 (TRDD-YOM9FCHM): with no deadline (the default,
+    /// `None`) the build is unchanged, and a deadline that does not pass during
+    /// the build gives the same edges as the default, so the per-file check does
+    /// not alter the output (edges compared as sets). The last check pins that
+    /// `build_project_call_graph` keeps delegating to the wrapper with `None`
+    /// (on its own it would not test the deadline check, which `None` skips).
+    #[test]
+    fn test_no_deadline_matches_default_build() {
+        use std::collections::HashSet;
+
+        let dir = deadline_fixture();
+        let default_config = BuildConfig {
+            language: "python".to_string(),
+            ..Default::default()
+        };
+        assert!(
+            default_config.deadline.is_none(),
+            "the default must be no deadline"
+        );
+        let far_config = BuildConfig {
+            language: "python".to_string(),
+            deadline: Instant::now().checked_add(std::time::Duration::from_secs(3600)),
+            ..Default::default()
+        };
+        assert!(far_config.deadline.is_some());
+
+        let default_ir = build_project_call_graph_v2(dir.path(), default_config).unwrap();
+        let far_ir = build_project_call_graph_v2(dir.path(), far_config).unwrap();
+
+        let default_edges: HashSet<_> = default_ir.edges.iter().cloned().collect();
+        let far_edges: HashSet<_> = far_ir.edges.iter().cloned().collect();
+        assert!(
+            !default_edges.is_empty(),
+            "the fixture must produce edges, or the comparison proves nothing"
+        );
+        assert_eq!(default_edges, far_edges);
+
+        // The old entry point must keep delegating with `None`: its edges equal
+        // the wrapper called with `None`.
+        let old_graph = build_project_call_graph(dir.path(), Language::Python, None, true).unwrap();
+        let none_graph =
+            build_project_call_graph_with_deadline(dir.path(), Language::Python, None, true, None)
+                .unwrap();
+        let old_edges: HashSet<_> = old_graph.edges().cloned().collect();
+        let none_edges: HashSet<_> = none_graph.edges().cloned().collect();
+        assert!(!old_edges.is_empty());
+        assert_eq!(old_edges, none_edges);
     }
 }

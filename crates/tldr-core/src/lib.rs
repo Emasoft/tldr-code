@@ -114,6 +114,9 @@ pub use analysis::{
     OrderReport, Reference, ReferenceKind, ReferencesOptions, ReferencesReport, TestFunction,
 };
 pub use callgraph::build_project_call_graph;
+// coupling-deadline-v1 (TRDD-YOM9FCHM): the deadline variant, for callers with
+// a time budget (`tldr coupling --timeout`).
+pub use callgraph::builder::build_project_call_graph_with_deadline;
 
 // Re-export Layer 3 functions for convenience
 pub use cfg::get_cfg_context;

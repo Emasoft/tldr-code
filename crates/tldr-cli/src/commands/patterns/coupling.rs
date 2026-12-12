@@ -1482,13 +1482,19 @@ pub fn find_cross_calls(caller: &ModuleInfo, callee: &ModuleInfo) -> CrossCalls 
 /// This is best-effort: if call-graph construction fails for any reason
 /// (unsupported language, parse error, IO error), the function is a
 /// no-op so the original AST-derived counts are preserved.
+///
+/// The one exception (coupling-deadline-v1, TRDD-YOM9FCHM): when the build
+/// passes `deadline`, the function returns `PatternsError::Timeout` with
+/// `timeout_secs`, the same error the other `--timeout` checks return.
 fn augment_with_project_call_graph(
     user_path_a: &Path,
     user_path_b: &Path,
     a_to_b: &mut CrossCalls,
     b_to_a: &mut CrossCalls,
     lang_hint: Option<TldrLanguage>,
-) {
+    deadline: Option<Instant>,
+    timeout_secs: u64,
+) -> PatternsResult<()> {
     // Resolve the project root as the deepest common ancestor of the
     // two file paths. Fall back to the parent of path_a if no common
     // ancestor can be derived (e.g. one of the paths is just a basename).
@@ -1496,7 +1502,7 @@ fn augment_with_project_call_graph(
     let canon_b = std::fs::canonicalize(user_path_b).unwrap_or_else(|_| user_path_b.to_path_buf());
     let root = match common_ancestor(&canon_a, &canon_b) {
         Some(r) => r,
-        None => return,
+        None => return Ok(()),
     };
 
     // Detect language from path_a if not supplied; bail if both fail.
@@ -1505,15 +1511,26 @@ fn augment_with_project_call_graph(
         .or_else(|| TldrLanguage::from_path(&canon_b))
     {
         Some(l) => l,
-        None => return,
+        None => return Ok(()),
     };
 
     // Build the project call graph rooted at the common ancestor. This
     // is the same routine `tldr calls` uses, so the augmentation is by
     // construction consistent with what `tldr calls` reports.
-    let graph = match tldr_core::build_project_call_graph(&root, language, None, true) {
+    //
+    // coupling-deadline-v1 (TRDD-YOM9FCHM): the build stops at `deadline` (the
+    // end of the `--timeout` budget). A timeout is returned, never swallowed:
+    // treating it as a no-op would print a score computed without the call
+    // graph as if `--timeout` had been met. Every other build error keeps the
+    // best-effort no-op below.
+    let graph = match tldr_core::build_project_call_graph_with_deadline(
+        &root, language, None, true, deadline,
+    ) {
         Ok(g) => g,
-        Err(_) => return,
+        Err(tldr_core::TldrError::Timeout(_)) => {
+            return Err(PatternsError::Timeout { timeout_secs });
+        }
+        Err(_) => return Ok(()),
     };
 
     // file_a_basename / file_b_basename used to suffix-match the edge
@@ -1601,6 +1618,7 @@ fn augment_with_project_call_graph(
             }
         }
     }
+    Ok(())
 }
 
 /// Last segment of a possibly qualified name: `Owner.getCity`, `Owner::getCity` and
@@ -2039,21 +2057,29 @@ fn run_pair_mode(args: &CouplingArgs, format: OutputFormat) -> Result<()> {
     // augmentation there and say so in the report, never silently.
     let call_graph_skipped = broad_common_root_reason(&args.path_a, path_b_ref);
     if call_graph_skipped.is_none() {
-        // `--timeout` is only checked between phases, not inside the call
-        // graph build; check it once right before that phase starts.
+        // `--timeout` is checked between phases and, through the deadline
+        // passed below, inside the call graph build too (coupling-deadline-v1,
+        // TRDD-YOM9FCHM). This check skips the build when the budget is
+        // already spent before it starts.
         if start.elapsed() > timeout {
             return Err(PatternsError::Timeout {
                 timeout_secs: args.timeout,
             }
             .into());
         }
+        // coupling-deadline-v1 (TRDD-YOM9FCHM): the build gets what is left of
+        // the `--timeout` budget as a deadline, so a build that would run for
+        // minutes stops at the budget. `checked_add` gives `None` (no deadline)
+        // instead of panicking when `--timeout` is too large for an `Instant`.
         augment_with_project_call_graph(
             &args.path_a,
             path_b_ref,
             &mut a_to_b,
             &mut b_to_a,
             args.lang,
-        );
+            start.checked_add(timeout),
+            args.timeout,
+        )?;
     }
 
     // Compute coupling score

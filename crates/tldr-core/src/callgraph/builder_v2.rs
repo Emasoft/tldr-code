@@ -1196,6 +1196,15 @@ pub fn build_project_call_graph_v2(
     let mut prepared: std::vec::IntoIter<Option<FileIR>> = Vec::new().into_iter();
 
     for (index, file_path) in file_paths.iter().enumerate() {
+        // coupling-deadline-v1 (TRDD-YOM9FCHM): Step 10 is the step that runs
+        // for minutes on a large project, so a caller with a time budget
+        // (`tldr coupling --timeout`) is checked here, once per file and before
+        // the chunk preparation below, so an expired deadline does no more work.
+        if let Some(deadline) = config.deadline {
+            if std::time::Instant::now() >= deadline {
+                return Err(BuildError::Timeout);
+            }
+        }
         if index % TYPE_RESOLUTION_CHUNK == 0 {
             let end = (index + TYPE_RESOLUTION_CHUNK).min(file_paths.len());
             prepared =
