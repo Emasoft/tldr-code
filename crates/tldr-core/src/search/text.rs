@@ -377,6 +377,15 @@ pub(crate) fn search_collect(
             }
         }
 
+        // why (TRDD-55TNC6W0): a walked entry that is a FIFO, socket or device must never be
+        // opened: opening a FIFO with no writer blocks the whole search forever, and the
+        // extension branch above had no regular-file test (the all-text branch has one in
+        // `is_all_text_candidate`). A metadata error keeps the entry, so `search_file` still
+        // reports an unreadable file as a skip.
+        if !is_named_root_file(&entry) && fs::metadata(path).is_ok_and(|meta| !meta.is_file()) {
+            continue;
+        }
+
         // why (issue 18): the match / file cap is checked HERE, at the first entry
         // that would really be searched, not at the top of the loop. Only then are
         // files known to remain unsearched; a trailing directory or a file the

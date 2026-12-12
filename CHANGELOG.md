@@ -27,6 +27,11 @@
 
 ### Fixed
 
+- **`search --regex ... --lang X` on a folder no longer hangs on a FIFO** (TRDD-55TNC6W0). A FIFO,
+  socket or device whose name matched the extension list (a `p.py` made with `mkfifo`) was
+  opened by the search, and opening a FIFO with no writer blocks forever; a folder run gave no
+  output until killed. Walked entries that are not regular files are now skipped before they are
+  opened. The test that asserted the hang as a control now asserts the search finishes.
 - **A long ANSI line with many `ESC[1K` or `ESC[2K` erases no longer takes quadratic time**
   (TRDD-AFBD76TV). Each erase blanked the whole line so far: a 1.6 MB crafted capture ran past
   200 s, 400 KB took 1.3 CPU-seconds. The erase work now has a budget of twice the input length;

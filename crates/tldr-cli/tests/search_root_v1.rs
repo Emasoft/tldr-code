@@ -105,10 +105,11 @@ fn mode_args(mode: &str) -> Vec<&'static str> {
     }
 }
 
-/// The control: a DIRECTORY search with `--lang python` takes the sibling FIFOs named `*.py`
-/// (the extension filter), so it opens them and hangs. Without this the test below could pass vacuously.
+/// Regression (TRDD-55TNC6W0): a DIRECTORY search with `--lang python` takes the sibling FIFOs
+/// named `*.py` by the extension filter; it used to open them and hang. It must now skip every
+/// FIFO, finish, and still find the regular `script.py`.
 #[test]
-fn control_directory_search_opens_the_fifos_and_hangs() {
+fn directory_search_with_lang_skips_the_sibling_fifos() {
     let tmp = fixture();
     let mut args = mode_args("regex");
     args.extend_from_slice(&[
@@ -118,11 +119,13 @@ fn control_directory_search_opens_the_fifos_and_hangs() {
         "-f",
         "json",
     ]);
-    let (code, _out) = run_with_deadline(&args, Duration::from_secs(4));
-    assert_eq!(
-        code, None,
-        "a directory search must block on the sibling FIFOs (control); it finished"
+    let (code, out) = run_with_deadline(&args, Duration::from_secs(60));
+    assert_eq!(code, Some(0), "the search must finish, not block on a FIFO");
+    assert!(
+        out.contains("script.py"),
+        "the regular file is searched: {out}"
     );
+    assert!(!out.contains("a.py"), "a FIFO is never searched: {out}");
 }
 
 /// A file named on the command line is searched without opening any file next to
