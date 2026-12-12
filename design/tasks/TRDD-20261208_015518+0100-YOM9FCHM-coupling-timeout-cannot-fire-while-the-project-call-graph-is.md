@@ -4,7 +4,7 @@ title: coupling --timeout cannot fire while the project call graph is built
 column: todo
 status: tasked
 created: 2026-12-08T01:55:18+0100
-updated: 2026-12-12T14:47:49+0100
+updated: 2026-12-12T15:35:44+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -32,3 +32,7 @@ A worker was sent with the three files named on this card and stopped without ed
 ## Plan approved 2026-12-12
 
 Main agent (mandate, min-approval none) approves the plan in reports/coupling-deadline/20261212_142956+0100-fix.md: files types.rs, builder_v2.rs, builder.rs, coupling.rs and lib.rs re-export if needed; new BuildConfig.deadline (Option<Instant>, Default None), BuildError::Timeout mapped to TldrError::Timeout in map_build_error, wrapper build_project_call_graph_with_deadline sharing build_ir, check at the top of the Step-10 per-file loop (builder_v2.rs about L1198), coupling.rs passes the remaining --timeout budget and no longer swallows the error in augment_with_project_call_graph. Not the direct build_project_call_graph_v2 route (duplicates build_ir). Reason: stays inside the existing wrapper path so coupling and calls cannot drift. Risk: a BuildConfig literal without ..Default::default() breaks on the new field; cargo check of the workspace tests will show it.
+
+## Implemented 2026-12-12
+
+Landed in 09b2311f (worker report reports/coupling-deadline/20261212_150327+0100-impl.md). BuildConfig.deadline (default None) is checked at the top of each Step-10 file in builder_v2.rs; BuildError::Timeout maps to TldrError::Timeout; build_project_call_graph_with_deadline wraps build_ir; coupling.rs passes start+timeout and returns PatternsError::Timeout. Checked by me: cargo fmt --check clean; test_expired_deadline_returns_timeout and test_no_deadline_matches_default_build pass; mutation (Step-10 check made always false) FAILS test_expired_deadline_returns_timeout, restored and diff identical to the worker's; callgraph lib 1083 passed, 3 ignored. Worker ran clippy (exit 0), not rerun by me. NOT done: no end-to-end tldr coupling --timeout run on a large tree (release binary not rebuilt); scan and parse before Step 10 are still unbounded, so --timeout is not a full wall-clock bound; no CHANGELOG entry. My first mutation attempt edited the wrong line and was repaired the same turn (git diff shows only the intended 9 added lines). Card stays todo until an end-to-end run and the CHANGELOG line.
