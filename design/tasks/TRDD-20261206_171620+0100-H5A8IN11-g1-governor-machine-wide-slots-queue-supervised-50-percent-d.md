@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-12T08:48:21+0100
+updated: 2026-12-12T22:13:59+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -146,6 +146,7 @@ Correction: the cap gate is NOT reports_dev/yh1u942p-ts/gate-run2.sh (that is th
 ## Suite runs 2026-12-12
 
 Four governor suites run once each on the debug build compiled from the current tree (HEAD 9b54bdb8 plus docs), CARGO_TARGET_DIR target-shared, load 1-min 9 to 10 at launch: governor_kill_v1 9 of 9 passed (5.57 s; SIGKILL and SIGTERM of the front while the job runs and while it is stopped, nested tldr and linter children, supervisor-is-parent and not-parent cases), governor_router_v1 4 of 4 (2.11 s), governor_mcp_v1 6 of 6 (6.25 s), daemon_never_computes_v1 9 of 9 (2.76 s). Raw output reports_dev/gk/. Passing says the code paths these suites assert behave as written; it does not verify the 50 percent cap or the queue under a quiet host (gate rerun still open). The light-lane starvation suite was not run in this entry. Single runs, no flake check.
+2026-12-12 22:12 quiet-gate rerun on the 38a14513 build (not 09b2311f): cpu ratio max 0.508, duty max 0.500, 30 of 30 exit 0, external load 4.6 to 6.1 cores so an upper bound only; gate4 light p95 18.0 ms (max 21.1), heavy lane seen full (5 held); gate5 exit 75 at 24 of 239 = 10.04 percent, unscored (no threshold set), drain 224 s so the 300 s case was not reached, host load spiked to 64. Report reports/H5A8IN11/20261212_221239+0100-quiet-gates-rerun-38a14513.md (commit f63f5450). Card stays dev: goal not met, no repeat run, no ungoverned baseline.
 
 ## Light-lane T-count check 2026-12-12
 
