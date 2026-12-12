@@ -1,9 +1,11 @@
-//! RAM budget primitives for the governor (TRDD-AP4YKG3G, slice 1a).
+//! RAM budget primitives for the governor (TRDD-AP4YKG3G, slices 1a and 1c).
 //!
-//! Pure helpers only: the byte cap, its cut into 256 MB tokens, the token count for an
-//! estimate, the physical RAM of the host and the live footprint of a process. Nothing here
-//! takes a lock, spawns a child or changes how a job runs; the gate and the supervisor will
-//! call these in a later slice.
+//! Slice 1a: the byte cap, its cut into 256 MB tokens, the token count for an estimate, the
+//! physical RAM of the host and the live footprint of a process. Slice 1c: the token files
+//! (one flock file per token, taken all or nothing, counted without creating anything). Nothing
+//! here is called by the gate or the supervisor yet, so no job changes behaviour.
+
+use std::path::{Path, PathBuf};
 
 /// Size of one RAM token. One flock file per token means the cap is divided into units small
 /// enough that a small job reserves little, yet few enough (about 40 on a 64 GB host) that the
@@ -123,6 +125,96 @@ pub fn tokens_for_estimate(bytes: u64) -> usize {
     usize::try_from(bytes.div_ceil(TOKEN_BYTES))
         .unwrap_or(usize::MAX)
         .max(1)
+}
+
+/// Path of the flock file of RAM token `index`: `ram-<index>.lock` in the governor dir. One
+/// file per token, named like the CPU slot files, so the kernel's flock is the whole
+/// bookkeeping and a crashed holder leaves nothing stale.
+pub fn token_path(dir: &Path, index: usize) -> PathBuf {
+    dir.join(format!("ram-{index}.lock"))
+}
+
+/// A set of RAM tokens held together. Each token is a flocked file kept open here, so
+/// dropping the guard closes the files and the kernel releases the locks (as does the death
+/// of the process); no `Drop` impl is needed and nothing can be left held by mistake.
+#[derive(Debug)]
+pub struct TokenGuard {
+    files: Vec<std::fs::File>,
+    indices: Vec<usize>,
+}
+
+impl TokenGuard {
+    /// Number of tokens held, which is what a job reports as its reservation.
+    pub fn count(&self) -> usize {
+        self.files.len()
+    }
+
+    /// Indices of the held tokens, in ascending order, so a holder can say which files it owns.
+    pub fn indices(&self) -> &[usize] {
+        &self.indices
+    }
+}
+
+/// Takes `count` of the `total` tokens, all or nothing. It walks the indices in order and keeps
+/// every flock it wins until it holds `count`; if the walk ends short it drops everything taken
+/// (the locks go with the descriptors) and returns `Ok(None)`, so a job never holds a token it
+/// will not be given the rest of (a partial hold would block other jobs for nothing, and two
+/// jobs each holding half could deadlock). `count == 0` is an empty guard; `count > total` can
+/// never succeed, so it returns `Ok(None)` without touching a file.
+pub fn try_acquire_tokens(
+    dir: &Path,
+    total: usize,
+    count: usize,
+) -> std::io::Result<Option<TokenGuard>> {
+    if count > total {
+        return Ok(None);
+    }
+    std::fs::create_dir_all(dir)?;
+    let mut files = Vec::with_capacity(count);
+    let mut indices = Vec::with_capacity(count);
+    for index in 0..total {
+        if files.len() == count {
+            break;
+        }
+        let file = std::fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(token_path(dir, index))?;
+        if crate::slots::try_flock(&file)? {
+            files.push(file);
+            indices.push(index);
+        }
+    }
+    if files.len() < count {
+        return Ok(None);
+    }
+    Ok(Some(TokenGuard { files, indices }))
+}
+
+/// Number of tokens in `0..total` locked by anyone right now. A token counts only when a probe
+/// lock on its file fails, the same way `slots::read_totals` counts CPU slots: a probe that
+/// succeeds means the token is free and is released at once (it can make a concurrent acquirer
+/// skip that token for one round). A missing file is a free token and is not created, so
+/// reading the state never writes. A token held by THIS process through another descriptor
+/// also fails the probe (flock locks belong to the open file description, not the process),
+/// so it counts as held, which is the answer wanted.
+pub fn tokens_held(dir: &Path, total: usize) -> std::io::Result<usize> {
+    let mut held = 0;
+    for index in 0..total {
+        let file = match std::fs::File::open(token_path(dir, index)) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(e) => return Err(e),
+        };
+        if crate::slots::try_flock(&file)? {
+            crate::slots::unlock(&file)?;
+        } else {
+            held += 1;
+        }
+    }
+    Ok(held)
 }
 
 /// Memory footprint of process `pid` in bytes, or `None` on any error (process gone, no
@@ -276,6 +368,83 @@ mod tests {
     #[test]
     fn footprint_of_impossible_pid_is_none() {
         assert_eq!(footprint_bytes(u32::MAX), None);
+    }
+
+    #[test]
+    fn token_path_names_the_file() {
+        assert_eq!(
+            token_path(Path::new("/x/gov"), 7),
+            Path::new("/x/gov/ram-7.lock")
+        );
+    }
+
+    /// Two guards of one process must never share a token: the second walk has to skip the
+    /// tokens the first still holds, even though both descriptors belong to this process.
+    #[test]
+    fn guards_never_share_an_index() {
+        let dir = crate::testutil::temp_dir("ram-disjoint");
+        let a = try_acquire_tokens(&dir, 4, 2).unwrap().expect("first two");
+        let b = try_acquire_tokens(&dir, 4, 2).unwrap().expect("second two");
+        assert_eq!(a.count(), 2);
+        assert_eq!(b.count(), 2);
+        assert_eq!(a.indices(), &[0, 1]);
+        assert_eq!(b.indices(), &[2, 3]);
+        assert_eq!(tokens_held(&dir, 4).unwrap(), 4);
+        assert!(try_acquire_tokens(&dir, 4, 1).unwrap().is_none());
+    }
+
+    /// All or nothing: a failed request must not leave a token locked behind it.
+    #[test]
+    fn short_request_leaks_nothing() {
+        let dir = crate::testutil::temp_dir("ram-rollback");
+        let held = try_acquire_tokens(&dir, 4, 3)
+            .unwrap()
+            .expect("three of four");
+        assert_eq!(held.indices(), &[0, 1, 2]);
+        assert!(try_acquire_tokens(&dir, 4, 2).unwrap().is_none());
+        assert_eq!(tokens_held(&dir, 4).unwrap(), 3);
+        let last = try_acquire_tokens(&dir, 4, 1)
+            .unwrap()
+            .expect("the free token is still acquirable");
+        assert_eq!(last.indices(), &[3]);
+    }
+
+    #[test]
+    fn dropping_the_guard_frees_the_tokens() {
+        let dir = crate::testutil::temp_dir("ram-drop");
+        let guard = try_acquire_tokens(&dir, 4, 2).unwrap().expect("two tokens");
+        assert_eq!(tokens_held(&dir, 4).unwrap(), 2);
+        drop(guard);
+        assert_eq!(tokens_held(&dir, 4).unwrap(), 0);
+        assert!(try_acquire_tokens(&dir, 4, 4).unwrap().is_some());
+    }
+
+    /// Reading the state must not write: no directory content appears from a count.
+    #[test]
+    fn tokens_held_of_an_empty_dir_is_zero_and_creates_nothing() {
+        let dir = crate::testutil::temp_dir("ram-empty");
+        assert_eq!(tokens_held(&dir, 5).unwrap(), 0);
+        assert_eq!(std::fs::read_dir(&*dir).unwrap().count(), 0);
+        let missing = dir.join("not-created");
+        assert_eq!(tokens_held(&missing, 5).unwrap(), 0);
+        assert!(!missing.exists());
+    }
+
+    #[test]
+    fn zero_and_oversized_requests() {
+        let dir = crate::testutil::temp_dir("ram-edges");
+        let empty = try_acquire_tokens(&dir, 4, 0)
+            .unwrap()
+            .expect("empty guard");
+        assert_eq!(empty.count(), 0);
+        assert!(empty.indices().is_empty());
+        assert_eq!(tokens_held(&dir, 4).unwrap(), 0);
+        // One test owns one temp dir (it holds the serial lock), so use a fresh subdir that
+        // an oversized request must leave uncreated.
+        let fresh = dir.join("fresh");
+        assert!(try_acquire_tokens(&fresh, 4, 5).unwrap().is_none());
+        assert!(try_acquire_tokens(&fresh, 0, 1).unwrap().is_none());
+        assert!(!fresh.exists());
     }
 
     /// A range check can pass on a wrong struct field, so compare against a known allocation:

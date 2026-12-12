@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T01:48:01+0100
+updated: 2026-12-12T02:00:16+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -44,3 +44,7 @@ Consequences for the design: no per-input-MB factor can be set from two points o
 ## Slice 1a done 2026-12-12
 
 crates/tldr-governor/src/ram.rs added (parse_size, physical_ram_bytes, cap_bytes, token_count, tokens_for_estimate, footprint_bytes) with no change to any job path; worker report reports/AP4YKG3G/20261212_014523+0100-ram-module.md (it lists its tool-contract breaches). Main agent read ram.rs whole, fixed one wrong doc claim, added a known-allocation footprint test (touch 200 MiB, footprint grows by 100 MiB or more), ran tldr-governor lib ram tests (10 passed) and clippy -D warnings on macOS (exit 0, logs in reports_dev/starve). Linux branches compiled by the worker (musl clippy), never run. Not done: the Linux target clippy fails on an older slots.rs:235 unnecessary_cast. Still open for slice 1: token flock files and atomic reservation with the CPU slots, the supervisor footprint watchdog (warn first), governor status fields, exit 76 and docs.
+
+## Slice 1c done 2026-12-12
+
+Correction: governor status fields (ram_cap_bytes, ram_tokens, ram_enforced=false) were committed in 8acca8e8, so they are no longer open. ram.rs now also has token_path, TokenGuard, try_acquire_tokens (all or nothing) and tokens_held; 16 ram tests pass (read whole, log reports_dev/starve/test-ram2.log), clippy -D warnings clean, worker mutation check (no rollback) failed the leak test. Tokens are tested inside one process only (flock conflicts between two descriptors of one process, no cross-process test); a status probe can make a concurrent acquirer skip a free token for one round. Not wired into the gate. Still open for slice 1: reserve tokens together with the CPU slots under the turnstile, the supervisor footprint watchdog (warn first), exit 76, docs.
