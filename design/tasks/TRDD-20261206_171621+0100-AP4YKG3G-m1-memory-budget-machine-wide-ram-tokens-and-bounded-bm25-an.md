@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T02:00:16+0100
+updated: 2026-12-12T02:30:50+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -48,3 +48,7 @@ crates/tldr-governor/src/ram.rs added (parse_size, physical_ram_bytes, cap_bytes
 ## Slice 1c done 2026-12-12
 
 Correction: governor status fields (ram_cap_bytes, ram_tokens, ram_enforced=false) were committed in 8acca8e8, so they are no longer open. ram.rs now also has token_path, TokenGuard, try_acquire_tokens (all or nothing) and tokens_held; 16 ram tests pass (read whole, log reports_dev/starve/test-ram2.log), clippy -D warnings clean, worker mutation check (no rollback) failed the leak test. Tokens are tested inside one process only (flock conflicts between two descriptors of one process, no cross-process test); a status probe can make a concurrent acquirer skip a free token for one round. Not wired into the gate. Still open for slice 1: reserve tokens together with the CPU slots under the turnstile, the supervisor footprint watchdog (warn first), exit 76, docs.
+
+## Gate RAM reservation 2026-12-12
+
+3f218d0f: gate reserves RAM tokens with the CPU slots, opt-in (ram_tokens_per_job 0 in from_env, nothing sets it). OPEN: token miss keeps the lane turnstile during the wait, starving token-free jobs; no cross-process or killed-holder token test; per-command factors undecided; from_env reads sysctl on every command (20 ms body contract not measured); watchdog, exit 76, docs not built. The quiet-gates runner built bd5ac92e (build exit=0 at 02:13), so the gate tests that build, not 3f218d0f.
