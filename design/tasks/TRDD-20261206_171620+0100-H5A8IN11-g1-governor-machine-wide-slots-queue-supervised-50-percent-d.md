@@ -4,7 +4,7 @@ title: G1 governor - machine-wide slots, queue, supervised 50 percent duty cycle
 column: dev
 status: tasked
 created: 2026-12-06T17:16:20+0100
-updated: 2026-12-12T08:37:49+0100
+updated: 2026-12-12T08:48:21+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -146,3 +146,7 @@ Correction: the cap gate is NOT reports_dev/yh1u942p-ts/gate-run2.sh (that is th
 ## Suite runs 2026-12-12
 
 Four governor suites run once each on the debug build compiled from the current tree (HEAD 9b54bdb8 plus docs), CARGO_TARGET_DIR target-shared, load 1-min 9 to 10 at launch: governor_kill_v1 9 of 9 passed (5.57 s; SIGKILL and SIGTERM of the front while the job runs and while it is stopped, nested tldr and linter children, supervisor-is-parent and not-parent cases), governor_router_v1 4 of 4 (2.11 s), governor_mcp_v1 6 of 6 (6.25 s), daemon_never_computes_v1 9 of 9 (2.76 s). Raw output reports_dev/gk/. Passing says the code paths these suites assert behave as written; it does not verify the 50 percent cap or the queue under a quiet host (gate rerun still open). The light-lane starvation suite was not run in this entry. Single runs, no flake check.
+
+## Light-lane T-count check 2026-12-12
+
+The 2026-12-11 observation (light jobs count into T so a heavy job could wait to exit 75) is answered in code by c410858a: admit_heavy admits one heavy job whatever the load when no heavy job is held, after the two ceilings (admission.rs, the heavy == 0 branch). Pure-formula tests pass, run once now (cargo test -p tldr-governor --lib admission, 20 of 20 ok, load 58 at launch; these are formula tests with no clock or load involved): heavy_progress_rule_ignores_light_jobs, heavy_progress_rule_needs_no_heavy_held, heavy_progress_rule_still_obeys_the_ceiling, light_lane_limited_only_by_reserved_slots. Not shown: a real-governor-dir run with overlapping light jobs and a held heavy job; with heavy at least 1 the load rule still applies by design, so a heavy job can wait behind a loaded host. The suites in the entry above run binaries from CARGO_BIN_EXE_tldr, which cargo rebuilds from the current tree (governor_kill_v1.rs line 35). There is no separate 'light-lane starvation suite' file; the earlier line naming one meant this check. The mixed soak on the real governor dir stays open.
