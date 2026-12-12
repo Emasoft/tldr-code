@@ -106,6 +106,7 @@ fn parse_with(input: &[u8], raw_c1: bool) -> AnsiText {
         buf: Vec::new(),
         cursor: 0,
         pad_left: input.len() + CSI_CURSOR_MAX,
+        erase_left: input.len().saturating_mul(2) + 1024,
         out: AnsiText {
             visible: String::new(),
             line_map: Vec::new(),
@@ -191,6 +192,8 @@ struct Parser {
     /// Spaces that `put` may still add to pad lines up to a CSI cursor position. Starts at the
     /// input length plus one full cursor move, so padding stays linear in the input.
     pad_left: usize,
+    /// Slots that CSI 1K and 2K may still blank on the whole input; keeps erasing linear.
+    erase_left: usize,
     out: AnsiText,
 }
 
@@ -386,13 +389,25 @@ impl Parser {
         match final_char {
             'K' => match n {
                 0 => self.buf.truncate(self.cursor),
+                // Why a budget (TRDD-AFBD76TV): blanking the line on every ESC[1K or ESC[2K costs the
+                // line length each time, quadratic on a long crafted line. Normal redraws write
+                // before they erase again, so the work stays within the input length; once the
+                // budget is spent the erase is skipped (the text stays visible).
                 1 => {
-                    for slot in self.buf.iter_mut().take(self.cursor.saturating_add(1)) {
+                    let count = self
+                        .buf
+                        .len()
+                        .min(self.cursor.saturating_add(1))
+                        .min(self.erase_left);
+                    self.erase_left -= count;
+                    for slot in self.buf.iter_mut().take(count) {
                         slot.0 = ' ';
                     }
                 }
                 2 => {
-                    for slot in &mut self.buf {
+                    let count = self.buf.len().min(self.erase_left);
+                    self.erase_left -= count;
+                    for slot in self.buf.iter_mut().take(count) {
                         slot.0 = ' ';
                     }
                 }
@@ -738,5 +753,22 @@ mod tests {
         let parsed = parse_str(&"\x1b[4096Cx\n".repeat(1000));
         assert!(parsed.visible.chars().count() < 30000);
         assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn repeated_line_erases_stay_within_the_erase_budget() {
+        // Each ESC[1K would blank the whole growing line: quadratic without a budget. 100k
+        // units must finish at once, and the visible text keeps one char per write.
+        let started = std::time::Instant::now();
+        let parsed = parse_str(&"a\x1b[1K".repeat(100_000));
+        assert!(started.elapsed() < std::time::Duration::from_secs(5));
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+        let parsed = parse_str(&"a\x1b[2K".repeat(100_000));
+        assert_eq!(parsed.offset_map.len(), parsed.visible.chars().count());
+    }
+
+    #[test]
+    fn line_erases_within_the_budget_still_blank_text() {
+        assert_eq!(parse_str("abc\x1b[2K").visible, "   ");
     }
 }

@@ -27,6 +27,12 @@
 
 ### Fixed
 
+- **A long ANSI line with many `ESC[1K` or `ESC[2K` erases no longer takes quadratic time**
+  (TRDD-AFBD76TV). Each erase blanked the whole line so far: a 1.6 MB crafted capture ran past
+  200 s, 400 KB took 1.3 CPU-seconds. The erase work now has a budget of twice the input length;
+  once spent, further erases are skipped and the erased text stays visible (the same trade as
+  the cursor padding budget). Normal redraws stay far inside it. A test that fails without the
+  budget (412 s) covers it.
 - **A folder job is starved less by single-file jobs** (TRDD-H5A8IN11). The progress rule
   admitted a heavy job whatever the load only when no job at all was held, so two slow light
   calls kept a folder job queued for 30 s or until exit 75. It now admits one heavy job when no

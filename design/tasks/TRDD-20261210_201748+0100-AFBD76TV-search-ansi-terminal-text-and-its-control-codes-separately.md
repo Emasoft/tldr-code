@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-12T00:58:50+0100
+updated: 2026-12-12T01:22:39+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -64,3 +64,7 @@ CSI K, C and G handled (8b98f3c8, 11f37147; 27 tests). Still open before or with
 ## Acceptance verified 2026-12-12
 
 All six acceptance boxes ticked on a run of tldr-core search_ansi_v1 (21 passed, log reports_dev/starve/test-ansi.log) and tldr-core lib ansi tests (37 passed, 2 ignored): split word at the original line in text, ranked and hybrid search; OSC 8 link text found in visible mode and the URL in codes mode only (ansi_modes_split_visible_text_from_control_sequences, body read); codes mode never matches visible text; raw mode matches raw lines; NUL captures are searched, a real binary log is still skipped; truncated CSI at line end does not swallow the next line. The card stays in dev: still open are daemon handler never run, a NUL capture whose first ESC [ is past 64 KiB, cursor D/H/J handling, quadratic ESC[1K/2K on crafted input, memory about 25 bytes per input byte.
+
+## Erase budget 2026-12-12
+
+Quadratic ESC[1K/2K fixed: erase_left budget (2 x input units + 1024) in crates/tldr-core/src/ast/ansi.rs. Measured before: crafted line of a followed by ESC[1K, 100 KB 0.09 CPU-s, 400 KB 1.3 CPU-s, 1.6 MB over 200 s wall (release c410858a). New test repeated_line_erases_stay_within_the_erase_budget fails with an unlimited budget (412 s) and passes with it; ansi lib tests 39 passed, search_ansi_v1 21 passed. Not rerun on the release binary or at 1.6 MB with the fix. Trade: once the budget is spent further erases are skipped, erased text stays visible.
