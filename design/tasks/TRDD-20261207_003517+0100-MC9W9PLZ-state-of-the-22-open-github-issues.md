@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-12T08:24:28+0100
+updated: 2026-12-12T08:26:47+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -51,3 +51,7 @@ Rerun 2026-12-11, debug build at 6013f668, synthetic fixtures. Issue 36: symptom
 ## Issue 21 rerun on HEAD (2026-12-12)
 
 Release build target-shared/release/tldr, binary mtime 2026-12-12 07:06 = the 9de46e9b gate build, not rebuilt at HEAD; the only crate commit since is 9b54bdb8 (bugbot detect_changes), outside search and definition, so these paths match HEAD, by that commit list only. llm-externalizer scripts/llm-ext/src/bench-spawn.test.ts, no --project, -v: found spawnDetachedBench via its relative import in 0.86 s wall, 13 MB RSS, exit 0; absent symbol (worst case, full fallback walk) exits 20 'not found' in 1.92 s, 14 MB RSS. The -v line now names the auto-detected root (scripts/llm-ext, the package marker, not the ~37,700-file git root) and says it walks only if the name is missing from the file and its relative imports. Different pair from the issue's (it had a.ts and b.ts in a folder under the git root, root walk named there); here the root is the package marker, so this shows the root detection, not that the issue scenario is fixed. A folder with no package marker below the git root was not tested in this entry. Raw output reports_dev/issue21/. Nothing posted or closed on GitHub (owner-only).
+
+## Issue 33 rerun and open count (2026-12-12)
+
+Issue 33 command run as filed (search --regex curl on the home-folder .zshrc, -k 1000) with the same 9de46e9b-era release binary: 0.05 s wall, 11 MB RSS, exit 0, no stall. Stdout (126 bytes) was deleted unread because the file may hold credentials, so the result count is unknown; 0.05 s fits the quick empty of issue 25, not a walk. This does not show the stall fixed under load; no claim for GitHub. Live open list read from GitHub on 2026-12-12: 25 issues (5 and 15 to 38); the card title says 22 and predates 35 to 37.
