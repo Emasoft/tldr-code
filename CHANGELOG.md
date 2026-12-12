@@ -30,6 +30,7 @@
 
 ### Fixed
 
+- **`tldr coupling --timeout` now bounds the project call graph build** (TRDD-YOM9FCHM). Step 10 of the build checks a deadline per file and returns a timeout error instead of running on; before, the timeout was swallowed there. An end-to-end run on a large tree is still to do.
 - **ANSI cursor-back (`ESC[nD`) is applied to the visible text** (TRDD-AFBD76TV). A redraw such
   as `abc ESC[2D X` read `abcX`; it now reads `aXc`, and the cursor stops at column 0. Cursor
   position (`H`) and screen erase (`J`) stay unhandled: there is no screen model.
