@@ -4,7 +4,7 @@ title: M1 memory budget - machine-wide RAM tokens and bounded BM25 and call grap
 column: todo
 status: tasked
 created: 2026-12-06T17:16:21+0100
-updated: 2026-12-12T04:15:24+0100
+updated: 2026-12-12T06:47:43+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -52,6 +52,7 @@ Correction: governor status fields (ram_cap_bytes, ram_tokens, ram_enforced=fals
 ## Gate RAM reservation 2026-12-12
 
 3f218d0f: gate reserves RAM tokens with the CPU slots, opt-in (ram_tokens_per_job 0 in from_env, nothing sets it). OPEN: token miss keeps the lane turnstile during the wait, starving token-free jobs; no cross-process or killed-holder token test; per-command factors undecided; from_env reads sysctl on every command (20 ms body contract not measured); watchdog, exit 76, docs not built. The quiet-gates runner built bd5ac92e (build exit=0 at 02:13), so the gate tests that build, not 3f218d0f.
+2026-12-12 checked by search of crates/: ram_tokens_per_job is set outside tests only to 0 (Config::from_env, gate.rs:86; governor_cli_v1.rs literals are 0), so no tldr command reserves tokens; docs/governor.md says so (fd8440df, wrapped in the next commit).
 
 ## Watchdog wiring 2026-12-12
 

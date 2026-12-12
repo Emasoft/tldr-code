@@ -101,7 +101,13 @@ Prints JSON: `ncpu`, `ceiling`, `light_slots`, `heavy_slots`, `slots_held` (slot
 `external_load_cores` (E), `free_cores`, `ram_cap_bytes`, `ram_tokens`, `ram_enforced`,
 `governor_dir`. `busy_cores`, `external_load_cores` and `free_cores` are `null` while no load
 baseline exists. `ram_cap_bytes` is `TLDR_RAM_CAP` or 15 percent of physical RAM (`null` when
-neither is known), `ram_tokens` is that cap in 256 MB tokens, and `ram_enforced` is `false`: no tldr command reserves RAM tokens yet, so no job is queued or stopped by the cap. The mechanism exists in the library (TRDD-AP4YKG3G): a job that holds tokens is queued until they are free, its memory footprint is sampled every 100 ms, and when it stays above its reservation for 5 s (provisional grace) the governor kills its process group, prints `tldr: memory budget exceeded (used X, reserved Y, cap Z)` and exits 76 without printing the job output.
+neither is known), `ram_tokens` is that cap in 256 MB tokens, and `ram_enforced` is `false`: no
+tldr command reserves RAM tokens yet, so no job is queued or stopped by the cap. The mechanism
+exists in the library (TRDD-AP4YKG3G, per its unit tests): a job that holds tokens is queued
+until they are free, its memory footprint is sampled every 100 ms, and when it stays above its
+reservation for 5 s (provisional grace) the governor kills its process group, prints
+`tldr: memory budget exceeded (used X, reserved Y, cap Z)` and exits 76 without printing the
+job output.
 
 ## Environment variables
 
