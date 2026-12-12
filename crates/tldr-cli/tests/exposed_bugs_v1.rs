@@ -137,7 +137,6 @@ fn exposed_2_lua_definition_resolves_local_table_in_function_name() {
 // =============================================================================
 
 #[test]
-#[ignore = "product bug in the call graph, not in explain: languages/swift.rs resolve_call_target makes a bare call Intra only when the name is defined in the SAME file, else Direct, and callgraph/builder_v2.rs resolve_call_site_for_builder sends Direct to context.resolve_call, which never looks at the enclosing type (only resolve_intra_call does); `tldr calls <dir>` has no edge and `tldr impact Heap._heapify <dir>` says caller_count 1"]
 fn exposed_3_swift_explain_lists_unqualified_call_from_other_extension() {
     let d = TempDir::new().expect("tempdir");
     let heap = write(

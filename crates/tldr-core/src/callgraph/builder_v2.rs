@@ -530,6 +530,16 @@ fn resolve_call_site_for_builder(
         CallType::Method | CallType::Attr => {
             return resolve_method_or_attr_call(call_site, context, result);
         }
+        // why: a bare Swift call such as `_heapify(x)` inside `extension Heap` in ANOTHER file
+        // has no same-file definition, so languages/swift.rs marks it Direct, not Intra, and
+        // context.resolve_call never looks at the enclosing type (TRDD-1VQ21MO3 bug 3). Try the
+        // enclosing type and its bases first; other languages keep the plain resolve_call path.
+        CallType::Direct
+            if call_site.receiver.is_none() && context.resolution_context.language == "swift" =>
+        {
+            resolve_swift_bare_call_in_enclosing_type(file_ir, call_site, context)
+                .or_else(|| context.resolve_call(&call_site.target, &call_site.call_type))
+        }
         _ => context.resolve_call(&call_site.target, &call_site.call_type),
     };
 
@@ -537,6 +547,33 @@ fn resolve_call_site_for_builder(
         Some(target) => CallSiteResolution::Resolved(target),
         None => CallSiteResolution::Unresolved,
     }
+}
+
+/// Looks a bare (receiver-less) Swift call up as a method of the enclosing type, then of its
+/// bases. None when the call has no enclosing type or the type has no such method.
+fn resolve_swift_bare_call_in_enclosing_type(
+    file_ir: &FileIR,
+    call_site: &CallSite,
+    context: &BuilderResolutionContext<'_, '_, '_>,
+) -> Option<ResolvedTarget> {
+    let class_name = enclosing_class_for_call(&file_ir.funcs, call_site)?;
+    let ctx = &context.resolution_context;
+    resolve_method_in_class(
+        &class_name,
+        &call_site.target,
+        ctx.class_index,
+        ctx.func_index,
+        ctx.language,
+    )
+    .or_else(|| {
+        resolve_method_in_bases(
+            &class_name,
+            &call_site.target,
+            ctx.class_index,
+            ctx.func_index,
+            ctx.language,
+        )
+    })
 }
 
 fn resolve_intra_call(
