@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-12T08:36:33+0100
+updated: 2026-12-12T09:25:49+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -67,3 +67,7 @@ The previous entry's 'waiting, not computing' is withdrawn. 0.13 s user and 0.72
 ## Issue 21 discriminating rerun (2026-12-12)
 
 Same absent-symbol lookup (pair under the llm-externalizer git root, 9de46e9b-era binary, no --project) rerun with the scripted probe reports_dev/issue21/disc.sh. It FINISHED: exit 20 'not found', about 43 s wall (launch about 08:35:22, exit file 08:36:04; launch time inferred from the script, not timed by time -l). Load at the 20 s probe: 1-min 13.3 (the 130 s kill earlier ran at 1-min about 43), governor status: 1 heavy slot held by the job, duty 0.4, external_load_cores 6.99, queued 0, free_cores 6. Job process states at three instants one second apart: UN, TN, UN (U = uninterruptible I/O wait, T = stopped by the duty cycle), CPU time 2.47 s, 2.61 s, 2.75 s (about 14 percent), RSS 15 MB. The sample(1) stack was not produced (file missing). Reading, one run per load: the full fallback walk of the 37,700-file root is I/O-bound and duty-throttled, about 43 s at load 13 and more than 130 s at load 43; it is not a hang. It is still slow for a not-found lookup: the unbounded part is the walk itself, which a bounded walk with a warning would cut (not built, no stack to name the call). Scratch fixtures deleted by the script (ls confirms). Nothing posted on GitHub (owner-only).
+
+## Issue 23 reread against HEAD docs (2026-12-12)
+
+Issue 23 (14 documentation defects) read against the skills/tldr-code text at HEAD by text search plus one reading of callgraph.md 268-300 and whatbreaks --help; not run item by item against the binary. Items 1 (definition row with --project and references fallback), 2 (resources: ONE FILE), 3 and 10 (hotspots needs git), 4 and 11 (search -k and --lang traps, line 314-340 and the search reference), 5 (fastedit --replace needs the definition line, SKILL.md 510 and 544), 6 (split --by element json top level, line 525), 7 (sarif only vuln and clones, command-overview 232), 8 (patterns categories, patterns.md 21), 9 (fix diagnose full compiler line, tools.md 107 125 137), 12 (calls sample has root, call_type, total_edges, files_skipped, no functions map), 13 (structure and imports samples use definitions, method_infos, is_from) and 14 (whatbreaks: the file form now takes the target's own project root; documented in callgraph.md and --help) match their suggested fix by those reads. Samples of items 12 and 13 were checked for field names only, not diffed against a fresh run. No item found still open. Nothing posted or closed on GitHub (owner-only); the issue stays open until the owner closes it.
