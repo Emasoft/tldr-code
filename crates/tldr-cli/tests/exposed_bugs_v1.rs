@@ -163,6 +163,49 @@ fn exposed_3_swift_explain_lists_unqualified_call_from_other_extension() {
     );
 }
 
+// Guards the Swift bare-call precedence added in 43bbd00b (TRDD-1VQ21MO3): inside a type
+// (or its extension) a bare call resolves to the type method first, but a bare call from a
+// free function must still bind to the global function, never to a same-named type method.
+#[test]
+fn exposed_3_swift_bare_call_from_free_function_binds_to_the_global_function() {
+    let d = TempDir::new().expect("tempdir");
+    write(d.path(), "a.swift", "struct A {\n    func helper() {}\n}\n");
+    write(
+        d.path(),
+        "a_ext.swift",
+        "extension A {\n    func own() { helper() }\n}\n",
+    );
+    write(d.path(), "b.swift", "func helper() {}\n");
+    write(d.path(), "c.swift", "func freeFn() { helper() }\n");
+    let dir = d.path().display().to_string();
+    let v = run_json(&["calls", &dir, "--lang", "swift"]);
+    let edges = v["edges"].as_array().expect("edges array");
+    let has = |src: &str, dst: &str| {
+        edges
+            .iter()
+            .any(|e| e["src_func"].as_str() == Some(src) && e["dst_func"].as_str() == Some(dst))
+    };
+    assert!(
+        edges
+            .iter()
+            .any(|e| e["src_func"].as_str() == Some("freeFn")
+                && e["dst_func"].as_str() == Some("helper")
+                && e["dst_file"]
+                    .as_str()
+                    .is_some_and(|f| f.ends_with("b.swift"))),
+        "freeFn must call the global helper in b.swift; edges: {edges:?}"
+    );
+    assert!(
+        !has("freeFn", "A.helper"),
+        "freeFn must not bind to the type method A.helper; edges: {edges:?}"
+    );
+    // dst_file is not asserted: a known older defect reports the extension file.
+    assert!(
+        has("A.own", "A.helper"),
+        "A.own must call the type method A.helper; edges: {edges:?}"
+    );
+}
+
 // =============================================================================
 // Bug 4: ocaml `interface` lists functor and record-type modules of a small file
 // =============================================================================
