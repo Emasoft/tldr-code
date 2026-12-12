@@ -4,7 +4,7 @@ title: Five analysis bugs the rewritten tests exposed
 column: todo
 status: tasked
 created: 2026-12-07T00:26:36+0100
-updated: 2026-12-07T01:16:11+0100
+updated: 2026-12-12T10:54:41+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -55,3 +55,7 @@ Found while making the tests of TRDD-2U7D9PNS run without clones. Four are fixed
 ## Notes
 
 - Current state, which wins over the findings above: everything is fixed in a31cbd5e except Swift. The findings that call a Go form unsupported or the search change missing are out of date. Likely Swift cause, read and probed but not tested as a fix: languages/swift.rs marks an unqualified call as local only when the name is defined in the same file, and builder_v2.rs looks at the enclosing type only for local calls. Also, ClassIndex keeps one file per class name. Waits for 30GUQQ9K, which is changing those files.
+
+## Swift bare call 2026-12-12
+
+Bug 3 fixed for the reported shape in 43bbd00b (builder_v2.rs: a bare Swift call tries the enclosing type and its bases before context.resolve_call). exposed_3 un-ignored and passing; callgraph lib 1081 passed, clippy and fmt exit 0 (worker report reports/swift-bare-call/). By hand with a debug binary built at 10:50 (assumed to include the change; build time not tied to the commit): a free function calling a bare helper still binds to the global helper in another file; A.own in an extension binds to A.helper. NOT fixed: the edge's dst_file for A.helper is the extension file (a_ext.swift), not a.swift where it is defined, the one-entry-per-class-name defect already noted above; no negative fixture was added to the test suite. The acceptance box stays unticked until that destination file is right or the owner accepts it. Card stays in todo; 30GUQQ9K is untouched, so the earlier note that this waits for it no longer holds.
