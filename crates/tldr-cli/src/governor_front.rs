@@ -22,9 +22,9 @@ use tldr_governor::slots::Lane;
 
 /// Exit code of a job that waited longer than `TLDR_QUEUE_TIMEOUT` (EX_TEMPFAIL).
 pub const EXIT_BUSY: u8 = 75;
-/// Exit code of a job the footprint watchdog killed: it stayed over its RAM reservation for
-/// the whole grace (TRDD-AP4YKG3G). Only a grant with RAM tokens can get it.
-pub const EXIT_MEMORY: i32 = 76;
+/// Exit code of a job the footprint watchdog killed (TRDD-AP4YKG3G); defined in the gate,
+/// which also reports it as the outcome code of such a job.
+pub use tldr_governor::gate::EXIT_MEMORY;
 /// Env var the supervisor sets for its `__job` child: the threads the grant allows.
 pub use tldr_governor::job::ENV_THREADS;
 

@@ -100,7 +100,8 @@ impl Duty {
 /// Result of a supervised run.
 #[derive(Debug)]
 pub struct Outcome {
-    /// Exit code, or 128 + signal number when the child died of a signal.
+    /// Exit code, or 128 + signal number when the child died of a signal. (The gate overwrites
+    /// it with `gate::EXIT_MEMORY`, 76, when the footprint watchdog killed the job.)
     pub code: i32,
     /// Everything the child wrote to stdout.
     pub stdout: Vec<u8>,

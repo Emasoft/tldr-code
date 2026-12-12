@@ -30,6 +30,11 @@ use crate::supervisor::{self, Duty, Outcome};
 pub const DEFAULT_QUEUE_TIMEOUT_SECS: u64 = 90;
 /// Default `TLDR_MAX_THREADS_PER_JOB`.
 pub const DEFAULT_MAX_THREADS_PER_JOB: usize = 4;
+/// Exit code of a job the footprint watchdog killed: it stayed over its RAM reservation for
+/// the whole grace (TRDD-AP4YKG3G). Only a grant with RAM tokens can get it. [`run_cancellable`]
+/// reports it as `outcome.code` of such a job, so every reader (the CLI front, MCP, the trace)
+/// sees 76 and not the 137 of the SIGKILL.
+pub const EXIT_MEMORY: i32 = 76;
 /// Pause between admission checks of the turnstile holder (the sampler tick).
 const ADMISSION_TICK: Duration = Duration::from_millis(250);
 
@@ -651,7 +656,8 @@ pub struct RunReport {
     /// Duty at the end of the run.
     pub final_duty: f64,
     /// Set when the footprint watchdog killed the job (it stayed over its RAM reservation for
-    /// `ram::WATCH_GRACE`); always `None` for a grant without RAM tokens.
+    /// `ram::WATCH_GRACE`); always `None` for a grant without RAM tokens. When set,
+    /// `outcome.code` is [`EXIT_MEMORY`] (76), not the 137 of the SIGKILL.
     pub memory_kill: Option<MemoryKill>,
 }
 
@@ -755,7 +761,7 @@ pub fn run_cancellable(
             let _ = std::fs::File::from(w).write_all(&[1]);
         }
     };
-    let outcome = supervisor::supervise_with_spawn(
+    let mut outcome = supervisor::supervise_with_spawn(
         cmd,
         supervisor::PERIOD,
         &duty,
@@ -767,8 +773,11 @@ pub fn run_cancellable(
     if !heavy {
         let _ = load::record_sample(&cfg.dir);
     }
-    // A watchdog kill is reported apart from the exit code (the job died of SIGKILL): the
-    // caller maps it to exit code 76 (TRDD-AP4YKG3G).
+    // A watchdog kill (TRDD-AP4YKG3G): the job died of SIGKILL, so the supervisor reported
+    // 137; the outcome carries EXIT_MEMORY (76) instead, so every reader of `outcome.code`
+    // (CLI front, MCP, both `end` trace lines) shows the memory exit. Also when the job ended
+    // by itself as the kill landed (code 0): its output is not trusted either. `signaled` is
+    // left as the supervisor reported it.
     let memory_kill = mem
         .filter(|w| w.killed.load(Ordering::SeqCst))
         .map(|w| MemoryKill {
@@ -778,6 +787,9 @@ pub fn run_cancellable(
                 .unwrap_or(u64::MAX)
                 .saturating_mul(ram::TOKEN_BYTES),
         });
+    if memory_kill.is_some() {
+        outcome.code = EXIT_MEMORY;
+    }
     Ok(RunReport {
         user_secs: outcome.user_secs,
         sys_secs: outcome.sys_secs,
@@ -1393,5 +1405,122 @@ mod tests {
         assert!(report.outcome.interrupted);
         assert!(report.outcome.signaled);
         assert_eq!(report.outcome.code, 128 + libc::SIGINT);
+    }
+
+    /// Env var naming the dir the memory-hog child writes its pid file to.
+    const ALLOC_CHILD_DIR: &str = "TLDR_GATE_TEST_ALLOC_DIR";
+    /// Bytes the memory-hog child touches: over the 256 MiB of one RAM token.
+    const ALLOC_CHILD_BYTES: usize = 320 * 1024 * 1024;
+
+    /// Child half of `run_cancellable_kills_a_job_over_its_ram_reservation_with_code_76`: does
+    /// nothing in a normal run; when the parent test re-executes this test binary with
+    /// `ALLOC_CHILD_DIR` set, it writes its pid there, touches 320 MiB and idles 60 s.
+    #[test]
+    fn memory_hog_child_mode() {
+        let Some(dir) = std::env::var_os(ALLOC_CHILD_DIR) else {
+            return;
+        };
+        std::fs::write(
+            PathBuf::from(dir).join("pid"),
+            std::process::id().to_string(),
+        )
+        .unwrap();
+        // Non-zero bytes, so every page is written and none stays a shared zero page. A memset
+        // (fast even unoptimized and niced under load: a per-byte loop took most of the 25 s
+        // safety window at load 60+), then one varying byte per 4 KiB page.
+        let mut block = vec![1u8; ALLOC_CHILD_BYTES];
+        for (i, page) in block.chunks_mut(4096).enumerate() {
+            page[0] = (i % 251) as u8 + 1;
+        }
+        let block = std::hint::black_box(block);
+        std::thread::sleep(Duration::from_secs(60));
+        // Read after the sleep, so the block stays alive for the whole run.
+        assert_ne!(std::hint::black_box(&block)[ALLOC_CHILD_BYTES - 1], 0);
+        std::process::exit(0);
+    }
+
+    /// TRDD-AP4YKG3G M1 slice 2c, end to end: a job over its RAM reservation for the whole
+    /// grace is killed by the footprint watchdog, and the run reports outcome code 76
+    /// (`EXIT_MEMORY`), not the 137 of the SIGKILL. Takes at least the 5 s grace. The cancel
+    /// flag is only a safety stop at 25 s, so a missing kill fails the test instead of hanging.
+    #[test]
+    fn run_cancellable_kills_a_job_over_its_ram_reservation_with_code_76() {
+        let dir = temp_dir("gate-mem-kill");
+        let cfg = Config {
+            ram_tokens_per_job: 1,
+            ram_total_tokens: 2,
+            ..config(&dir, 5000, 1)
+        };
+        let grant = acquire(&cfg, Lane::Light).unwrap();
+        assert_eq!(grant.ram_tokens(), 1);
+        // The pid file goes to a subdir, apart from the slot, waiter and RAM-token files.
+        let child_dir = dir.join("child");
+        std::fs::create_dir_all(&child_dir).unwrap();
+        // ubs:ignore - current_exe is this very test binary, re-run in its child mode.
+        let mut cmd = Command::new(std::env::current_exe().unwrap());
+        cmd.args([
+            "--exact",
+            "gate::tests::memory_hog_child_mode",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(ALLOC_CHILD_DIR, &child_dir)
+        .stdin(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+        let cancel = AtomicBool::new(false);
+        let done = AtomicBool::new(false);
+        let started = Instant::now();
+        let report = std::thread::scope(|s| {
+            s.spawn(|| {
+                while !done.load(Ordering::SeqCst) {
+                    if started.elapsed() >= Duration::from_secs(25) {
+                        cancel.store(true, Ordering::SeqCst);
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(50));
+                }
+            });
+            let report = run_cancellable(&cfg, &grant, &mut cmd, &cancel);
+            done.store(true, Ordering::SeqCst);
+            report
+        });
+        let elapsed = started.elapsed();
+        let report = report.unwrap();
+        let pid: i32 = std::fs::read_to_string(child_dir.join("pid"))
+            .expect("the child wrote no pid file (wrong child test name?)")
+            .trim()
+            .parse()
+            .unwrap();
+        // SAFETY: kill with signal 0 sends nothing; it only checks that the process exists.
+        let rc = unsafe { libc::kill(pid, 0) };
+        let errno = io::Error::last_os_error().raw_os_error();
+        assert!(
+            rc == -1 && errno == Some(libc::ESRCH),
+            "child {pid} still exists after the run (rc {rc}, errno {errno:?})"
+        );
+        let kill = report
+            .memory_kill
+            .expect("the footprint watchdog did not kill the job");
+        assert!(
+            !report.outcome.interrupted,
+            "the 25 s safety stop ended the job, not the watchdog"
+        );
+        assert_eq!(report.outcome.code, EXIT_MEMORY);
+        assert!(report.outcome.signaled);
+        assert_eq!(kill.reserved_bytes, ram::TOKEN_BYTES);
+        assert_eq!(kill.cap_bytes, 2 * ram::TOKEN_BYTES);
+        assert!(
+            kill.used_bytes > kill.reserved_bytes,
+            "used {} not over reserved {}",
+            kill.used_bytes,
+            kill.reserved_bytes
+        );
+        assert!(
+            elapsed >= ram::WATCH_GRACE,
+            "killed before the grace: {elapsed:?}"
+        );
+        assert!(elapsed < Duration::from_secs(30), "took {elapsed:?}");
+        drop(grant);
+        let _ = std::fs::remove_dir_all(&*dir);
     }
 }
