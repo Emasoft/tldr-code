@@ -1,10 +1,10 @@
 ---
 trdd-id: XU7UBPFY
 title: Skill doc defects from issue 23
-column: todo
-status: tasked
+column: complete
+status: archived
 created: 2026-12-06T03:49:23+0100
-updated: 2026-12-11T11:39:43+0100
+updated: 2026-12-12T01:54:24+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -25,6 +25,7 @@ GitHub issue 23, 14 items. Run all 14 examples against the new binary after the 
 ## Approval log
 
 - 2026-12-06T03:49:23+0100 — MANDATE issued by main-agent@tldr-code (min-approval-requirement: none). Pre-approved: issuer authority >= required approver. No approval request was sent.
+- 2026-12-12T01:54:24+0100 — COMPLETE by main-agent@tldr-code. archived as complete (from column todo).
 
 ## Open
 
@@ -39,3 +40,14 @@ Worker found the folder-diff text already present in docs/commands/tools.md (227
 2026-12-09 correction of the read check above: SKILL.md 310-330 read whole. It differs from what issue 23 asked for on items 4 and 11 (the issue asked for 'one call per language with -k 1000'; the text says a --regex run on a directory searches every language in one call, and gives the -k default 10, truncated and total_matches_is_lower_bound). That is consistent with the earlier reruns of issues 18 and 19 on HEAD (MC9W9PLZ, reports/mc9w9plz-issue-rerun), not with a rerun of the sentences. The -k 0 sentence is in search.md 150 and was not re-run. Items 2, 3, 5-10, 12, 13 were NOT rechecked on HEAD: they rest on the 2026-12-08 worker report on dbce356c. Items 4 and 11 are therefore 'text matches the current code per issues 18 and 19', not 'verified item by item'.
 2026-12-11 recheck on the debug build of current code (report reports/xu7/20261211_111432+0100-issue23-recheck.md): items 1-10, 12, 13 pass, item 11 failed on stale regex and hybrid file-selection text, fixed in 0f6c4f6a (also in docs/commands/search.md and README.md). Only item 14 is left, an owner decision.
 2026-12-11 stale search text finished in aefd002c (command-overview row, ranked-search sentence, --lang and --regex help). Item 14 run on a fixture: whatbreaks a/utils.py with PATH=a still counts the importer in sibling folder b, because the root widens to the folder with the project marker. Owner choice: keep, or make PATH narrow the scan.
+
+## Item 14 decision 2026-12-12
+
+Decision by the main agent (no owner answer; autonomy rule), reversible by the owner: keep whatbreaks widening the scan root to the project marker folder, because module resolution needs the project root; PATH does not narrow a file target. SKILL.md already says so (83537f1f). Evidence: the 2026-12-11 fixture run on this card (PATH=a still counts the importer in sibling folder b); recheck report reports/xu7/20261211_111432+0100-issue23-recheck.md has items 1-10, 12, 13 passing and item 11 fixed in 0f6c4f6a and aefd002c. The issue itself was not commented on or closed (owner decision). Card closed as complete on that basis.
+
+## Acceptance checklist
+
+- [x] Items 1 to 10, 12 and 13 of issue 23 run as the skill text says on a build of current code (report reports/xu7/20261211_111432+0100-issue23-recheck.md)
+- [x] Item 11 (search text: one call per language, -k, regex selection) matches the binary after 0f6c4f6a and aefd002c
+- [x] Item 14 is decided and the decision is in SKILL.md (keep: PATH does not narrow a whatbreaks file target)
+- [x] The issue itself is not commented on or closed without the owner
