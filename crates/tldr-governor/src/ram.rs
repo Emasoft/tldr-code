@@ -8,6 +8,7 @@
 //! from the CPU slots and has no killed-holder test of its own.
 
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 /// Size of one RAM token. One flock file per token means the cap is divided into units small
 /// enough that a small job reserves little, yet few enough (about 40 on a 64 GB host) that the
@@ -273,6 +274,48 @@ fn parse_statm_resident(text: &str) -> Option<u64> {
     text.split_whitespace().nth(1)?.parse().ok()
 }
 
+/// Time a job's footprint may stay above its reservation before the watchdog kills it: long
+/// enough to ride out a short allocation spike, short enough that a runaway job cannot hold
+/// the spare RAM of the host for long. PROVISIONAL: a guess, not measured on a large tree.
+pub const WATCH_GRACE: Duration = Duration::from_secs(5);
+
+/// How often the watchdog samples the footprint of a job (see [`footprint_bytes`]).
+pub const WATCH_INTERVAL: Duration = Duration::from_millis(100);
+
+/// What the watchdog does about a job after one footprint sample.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchVerdict {
+    /// The footprint is at or under the reservation, or the reservation is off.
+    Within,
+    /// Over the reservation for less than the grace period: warn, and try to take more tokens.
+    OverWarn,
+    /// Over the reservation for the whole grace period or longer: kill the job.
+    OverKill,
+}
+
+/// Decides what to do about a job whose footprint is `footprint_bytes` and whose reservation
+/// is `reserved_bytes`. Pure: it reads no clock and no process. The caller tracks when the
+/// footprint first exceeded the reservation and passes the time since then as `over_for`
+/// (`None` on the first over sample); it tries to take more tokens before acting on
+/// [`WatchVerdict::OverKill`]. The caller passes `grace` (normally [`WATCH_GRACE`], 5 s); a zero
+/// `grace` kills only once `over_for` is known, never on the first over sample. A kill is meant to map
+/// to exit code 76, which is not built yet. `reserved_bytes == 0` means the reservation is off,
+/// so the answer is always [`WatchVerdict::Within`].
+pub fn watch_verdict(
+    footprint_bytes: u64,
+    reserved_bytes: u64,
+    over_for: Option<Duration>,
+    grace: Duration,
+) -> WatchVerdict {
+    if reserved_bytes == 0 || footprint_bytes <= reserved_bytes {
+        return WatchVerdict::Within;
+    }
+    match over_for {
+        Some(over) if over >= grace => WatchVerdict::OverKill,
+        _ => WatchVerdict::OverWarn,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -465,6 +508,79 @@ mod tests {
         assert!(
             after >= before + 100 * 1024 * 1024,
             "footprint {before} -> {after} did not grow by 100 MiB for a touched 200 MiB block"
+        );
+    }
+
+    #[test]
+    fn watch_within_at_equal() {
+        assert_eq!(
+            watch_verdict(GIB, GIB, Some(Duration::from_secs(60)), WATCH_GRACE),
+            WatchVerdict::Within
+        );
+        assert_eq!(
+            watch_verdict(GIB - 1, GIB, None, WATCH_GRACE),
+            WatchVerdict::Within
+        );
+    }
+
+    #[test]
+    fn watch_warn_when_over_with_none() {
+        assert_eq!(
+            watch_verdict(GIB + 1, GIB, None, WATCH_GRACE),
+            WatchVerdict::OverWarn
+        );
+    }
+
+    #[test]
+    fn watch_warn_when_over_for_4_9_s() {
+        assert_eq!(
+            watch_verdict(GIB + 1, GIB, Some(Duration::from_millis(4900)), WATCH_GRACE),
+            WatchVerdict::OverWarn
+        );
+    }
+
+    #[test]
+    fn watch_kill_at_exactly_grace() {
+        assert_eq!(WATCH_GRACE, Duration::from_secs(5));
+        assert_eq!(
+            watch_verdict(GIB + 1, GIB, Some(Duration::from_secs(5)), WATCH_GRACE),
+            WatchVerdict::OverKill
+        );
+    }
+
+    #[test]
+    fn watch_kill_beyond_grace() {
+        assert_eq!(
+            watch_verdict(2 * GIB, GIB, Some(Duration::from_secs(3600)), WATCH_GRACE),
+            WatchVerdict::OverKill
+        );
+    }
+
+    #[test]
+    fn watch_zero_reservation_never_kills() {
+        assert_eq!(
+            watch_verdict(u64::MAX, 0, Some(Duration::MAX), WATCH_GRACE),
+            WatchVerdict::Within
+        );
+        assert_eq!(
+            watch_verdict(GIB, 0, None, WATCH_GRACE),
+            WatchVerdict::Within
+        );
+    }
+
+    #[test]
+    fn watch_max_footprint_does_not_overflow() {
+        assert_eq!(
+            watch_verdict(u64::MAX, u64::MAX, Some(Duration::MAX), WATCH_GRACE),
+            WatchVerdict::Within
+        );
+        assert_eq!(
+            watch_verdict(u64::MAX, u64::MAX - 1, None, WATCH_GRACE),
+            WatchVerdict::OverWarn
+        );
+        assert_eq!(
+            watch_verdict(u64::MAX, 1, Some(Duration::MAX), WATCH_GRACE),
+            WatchVerdict::OverKill
         );
     }
 }
