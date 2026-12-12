@@ -57,7 +57,7 @@ Correction: governor status fields (ram_cap_bytes, ram_tokens, ram_enforced=fals
 
 ## Watchdog wiring 2026-12-12
 
-fc7c873c: MemWatch in the gate run, kill after 5 s grace (provisional), CLI front exits 76 with no stdout; inert while ram_tokens_per_job is 0. OPEN: no end-to-end kill test; trace and MCP still show 137; direct child only; no more-tokens-before-kill; mib rounds down; 5 s grace and 100 ms interval unmeasured; docs not updated; turnstile held on token miss; nothing sets ram_tokens_per_job so the cap is still not enforced.
+fc7c873c: MemWatch in the gate run, kill after 5 s grace (provisional), CLI front exits 76 with no stdout; inert while ram_tokens_per_job is 0. OPEN: no end-to-end kill test; trace and MCP still show 137; direct child only; no more-tokens-before-kill; mib rounds down; 5 s grace and 100 ms interval unmeasured; docs updated in fd8440df and 1506e44a (exit 76, watchdog, no caller reserves tokens); turnstile held on token miss; nothing sets ram_tokens_per_job so the cap is still not enforced.
 
 ## Candidate token factors 2026-12-12
 
