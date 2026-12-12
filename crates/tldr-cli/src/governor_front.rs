@@ -3,7 +3,8 @@
 //! Every governed `tldr` invocation runs as a front process: it takes a slot through the
 //! machine-wide queue (`tldr_governor::gate`), then re-executes itself as
 //! `tldr __job <original args>` under the duty-cycle supervisor, buffers the child stdout,
-//! prints it when the child ended by itself, forwards stderr and exits with the child code.
+//! prints it when the child ended by itself, forwards stderr and exits with the child code
+//! (76, with no stdout, when the RAM footprint watchdog killed the job: TRDD-AP4YKG3G).
 //! The `__job` side runs the command directly with rayon sized to the granted threads.
 //!
 //! `TLDR_GOVERNOR_TRACE=<file>` appends one `start` and one `end` line per job (pid, lane,
@@ -16,10 +17,14 @@ use std::time::Instant;
 use serde_json::json;
 use tldr_governor::gate::{self, AcquireError, Config};
 use tldr_governor::job::{busy_message, lane_name, trace, watch_orphan};
+use tldr_governor::ram::mib;
 use tldr_governor::slots::Lane;
 
 /// Exit code of a job that waited longer than `TLDR_QUEUE_TIMEOUT` (EX_TEMPFAIL).
 pub const EXIT_BUSY: u8 = 75;
+/// Exit code of a job the footprint watchdog killed: it stayed over its RAM reservation for
+/// the whole grace (TRDD-AP4YKG3G). Only a grant with RAM tokens can get it.
+pub const EXIT_MEMORY: i32 = 76;
 /// Env var the supervisor sets for its `__job` child: the threads the grant allows.
 pub use tldr_governor::job::ENV_THREADS;
 
@@ -121,6 +126,18 @@ pub fn run_front(lane: Lane, args: &[std::ffi::OsString]) -> ExitCode {
         report.sys_secs * 1000.0,
         report.final_duty,
     ));
+    // The footprint watchdog killed the job (over its RAM reservation for the whole grace,
+    // TRDD-AP4YKG3G): exit 76 with no job output at all, checked before the stdout relay so a
+    // job that ended by itself as the kill landed prints nothing either.
+    if let Some(kill) = report.memory_kill {
+        eprintln!(
+            "tldr: memory budget exceeded (used {}, reserved {}, cap {})",
+            mib(kill.used_bytes),
+            mib(kill.reserved_bytes),
+            mib(kill.cap_bytes)
+        );
+        return ExitCode::from(u8::try_from(EXIT_MEMORY).unwrap_or(1));
+    }
     // A job killed by a signal leaves no partial output; a job that ended by itself keeps
     // the output it chose to print, also on a non-zero exit (commands that report findings
     // by exit code, as before the governor).

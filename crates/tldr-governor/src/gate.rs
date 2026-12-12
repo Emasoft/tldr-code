@@ -650,6 +650,20 @@ pub struct RunReport {
     pub sys_secs: f64,
     /// Duty at the end of the run.
     pub final_duty: f64,
+    /// Set when the footprint watchdog killed the job (it stayed over its RAM reservation for
+    /// `ram::WATCH_GRACE`); always `None` for a grant without RAM tokens.
+    pub memory_kill: Option<MemoryKill>,
+}
+
+/// Figures of a job the footprint watchdog killed, for the exit-76 message (TRDD-AP4YKG3G).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemoryKill {
+    /// Footprint of the job at its last sample before the kill.
+    pub used_bytes: u64,
+    /// Bytes the grant reserved (its RAM tokens times `ram::TOKEN_BYTES`).
+    pub reserved_bytes: u64,
+    /// The RAM cap the tokens are cut from (`Config::ram_total_tokens` times the token size).
+    pub cap_bytes: u64,
 }
 
 /// Run `cmd` as the duty-cycled child of this process while `grant` is held. Every 500 ms
@@ -686,8 +700,27 @@ pub fn run_cancellable(
     publish(0.0, duty.get());
     let heavy = grant.lane == Lane::Heavy;
     let mut prev = (0.0f64, Instant::now());
+    // Footprint watchdog (TRDD-AP4YKG3G M1 slice 2b): on only when the grant holds RAM tokens,
+    // which no production config does yet (`ram_tokens_per_job` stays 0); off, the tick
+    // interval and the tick body are exactly as before. On, the supervisor ticks every
+    // `ram::WATCH_INTERVAL` (100 ms) for the watchdog, while the CPU-rate publish and the
+    // back-off below still run only every `supervisor::TICK` (they measure the load, which costs).
+    let mut mem = ram::MemWatch::new(grant.ram_tokens());
+    let tick_every = if mem.is_some() {
+        ram::WATCH_INTERVAL
+    } else {
+        supervisor::TICK
+    };
+    let mut last_cpu_tick = Instant::now();
     let mut on_tick = |pid: u32| {
         let now = Instant::now();
+        if let Some(w) = mem.as_mut() {
+            let _ = w.sample(pid, now);
+            if now.duration_since(last_cpu_tick) < supervisor::TICK {
+                return;
+            }
+            last_cpu_tick = now;
+        }
         let mut rate = None;
         if let Some(cpu) = child_cpu_secs(pid) {
             let dt = now.duration_since(prev.1).as_secs_f64();
@@ -727,13 +760,24 @@ pub fn run_cancellable(
         supervisor::PERIOD,
         &duty,
         cancel,
-        supervisor::TICK,
+        tick_every,
         &mut on_tick,
         &mut on_spawn,
     )?;
     if !heavy {
         let _ = load::record_sample(&cfg.dir);
     }
+    // A watchdog kill is reported apart from the exit code (the job died of SIGKILL): the
+    // caller maps it to exit code 76 (TRDD-AP4YKG3G).
+    let memory_kill = mem
+        .filter(|w| w.killed.load(Ordering::SeqCst))
+        .map(|w| MemoryKill {
+            used_bytes: w.used_bytes,
+            reserved_bytes: w.reserved_bytes,
+            cap_bytes: u64::try_from(cfg.ram_total_tokens)
+                .unwrap_or(u64::MAX)
+                .saturating_mul(ram::TOKEN_BYTES),
+        });
     Ok(RunReport {
         user_secs: outcome.user_secs,
         sys_secs: outcome.sys_secs,
@@ -741,6 +785,7 @@ pub fn run_cancellable(
         lane: grant.lane,
         threads: grant.threads(),
         final_duty: duty.get(),
+        memory_kill,
     })
 }
 

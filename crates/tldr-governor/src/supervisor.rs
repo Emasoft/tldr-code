@@ -141,7 +141,7 @@ impl Outcome {
 /// other descendant that stays in the group is stopped and resumed with the child, so it is
 /// duty-cycled too. ESRCH (the group is gone) is benign; every other error, EPERM included,
 /// is returned (see `Run::signal_group` for the one EPERM case that means "the child exited").
-fn signal(pid: i32, sig: libc::c_int) -> io::Result<()> {
+pub(crate) fn signal(pid: i32, sig: libc::c_int) -> io::Result<()> {
     // SAFETY: kill takes two integers and touches no memory of this process.
     let rc = unsafe { libc::kill(-pid, sig) };
     if rc == 0 {

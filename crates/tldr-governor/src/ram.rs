@@ -6,9 +6,13 @@
 //! gate calls it, and only when `Config::ram_tokens_per_job > 0` (off by default, so no job
 //! changes behaviour yet); the supervisor does not use it. A holder killed with SIGKILL frees its
 //! tokens (kernel flock release), proved by a cross-process test on a local temp dir only.
+//! Slice 2b: [`MemWatch`], the footprint watchdog the gate runs during a job that holds tokens.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 /// Size of one RAM token. One flock file per token means the cap is divided into units small
 /// enough that a small job reserves little, yet few enough (about 40 on a 64 GB host) that the
@@ -296,11 +300,11 @@ pub enum WatchVerdict {
 /// Decides what to do about a job whose footprint is `footprint_bytes` and whose reservation
 /// is `reserved_bytes`. Pure: it reads no clock and no process. The caller tracks when the
 /// footprint first exceeded the reservation and passes the time since then as `over_for`
-/// (`None` on the first over sample); it tries to take more tokens before acting on
-/// [`WatchVerdict::OverKill`]. The caller passes `grace` (normally [`WATCH_GRACE`], 5 s); a zero
-/// `grace` kills only once `over_for` is known, never on the first over sample. A kill is meant to map
-/// to exit code 76, which is not built yet. `reserved_bytes == 0` means the reservation is off,
-/// so the answer is always [`WatchVerdict::Within`].
+/// (`None` on the first over sample); it may try to take more tokens before acting on
+/// [`WatchVerdict::OverKill`] ([`MemWatch`] does not yet). The caller passes `grace` (normally
+/// [`WATCH_GRACE`], 5 s); a zero `grace` kills only once `over_for` is known, never on the
+/// first over sample. A kill maps to exit code 76 (see [`MemWatch`]). `reserved_bytes == 0`
+/// means the reservation is off, so the answer is always [`WatchVerdict::Within`].
 pub fn watch_verdict(
     footprint_bytes: u64,
     reserved_bytes: u64,
@@ -313,6 +317,111 @@ pub fn watch_verdict(
     match over_for {
         Some(over) if over >= grace => WatchVerdict::OverKill,
         _ => WatchVerdict::OverWarn,
+    }
+}
+
+/// `bytes` as whole MiB for a message (`300 MiB`).
+pub fn mib(bytes: u64) -> String {
+    format!("{} MiB", bytes / (1024 * 1024))
+}
+
+/// SIGKILL to the process group of job `pid` (the job leads its own group, see the
+/// supervisor). Refused for a pid that does not fit an `i32` and for 0 and 1: `kill(-0)` would
+/// hit the group of this process and `kill(-1)` every process of the user. Errors are ignored:
+/// a job already gone is the wanted end, and the supervisor reaps the killed job.
+fn kill_job_group(pid: u32) {
+    if let Some(pgid) = i32::try_from(pid).ok().filter(|p| *p > 1) {
+        let _ = crate::supervisor::signal(pgid, libc::SIGKILL);
+    }
+}
+
+/// Footprint watchdog of one governed job (TRDD-AP4YKG3G M1 slice 2b). The gate samples it
+/// every [`WATCH_INTERVAL`] while the job runs, and only when the grant holds RAM tokens:
+/// [`MemWatch::new`] returns `None` for 0 tokens, so a job without a reservation is never
+/// sampled or killed. Over the reservation it writes one warning to stderr per job; over it
+/// for [`WATCH_GRACE`] it kills the process group of the job and sets `killed`, which the CLI
+/// front maps to exit code 76. It does not try to take more tokens before the kill (not built
+/// yet), and it measures the direct child only, not its descendants.
+#[derive(Debug)]
+pub struct MemWatch {
+    /// Bytes the grant reserved: its RAM tokens times [`TOKEN_BYTES`].
+    pub reserved_bytes: u64,
+    /// When the footprint first went over the reservation; `None` while within.
+    over_since: Option<Instant>,
+    /// Set once the watchdog killed the job.
+    pub killed: Arc<AtomicBool>,
+    /// Warning lines written (0 or 1: the warning is never repeated within a job).
+    warnings: u32,
+    /// Footprint of the last successful sample, in bytes (the "used" figure of the messages).
+    pub used_bytes: u64,
+    /// Footprint source: [`footprint_bytes`], replaced in tests so no real process is read.
+    footprint: fn(u32) -> Option<u64>,
+    /// Kill action on the job pid: [`kill_job_group`], replaced in tests so nothing is signalled.
+    kill: fn(u32),
+}
+
+impl MemWatch {
+    /// The watchdog of a grant that holds `ram_tokens` RAM tokens; `None` when it holds none.
+    pub fn new(ram_tokens: usize) -> Option<MemWatch> {
+        MemWatch::with_probes(ram_tokens, footprint_bytes, kill_job_group)
+    }
+
+    /// [`MemWatch::new`] with the footprint source and the kill action given (tests).
+    fn with_probes(
+        ram_tokens: usize,
+        footprint: fn(u32) -> Option<u64>,
+        kill: fn(u32),
+    ) -> Option<MemWatch> {
+        let reserved_bytes = u64::try_from(ram_tokens)
+            .unwrap_or(u64::MAX)
+            .saturating_mul(TOKEN_BYTES);
+        if reserved_bytes == 0 {
+            return None;
+        }
+        Some(MemWatch {
+            reserved_bytes,
+            over_since: None,
+            killed: Arc::new(AtomicBool::new(false)),
+            warnings: 0,
+            used_bytes: 0,
+            footprint,
+            kill,
+        })
+    }
+
+    /// One footprint sample of job `pid` at `now`, acted on: within resets the over clock,
+    /// over warns once, over for [`WATCH_GRACE`] kills. `None` when the footprint could not be
+    /// read (job gone, no permission): the state is kept. Once the job is killed it is neither
+    /// sampled nor signalled again, and the answer stays [`WatchVerdict::OverKill`].
+    pub fn sample(&mut self, pid: u32, now: Instant) -> Option<WatchVerdict> {
+        if self.killed.load(Ordering::SeqCst) {
+            return Some(WatchVerdict::OverKill);
+        }
+        let used = (self.footprint)(pid)?;
+        self.used_bytes = used;
+        let over_for = self.over_since.map(|t| now.saturating_duration_since(t));
+        let verdict = watch_verdict(used, self.reserved_bytes, over_for, WATCH_GRACE);
+        match verdict {
+            WatchVerdict::Within => self.over_since = None,
+            WatchVerdict::OverWarn => {
+                self.over_since.get_or_insert(now);
+                if self.warnings == 0 {
+                    self.warnings = 1;
+                    let line = format!(
+                        "tldr: memory over reservation, used {}, reserved {}\n",
+                        mib(used),
+                        mib(self.reserved_bytes)
+                    );
+                    // A failed stderr write must not stop the watchdog.
+                    let _ = std::io::stderr().write_all(line.as_bytes());
+                }
+            }
+            WatchVerdict::OverKill => {
+                self.killed.store(true, Ordering::SeqCst);
+                (self.kill)(pid);
+            }
+        }
+        Some(verdict)
     }
 }
 
@@ -669,5 +778,52 @@ mod tests {
             watch_verdict(u64::MAX, 1, Some(Duration::MAX), WATCH_GRACE),
             WatchVerdict::OverKill
         );
+    }
+
+    /// Fake footprint source for the [`MemWatch`] test: the "pid" is the footprint in MiB, and
+    /// pid 0 reads as a failed sample. No real process is read.
+    fn fake_footprint(pid: u32) -> Option<u64> {
+        (pid > 0).then(|| u64::from(pid) * 1024 * 1024)
+    }
+
+    /// Kills recorded by [`fake_kill`] (only the `MemWatch` test uses it).
+    static FAKE_KILLS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+
+    /// Fake kill action for the [`MemWatch`] test: records the call, signals nothing.
+    fn fake_kill(_pid: u32) {
+        FAKE_KILLS.fetch_add(1, Ordering::SeqCst);
+    }
+
+    #[test]
+    fn mem_watch_warns_once_then_kills_after_the_grace() {
+        // No tokens: no watchdog at all, so a job without a reservation is never sampled.
+        assert!(MemWatch::new(0).is_none());
+        let mut w = MemWatch::with_probes(1, fake_footprint, fake_kill).expect("1 token");
+        assert_eq!(w.reserved_bytes, TOKEN_BYTES);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        // Within (100 MiB of a 256 MiB reservation): no warning, no kill.
+        assert_eq!(w.sample(100, at(0)), Some(WatchVerdict::Within));
+        assert_eq!(w.warnings, 0);
+        // Over (300 MiB) for less than the grace: one warning only, no kill.
+        assert_eq!(w.sample(300, at(0)), Some(WatchVerdict::OverWarn));
+        assert_eq!(w.sample(300, at(4900)), Some(WatchVerdict::OverWarn));
+        assert_eq!(w.warnings, 1);
+        assert_eq!(w.used_bytes, 300 * 1024 * 1024);
+        // A failed sample keeps the state.
+        assert_eq!(w.sample(0, at(4950)), None);
+        // Back within resets the over clock: over again at 6 s is a new grace window.
+        assert_eq!(w.sample(200, at(4990)), Some(WatchVerdict::Within));
+        assert_eq!(w.sample(300, at(6000)), Some(WatchVerdict::OverWarn));
+        assert_eq!(w.warnings, 1);
+        assert!(!w.killed.load(Ordering::SeqCst));
+        assert_eq!(FAKE_KILLS.load(Ordering::SeqCst), 0);
+        // Over for the whole grace (6 s + 5 s): killed, once.
+        assert_eq!(w.sample(300, at(11_000)), Some(WatchVerdict::OverKill));
+        assert!(w.killed.load(Ordering::SeqCst));
+        assert_eq!(FAKE_KILLS.load(Ordering::SeqCst), 1);
+        // A killed job is not sampled or signalled again.
+        assert_eq!(w.sample(300, at(12_000)), Some(WatchVerdict::OverKill));
+        assert_eq!(FAKE_KILLS.load(Ordering::SeqCst), 1);
     }
 }
