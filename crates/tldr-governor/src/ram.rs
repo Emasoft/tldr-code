@@ -4,8 +4,8 @@
 //! physical RAM of the host and the live footprint of a process. Slice 1c: the token files
 //! (one flock file per token, taken all or nothing, counted without creating anything). Only the
 //! gate calls it, and only when `Config::ram_tokens_per_job > 0` (off by default, so no job
-//! changes behaviour yet); the supervisor does not use it. The flock crash-safety is inherited
-//! from the CPU slots and has no killed-holder test of its own.
+//! changes behaviour yet); the supervisor does not use it. A holder killed with SIGKILL frees its
+//! tokens (kernel flock release), proved by a cross-process test on a local temp dir only.
 
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -462,6 +462,93 @@ mod tests {
         drop(guard);
         assert_eq!(tokens_held(&dir, 4).unwrap(), 0);
         assert!(try_acquire_tokens(&dir, 4, 4).unwrap().is_some());
+    }
+
+    const HOLDER_CHILD_DIR: &str = "TLDR_RAM_TEST_HOLDER_DIR";
+
+    /// Child half of `token_files_are_released_when_the_holder_process_is_killed`: does nothing in
+    /// a normal run; when the parent test re-executes this test binary with `HOLDER_CHILD_DIR`
+    /// set, it takes both tokens of that dir and idles until it is killed. It retries, because
+    /// a probe of the parent (`tokens_held`) can hold a token for an instant.
+    #[cfg(unix)]
+    #[test]
+    fn token_holder_child_mode() {
+        let Some(dir) = std::env::var_os(HOLDER_CHILD_DIR) else {
+            return;
+        };
+        let dir = PathBuf::from(dir);
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let _held = loop {
+            if let Some(guard) = try_acquire_tokens(&dir, 2, 2).unwrap() {
+                break guard;
+            }
+            if std::time::Instant::now() >= until {
+                std::process::exit(2);
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        std::thread::sleep(Duration::from_secs(60));
+        std::process::exit(0);
+    }
+
+    /// Ends the re-executed child on every exit path, a panic included, so no process leaks.
+    #[cfg(unix)]
+    struct KillOnDrop(std::process::Child);
+
+    #[cfg(unix)]
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// The crash-safety claim of the token files: a holder that dies without running any
+    /// destructor (SIGKILL) frees its tokens, because the kernel drops its flocks with its
+    /// descriptors. Cross-process: this test binary is re-executed as the holder.
+    #[cfg(unix)]
+    #[test]
+    fn token_files_are_released_when_the_holder_process_is_killed() {
+        use std::process::{Command, Stdio};
+        use std::time::Instant;
+        let dir = crate::testutil::temp_dir("ram-kill");
+        let mut child = KillOnDrop(
+            Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "ram::tests::token_holder_child_mode",
+                    "--nocapture",
+                    "--test-threads=1",
+                ])
+                .env(HOLDER_CHILD_DIR, &*dir)
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap(),
+        );
+        let poll = |want: usize| {
+            let until = Instant::now() + Duration::from_secs(10);
+            loop {
+                if tokens_held(&dir, 2).unwrap() == want {
+                    return true;
+                }
+                if Instant::now() >= until {
+                    return false;
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+        assert!(poll(2), "the child did not take both tokens within 10 s");
+        assert_eq!(tokens_held(&dir, 2).unwrap(), 2);
+        assert!(try_acquire_tokens(&dir, 2, 1).unwrap().is_none());
+        child.0.kill().unwrap();
+        child.0.wait().unwrap();
+        assert!(poll(0), "the tokens were still held 10 s after the kill");
+        let again = try_acquire_tokens(&dir, 2, 2)
+            .unwrap()
+            .expect("both tokens free after the holder was killed");
+        assert_eq!(again.indices(), &[0, 1]);
     }
 
     /// Reading the state must not write: no directory content appears from a count.
