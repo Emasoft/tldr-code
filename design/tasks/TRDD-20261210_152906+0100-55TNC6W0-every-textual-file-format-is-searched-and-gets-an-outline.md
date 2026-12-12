@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-12T00:08:38+0100
+updated: 2026-12-12T01:32:01+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -98,3 +98,7 @@ GitHub issue 33 (search --regex on ~/.zshrc never returns): re-run with the buil
 ## Issue 33 correction 2026-12-12
 
 Corrects the 2026-12-11 note: search_root_v1.rs::named_file_search_never_opens_its_siblings does test a named .zshrc, in a temp fixture (not a home folder of about 480 entries). The attribution to the named-file work is a guess; the 'curl' result was not checked against the file. Binary was the c410858a release build. Also issue 21: the absent-symbol case still runs over 150 s (governor-throttled to about 6 percent CPU at load 130-190), see reports/issues-recheck/*-issue-21-absent-symbol-correction.md.
+
+## FIFO findings 2026-12-12
+
+Fixed in d1000f6a: a walked FIFO named like the extension list no longer hangs a folder search (--lang). Measured on the debug build with a FIFO NAMED as the argument (15 s limit): search --regex, search, extract, imports and body hang (exit 124); structure returns at once (exit 0). Not changed: reading a named FIFO blocks like cat does, nobody reported it, and a general fix means a regular-file check at each command's read point; decide whether named non-regular files should be refused with an error before doing that.
