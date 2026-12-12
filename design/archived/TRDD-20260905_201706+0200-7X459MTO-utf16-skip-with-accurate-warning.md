@@ -1,13 +1,17 @@
 ---
 trdd-id: 7X459MTO
 title: Skip UTF-16 sources without analysing them while keeping the UTF-16 warning
-column: planned
+column: complete
 created: 2026-09-05T20:17:06+0200
-updated: 2026-09-06T04:17:30+0200
+updated: 2026-12-12T07:18:01+0100
 current-owner: codebase-scan-2026-09-05
 task-type: bugfix
 min-approval-requirement: user
 labels: [scan-2026-09-05, encoding]
+status: archived
+approved: true
+approval-judge: main-agent@tldr-code
+approval-datetime: 2026-12-12T07:18:01+0100
 ---
 
 # Skip UTF-16 sources without analysing them while keeping the UTF-16 warning
@@ -144,3 +148,10 @@ string) stands until this proposal lands.
 ## Approval log
 
 - 2026-09-05T21:33:13+0200 — APPROVED by the session Claude under the user's 2026-09-05 directive to decide from verified facts and implement what is good. Work is authorized; no push.
+- 2026-12-12T07:18:01+0100 — COMPLETE by main-agent@tldr-code. implemented in 8d57d98e and 18d2ffa2; line 2 closed by MWLIUB72.
+
+## Acceptance checklist
+
+- [x] A UTF-16 file is neither analysed nor silent: FileReadResult::Skipped carries the warning, content() returns None (8d57d98e)
+- [x] cargo test -p tldr-core --test encoding_base_tests asserts both halves (not analysed, warning mentions UTF-16): 48 passed per the STATE block (2026-09-06)
+- [x] Breaking change flagged and enum marked non_exhaustive (18d2ffa2); line 2 (a tldr structure issues section) closed as permanently unsatisfiable by TRDD-MWLIUB72 (c115ccf7)
