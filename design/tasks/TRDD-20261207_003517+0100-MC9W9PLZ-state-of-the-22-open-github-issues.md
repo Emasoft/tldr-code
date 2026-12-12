@@ -4,7 +4,7 @@ title: State of the 22 open GitHub issues
 column: todo
 status: tasked
 created: 2026-12-07T00:35:17+0100
-updated: 2026-12-12T08:35:08+0100
+updated: 2026-12-12T08:36:33+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: docs
@@ -63,3 +63,7 @@ Issue's own pair (a.ts, b.ts importing ./a, folder with no package marker, under
 ## Issue 21 correction (2026-12-12)
 
 The previous entry's 'waiting, not computing' is withdrawn. 0.13 s user and 0.72 s sys came from /usr/bin/time wrapped around timeout, which counts only reaped children; the compute ran in the governed __job child that timeout killed. The ps row taken at 48 s (4.9 percent of 48 s, about 2.4 CPU-seconds) already exceeds that total. Cause of the 130 s run stays not shown: it needs the discriminating rerun (sample plus ps state T versus running plus governor status at about 20 s). No orphan __job process was left after the kill (ps snapshot, none listed).
+
+## Issue 21 discriminating rerun (2026-12-12)
+
+Same absent-symbol lookup (pair under the llm-externalizer git root, 9de46e9b-era binary, no --project) rerun with the scripted probe reports_dev/issue21/disc.sh. It FINISHED: exit 20 'not found', about 43 s wall (launch about 08:35:22, exit file 08:36:04; launch time inferred from the script, not timed by time -l). Load at the 20 s probe: 1-min 13.3 (the 130 s kill earlier ran at 1-min about 43), governor status: 1 heavy slot held by the job, duty 0.4, external_load_cores 6.99, queued 0, free_cores 6. Job process states at three instants one second apart: UN, TN, UN (U = uninterruptible I/O wait, T = stopped by the duty cycle), CPU time 2.47 s, 2.61 s, 2.75 s (about 14 percent), RSS 15 MB. The sample(1) stack was not produced (file missing). Reading, one run per load: the full fallback walk of the 37,700-file root is I/O-bound and duty-throttled, about 43 s at load 13 and more than 130 s at load 43; it is not a hang. It is still slow for a not-found lookup: the unbounded part is the walk itself, which a bounded walk with a warning would cut (not built, no stack to name the call). Scratch fixtures deleted by the script (ls confirms). Nothing posted on GitHub (owner-only).
