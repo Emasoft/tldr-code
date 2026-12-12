@@ -127,6 +127,7 @@ fn git_changed_files(project: &Path, repo_root: &Path, args: &[&str]) -> Result<
 
 /// Detect changed files in `project`, filtered to the given `language`.
 ///
+/// SCOPE-CONTRACT: the changed-file set is repo-wide. `project` only locates the repository; modified, staged and untracked files outside `project` are all included, and `.tldrignore` (root and project) is the only narrowing. All three git lists use the repo root as their scope.
 /// # Arguments
 /// * `project` - Project root directory (must be inside a git repo)
 /// * `base_ref` - Git base reference (e.g. "HEAD", "main", "origin/main")
@@ -174,8 +175,10 @@ pub fn detect_changes(
         // `repo_root` into paths that do not exist -- and the escape guard in
         // `git_changed_files` does NOT catch that, because such a path is still
         // under the root, just wrong.
+        // Run from repo_root, not project: ls-files scopes to the current directory,
+        // so project would hide untracked files outside it (TRDD-JM3EMM3I).
         let untracked = git_changed_files(
-            project,
+            &repo_root,
             &repo_root,
             &["ls-files", "--others", "--exclude-standard", "--full-name"],
         )
@@ -769,6 +772,47 @@ mod tests {
         assert!(
             msg.contains("escapes the root"),
             "error must name the escape, got: {msg}"
+        );
+    }
+
+    #[test]
+    fn test_detect_changes_scope_is_repo_wide_for_modified_and_untracked_outside_project() {
+        let tmp = init_git_repo();
+        let dir = tmp.path();
+
+        // A tracked file OUTSIDE the project subdirectory, committed so that it can
+        // be modified below. The project subdirectory gets its own committed file.
+        std::fs::create_dir_all(dir.join("other")).unwrap();
+        std::fs::write(dir.join("other/tracked.py"), "a = 1\n").unwrap();
+        std::fs::create_dir_all(dir.join("crate_a")).unwrap();
+        std::fs::write(dir.join("crate_a/keep.py"), "b = 2\n").unwrap();
+        git(dir, &["add", "other/tracked.py", "crate_a/keep.py"]);
+        git(dir, &["commit", "-m", "add files"]);
+
+        // (a) An UNCOMMITTED modification outside the project.
+        std::fs::write(dir.join("other/tracked.py"), "a = 99\n").unwrap();
+        // (b) An UNTRACKED file outside the project.
+        std::fs::write(dir.join("other/new.py"), "c = 3\n").unwrap();
+
+        let project = dir.join("crate_a");
+        let result =
+            detect_changes(&project, "HEAD", false, &Language::Python).expect("detect_changes");
+
+        // The scope is the repo, not `project`: both files outside crate_a are listed.
+        let repo_root = dir.canonicalize().expect("canonicalize repo root");
+        assert!(
+            result
+                .changed_files
+                .contains(&repo_root.join("other/tracked.py")),
+            "expected modified other/tracked.py, got: {:?}",
+            result.changed_files
+        );
+        assert!(
+            result
+                .changed_files
+                .contains(&repo_root.join("other/new.py")),
+            "expected untracked other/new.py, got: {:?}",
+            result.changed_files
         );
     }
 }
