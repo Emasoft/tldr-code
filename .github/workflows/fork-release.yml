@@ -46,7 +46,7 @@ jobs:
       matrix:
         include:
           - target: aarch64-apple-darwin
-            os: macos-14
+            os: macos-15 # arm64; the macos-14 label is retired (runner: "configuration is not supported")
           - target: x86_64-apple-darwin
             os: macos-15-intel # macos-13 label is retired (actionlint: unknown runner); this is the current Intel macOS runner
           - target: x86_64-unknown-linux-gnu

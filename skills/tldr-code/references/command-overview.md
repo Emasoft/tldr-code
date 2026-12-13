@@ -56,7 +56,7 @@ This pulls in `fastembed` + ONNX Runtime. On first run it downloads the arctic-e
 
 ### The agent skill
 
-This repo ships two agent skills, [`skills/tldr-code/`](skills/tldr-code/) and [`skills/tldr-scan-workflow/`](skills/tldr-scan-workflow/). `tldr-code` is a command
+This repo ships two agent skills, [`skills/tldr-code/`](https://github.com/Emasoft/tldr-code/blob/main/skills/tldr-code/) and [`skills/tldr-scan-workflow/`](https://github.com/Emasoft/tldr-code/blob/main/skills/tldr-scan-workflow/). `tldr-code` is a command
 catalog, argument shapes that surprise people, the performance envelope, and the recipes worth
 reaching for. Install both from **this checkout** with the open skills CLI:
 
@@ -274,7 +274,7 @@ machine. Unix only: on Windows `tldr` runs ungoverned. A job that waits longer t
 `TLDR_QUEUE_TIMEOUT` (default 90 s) exits **75** with `tldr: busy — N jobs queued, retry` on
 stderr. `tldr governor status` prints the slots, the queue and the load as JSON. There is no
 switch to turn it off.
-See [docs/governor.md](docs/governor.md) for the contract, the environment variables and the
+See [docs/governor.md](https://github.com/Emasoft/tldr-code/blob/main/docs/governor.md) for the contract, the environment variables and the
 exit codes.
 
 ## Output can contain secret values
