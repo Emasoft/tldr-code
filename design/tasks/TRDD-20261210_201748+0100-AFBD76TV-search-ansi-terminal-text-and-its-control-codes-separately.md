@@ -4,7 +4,7 @@ title: Search ANSI terminal text and its control codes separately
 column: dev
 status: tasked
 created: 2026-12-10T20:17:48+0100
-updated: 2026-12-12T01:37:38+0100
+updated: 2026-12-13T03:45:55+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: feature
@@ -72,3 +72,7 @@ Quadratic ESC[1K/2K fixed: erase_left budget (2 x input units + 1024) in crates/
 ## Cursor back 2026-12-12
 
 ESC[nD (cursor back) handled in apply_csi: abc ESC[2D X reads aXc, stops at column 0, huge counts saturate; 2 new tests, ansi lib 41 passed (2 ignored), search_ansi_v1 21 passed. Cursor position H and screen erase J stay unhandled by design (no screen model); the card's first-version rule was one line, CR and BS only.
+
+## Main agent decision 2026-12-13
+
+The condition 'memory about 25 bytes per input byte before any install' is overridden for v0.4.1-fork.2. The 25 bytes per byte figure comes from reading the code and has not been measured; with the 8 MiB limit it gives about 200 MB at worst for one file. Related and unresolved (card 55TNC6W0): a debug-build ranked search of the whole repo, 3.2 GB of reports_dev included, hit a 900 s timeout, cause not isolated.
