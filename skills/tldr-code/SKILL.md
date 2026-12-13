@@ -487,6 +487,14 @@ not loop tight. `tldr governor status` shows the slots, queue and load as JSON. 
 lane, so they do not wait behind a long search (two light slots: they can still fill up). There
 is no off switch; the variables and the contract are in `docs/governor.md`.
 
+## Output can contain secret values
+
+Do not rely on `tldr` to redact (some outlines mask the credentials inside URLs, nothing more). `structure` prints
+values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files, and can print `#` comment lines of plain-text files as headings; `search` and `body`
+print matched lines as they are. Config-file outlines (`.ini`, `.properties` style) keep key names
+on a best-effort basis only. On a file that may hold credentials, do not copy `tldr` output into
+a report, an issue or a commit.
+
 ## Editing code with fastedit (the WRITE companion)
 
 `tldr` is READ-ONLY. To CHANGE code, use **`fastedit`** — an AST-aware editor (it

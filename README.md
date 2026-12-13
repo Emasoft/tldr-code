@@ -4,10 +4,10 @@ Token-efficient code analysis for LLMs. 66 commands (63 in a default build, 3 be
 
 > **Install this fork** (precompiled, no Rust toolchain needed):
 > ```sh
-> curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Emasoft/tldr-code/releases/download/v0.4.1-fork.1/tldr-cli-installer.sh | sh
+> curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Emasoft/tldr-code/releases/download/v0.4.1-fork.2/tldr-cli-installer.sh | sh
 > ```
 > …and installs the `tldr-code` agent skill into `~/.agents/skills` (skip with `TLDR_INSTALL_NO_SKILL=1`).
-> Windows: download `tldr-fork-v0.4.1-fork.1-x86_64-pc-windows-msvc.zip` from the [release page](https://github.com/Emasoft/tldr-code/releases/tag/v0.4.1-fork.1) and extract the three `.exe` files onto your PATH — no installer script is shipped for Windows. Build from source instead: `cargo install --path crates/tldr-cli`. Verify: `tldr --version` → `0.4.1-fork.1`.
+> Windows: download `tldr-fork-v0.4.1-fork.2-x86_64-pc-windows-msvc.zip` from the [release page](https://github.com/Emasoft/tldr-code/releases/tag/v0.4.1-fork.2) and extract the three `.exe` files onto your PATH — no installer script is shipped for Windows. Build from source instead: `cargo install --path crates/tldr-cli`. Verify: `tldr --version` → `0.4.1-fork.2`.
 
 ## Why
 
@@ -276,6 +276,15 @@ stderr. `tldr governor status` prints the slots, the queue and the load as JSON.
 switch to turn it off.
 See [docs/governor.md](docs/governor.md) for the contract, the environment variables and the
 exit codes.
+
+## Output can contain secret values
+
+Do not rely on `tldr` to redact (some outlines mask the credentials inside URLs, nothing more). `structure` prints
+values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files, and can print `#` comment lines of plain-text files as headings. `search` and `body`
+print the matched lines as they are. The outlines for `.ini`-style and `.properties`-style config
+files are meant to keep key names only; that is best effort, and a stray quote or a wrapped value
+line can still show text from a value. Do not send output from a file that holds credentials to a
+log, an issue or a model you do not trust.
 
 ## Documentation
 

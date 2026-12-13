@@ -52,7 +52,7 @@ warn() {
 # baked tag remains valid and never trips the guard.
 TAG="${TLDR_INSTALL_TAG:-$TAG_DEFAULT}"
 if [ "$TAG" = "__FORK_RELEASE_TAG__" ]; then
-    err "release tag not baked in and TLDR_INSTALL_TAG not set — this is the template; run the fork-release workflow (or set TLDR_INSTALL_TAG, e.g. TLDR_INSTALL_TAG=v0.4.1-fork.1)"
+    err "release tag not baked in and TLDR_INSTALL_TAG not set — this is the template; run the fork-release workflow (or set TLDR_INSTALL_TAG, e.g. TLDR_INSTALL_TAG=v0.4.1-fork.2)"
 fi
 
 BASE="${TLDR_INSTALL_URL_BASE:-https://github.com/Emasoft/tldr-code/releases/download/$TAG}"

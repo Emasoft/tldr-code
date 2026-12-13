@@ -8,7 +8,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-`tldr` is a Rust CLI for token-efficient static code analysis aimed at LLM agents: structure, call graphs, data flow, slicing, security and quality metrics, emitted as JSON by default. It uses tree-sitter only (no LSP, no type resolution) across 31 languages and formats. This checkout is a fork: `origin` is `Emasoft/tldr-code`, `upstream` is `parcadei/tldr-code`, and the version is `0.4.1-fork.1`. The `repository` field in the Cargo manifests still names upstream.
+`tldr` is a Rust CLI for token-efficient static code analysis aimed at LLM agents: structure, call graphs, data flow, slicing, security and quality metrics, emitted as JSON by default. It uses tree-sitter only (no LSP, no type resolution) across 31 languages and formats. This checkout is a fork: `origin` is `Emasoft/tldr-code`, `upstream` is `parcadei/tldr-code`, and the version is `0.4.1-fork.2`. The `repository` field in the Cargo manifests still names upstream.
 
 ## Commands
 

@@ -1,6 +1,6 @@
 [package]
 name = "tldr-governor"
-version = "0.4.1-fork.1"
+version = "0.4.1-fork.2"
 edition = "2021"
 description = "Machine-wide CPU governor for tldr: adaptive admission, flock slots, duty-cycle supervisor"
 repository = "https://github.com/parcadei/tldr-code"

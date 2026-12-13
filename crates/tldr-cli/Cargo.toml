@@ -1,6 +1,6 @@
 [package]
 name = "tldr-cli"
-version = "0.4.1-fork.1"
+version = "0.4.1-fork.2"
 edition = "2021"
 description = "CLI binary for TLDR code analysis tool"
 repository = "https://github.com/parcadei/tldr-code"
@@ -28,9 +28,9 @@ semantic = ["tldr-core/semantic"]
 experimental_callgraph = ["tldr-core/experimental_callgraph"]
 
 [dependencies]
-tldr-core = { path = "../tldr-core", version = "0.4.1-fork.1", default-features = false }
-tldr-daemon = { path = "../tldr-daemon", version = "0.4.1-fork.1" }
-tldr-mcp = { path = "../tldr-mcp", version = "0.4.1-fork.1" }
+tldr-core = { path = "../tldr-core", version = "0.4.1-fork.2", default-features = false }
+tldr-daemon = { path = "../tldr-daemon", version = "0.4.1-fork.2" }
+tldr-mcp = { path = "../tldr-mcp", version = "0.4.1-fork.2" }
 clap = { workspace = true }
 serde_json = { workspace = true }
 serde = { workspace = true }
@@ -97,7 +97,7 @@ wu-diff = { workspace = true }
 libc = "0.2"
 # TRDD-H5A8IN11 phase 2: machine-wide governor (queue, slots, duty cycle) and the rayon pool
 # the `__job` child sizes to its slot grant.
-tldr-governor = { path = "../tldr-governor", version = "0.4.1-fork.1" }
+tldr-governor = { path = "../tldr-governor", version = "0.4.1-fork.2" }
 rayon = "1.10"
 
 [target.'cfg(windows)'.dependencies]
