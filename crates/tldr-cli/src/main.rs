@@ -76,7 +76,11 @@ use tldr_cli::output::{validate_format_for_command, OutputFormat};
                   - Search: search\n\
                   - Context: context\n\
                   - Quality: smells\n\
-                  - Security: taint, vuln, secure"
+                  - Security: taint, vuln, secure\n\n\
+                  Governor (Unix): every command except --help, --version, `daemon` and \
+                  `governor status` waits in a machine-wide queue and runs at no more than \
+                  50% duty per thread. Exit 75 (`tldr: busy`, nothing on stdout) means it \
+                  waited longer than TLDR_QUEUE_TIMEOUT seconds (default 90): retry."
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -295,7 +299,9 @@ pub enum Command {
     #[command(subcommand)]
     Cache(CacheCommand),
 
-    /// Machine-wide governor: slots, queue, load and duty (see docs/governor.md)
+    /// Machine-wide governor: slots, queue, load and duty (exit 75 = queue timeout,
+    /// TLDR_QUEUE_TIMEOUT;
+    /// https://github.com/Emasoft/tldr-code/blob/v0.4.1-fork.2/docs/governor.md)
     #[command(subcommand)]
     Governor(GovernorCommand),
 
@@ -410,10 +416,11 @@ pub enum Command {
     /// diff) for smaller code files with fewer changes.
     /// `granularity` keeps the value you asked for. If no granularity finds a
     /// change (whitespace or line endings only), one `format` change is reported.
-    /// Directory forms (`-g class|file|module`) compare only source files (`.py`,
-    /// `.rs`, `.ts`, ...; not Markdown, JSON or YAML) and report each one whose bytes
-    /// differ or that was added or removed; `-g architecture` compares directory
-    /// layers only.
+    /// Directory forms (`-g class|file|module|architecture`) compare in two steps: first the
+    /// structure (source files; `architecture`: directory layers), and only when that finds no
+    /// change, the remaining files by their bytes, Markdown, JSON and YAML included.
+    /// `architecture` skips the second step when a directory was added, removed or moved to
+    /// another layer.
     #[command(visible_alias = "df")]
     Diff(DiffArgs),
 
@@ -456,7 +463,8 @@ pub enum Command {
 /// Daemon subcommands
 #[derive(Debug, Subcommand)]
 pub enum DaemonCommand {
-    /// Start the TLDR daemon
+    /// Start the TLDR daemon (it answers from its cache and never computes;
+    /// `tldr warm` fills the cache)
     Start(DaemonStartArgs),
 
     /// Stop the TLDR daemon
@@ -465,7 +473,8 @@ pub enum DaemonCommand {
     /// Show daemon status
     Status(DaemonStatusArgs),
 
-    /// Send a raw query to the daemon
+    /// Send a raw query to the daemon (a query not in its cache is answered
+    /// {"status":"miss"}, exit 0)
     Query(DaemonQueryArgs),
 
     /// Notify daemon of file changes

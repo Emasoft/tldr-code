@@ -101,7 +101,8 @@ pub struct TemporalArgs {
     )]
     pub output_format: OutputFormat,
 
-    /// Timeout in seconds (E03 mitigation)
+    /// Timeout in seconds. A directory scan that passes it stops and reports only the files
+    /// analyzed so far, with exit 0 and no warning (see metadata.files_analyzed)
     #[arg(long, default_value = "60")]
     pub timeout: u64,
 

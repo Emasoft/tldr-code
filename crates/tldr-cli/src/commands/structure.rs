@@ -20,7 +20,8 @@ use crate::output::{format_structure_text, OutputFormat, OutputWriter};
 /// Extract code structure (functions, classes, imports)
 #[derive(Debug, Args)]
 pub struct StructureArgs {
-    /// Directory to scan (default: current directory)
+    /// Directory to scan, or one file (default: current directory). Config, build and diff
+    /// outlines come from a single file; a folder scan does not list them
     #[arg(default_value = ".")]
     pub path: PathBuf,
 

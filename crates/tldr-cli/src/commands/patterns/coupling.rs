@@ -79,7 +79,7 @@ pub struct CouplingArgs {
     /// Second source module (pair mode). Omit for project-wide scan.
     pub path_b: Option<PathBuf>,
 
-    /// Timeout in seconds (TIGER E02 mitigation)
+    /// Timeout in seconds, pair mode only (project-wide mode ignores it)
     #[arg(long, default_value = "30")]
     pub timeout: u64,
 

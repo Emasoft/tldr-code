@@ -130,10 +130,11 @@ fn has_no_grammar(lang: Language) -> bool {
 /// diff) for smaller code files with fewer changes.
 /// `granularity` keeps the value you asked for. If no granularity finds a
 /// change (whitespace or line endings only), one `format` change is reported.
-/// Directory forms (`-g class|file|module`) compare only source files (`.py`,
-/// `.rs`, `.ts`, ...; not Markdown, JSON or YAML) and report each one whose bytes
-/// differ or that was added or removed; `-g architecture` compares directory
-/// layers only.
+/// Directory forms (`-g class|file|module|architecture`) compare in two steps: first the
+/// structure (source files; `architecture`: directory layers), and only when that finds no
+/// change, the remaining files by their bytes, Markdown, JSON and YAML included.
+/// `architecture` skips the second step when a directory was added, removed or moved to
+/// another layer.
 ///
 /// # Example
 ///

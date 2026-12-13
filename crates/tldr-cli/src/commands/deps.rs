@@ -61,7 +61,7 @@ pub struct DepsArgs {
     #[arg(long = "output", short = 'o', hide = true)]
     pub output: Option<String>,
 
-    /// Programming language filter: python, typescript, go, rust
+    /// Programming language filter (auto-detected if omitted)
     #[arg(long, short = 'l')]
     pub lang: Option<Language>,
 

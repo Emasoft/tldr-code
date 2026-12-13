@@ -29,7 +29,7 @@ use super::ipc::send_raw_command;
 /// Arguments for the `daemon query` command.
 #[derive(Debug, Clone, Args)]
 pub struct DaemonQueryArgs {
-    /// Command name to send (e.g., ping, status, search, structure)
+    /// Command name to send (e.g., ping, status, calls)
     pub cmd: String,
 
     /// Project root directory (default: current directory)

@@ -42,7 +42,8 @@ pub struct ClonesArgs {
     #[arg(long, default_value = "all")]
     pub normalize: String,
 
-    /// Filter by language: python, typescript, go, rust
+    /// Filter by language (if omitted: the global --lang, else all supported code languages),
+    /// for example python, typescript, go, rust, java
     #[arg(long = "language")]
     pub language: Option<String>,
 

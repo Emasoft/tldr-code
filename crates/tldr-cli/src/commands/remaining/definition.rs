@@ -189,7 +189,7 @@ pub struct DefinitionArgs {
     #[arg(value_parser = parse_position_number)]
     pub column: Option<u32>,
 
-    /// Find symbol by name instead of position
+    /// Find symbol by name instead of position (requires --file)
     #[arg(long)]
     pub symbol: Option<String>,
 
