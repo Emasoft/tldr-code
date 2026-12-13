@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+## v0.4.1-fork.2 — 2026-12-13
+
+### In this release
+
+- A machine-wide governor: commands queue and run at no more than 50% duty per thread (Unix only). See `docs/governor.md`.
+- Search covers textual files of any format, chosen by content.
+- Search separates the visible text of ANSI terminal captures from their control codes (`--ansi`).
+- `structure` outlines more config, build, block, TeX and diff formats.
+
+The entries below give the detail of each change.
+
+### Known limits
+
+- A command that waits longer than `TLDR_QUEUE_TIMEOUT` (default 90 s) exits 75 (`busy`).
+- The governor does not enforce its RAM cap: no command reserves memory yet.
+- Output can contain secret values. `structure` prints values from `.env`, JSON, YAML, TOML, CSV and TSV files. The new config-file outlines list key names on a best-effort basis and can still show value text.
+- Searches over very large trees can run for a very long time.
+
 ### Added
 
 - **`tldr governor status` reports the RAM cap** (TRDD-AP4YKG3G). New fields `ram_cap_bytes`
