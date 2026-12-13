@@ -20,6 +20,7 @@ The entries below give the detail of each change.
 - Output can contain secret values. `structure` prints values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files. The new config-file outlines list key names on a best-effort basis and can still show value text.
 - Searches over very large trees can run for a very long time.
 - A folder search skips hidden files without saying so, and drops UTF-16 files that have no byte-order mark.
+- A terminal capture that holds a NUL byte and has its first colour code past 64 KiB is skipped without a warning.
 - MCP ranked search still picks files by extension.
 - The new plain-text outlines are produced for a single file, not for a folder.
 
