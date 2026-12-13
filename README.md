@@ -58,13 +58,13 @@ This pulls in `fastembed` + ONNX Runtime. On first run it downloads the arctic-e
 
 This repo ships two agent skills, [`skills/tldr-code/`](skills/tldr-code/) and [`skills/tldr-scan-workflow/`](skills/tldr-scan-workflow/). `tldr-code` is a command
 catalog, argument shapes that surprise people, the performance envelope, and the recipes worth
-reaching for. Install it from **this checkout** with the open skills CLI:
+reaching for. Install both from **this checkout** with the open skills CLI:
 
 ```bash
 make install-skill                          # npx skills add -g -y --all for ./skills/tldr-code and ./skills/tldr-scan-workflow
 ```
 
-The local-path source is the point: it installs the skill matching the binary you just built, so
+The local-path source is the point: it installs the skills matching the binary you just built, so
 an agent never reads docs for a `tldr` you do not have. `skills add` writes to every supported
 agent it finds (Claude Code, Codex, Cursor, OpenCode, and [73 more](https://github.com/vercel-labs/skills))
 and is idempotent. `-g` puts it at user level, next to the binary — the default is project-level,

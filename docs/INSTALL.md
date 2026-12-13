@@ -2,7 +2,7 @@
 
 ## Requirements
 
-- **Rust** 1.88 or newer (for building from source)
+- **Rust** 1.88 or newer for building from source (a lower bound set by one dependency; not tested)
 - **Git** (for version control integration features)
 - **Tree-sitter grammars** (included, pinned versions)
 
