@@ -53,7 +53,7 @@ The entries below give the detail of each change.
 
 ### Fixed
 
-- **`tldr coupling --timeout` now bounds the project call graph build** (TRDD-YOM9FCHM).
+- **`tldr coupling --timeout` now bounds the project call graph build in pair mode** (TRDD-YOM9FCHM).
   Step 10 of the build checks a deadline per file and returns a timeout error instead of
   running on; before, the timeout was swallowed there. An end-to-end run on a large tree is
   still to do.
