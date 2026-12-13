@@ -489,7 +489,7 @@ is no off switch; the variables and the contract are in `docs/governor.md`.
 
 ## Output can contain secret values
 
-Do not rely on `tldr` to redact (some outlines mask the credentials inside URLs, nothing more). `structure` prints
+Do not rely on `tldr` to redact: it masks only a few specific things. `structure` prints
 values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files, and can print `#` comment lines of plain-text files as headings; `search` and `body`
 print matched lines as they are. Config-file outlines (`.ini`, `.properties` style) keep key names
 on a best-effort basis only. On a file that may hold credentials, do not copy `tldr` output into

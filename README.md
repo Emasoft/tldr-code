@@ -279,7 +279,7 @@ exit codes.
 
 ## Output can contain secret values
 
-Do not rely on `tldr` to redact (some outlines mask the credentials inside URLs, nothing more). `structure` prints
+Do not rely on `tldr` to redact: it masks only a few specific things. `structure` prints
 values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files, and can print `#` comment lines of plain-text files as headings. `search` and `body`
 print the matched lines as they are. The outlines for `.ini`-style and `.properties`-style config
 files are meant to keep key names only; that is best effort, and a stray quote or a wrapped value

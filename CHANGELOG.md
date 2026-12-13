@@ -7,7 +7,7 @@
 ### In this release
 
 - A machine-wide governor: commands queue and run at no more than 50% duty per thread (Unix only). See `docs/governor.md`.
-- Search covers textual files of any format, chosen by content.
+- Command-line search covers textual files of many more formats, chosen by content.
 - Search separates the visible text of ANSI terminal captures from their control codes (`--ansi`).
 - `structure` outlines more config, build, block, TeX and diff formats.
 
@@ -19,6 +19,9 @@ The entries below give the detail of each change.
 - The governor does not enforce its RAM cap: no command reserves memory yet.
 - Output can contain secret values. `structure` prints values from `.env`, JSON, JSONC, JSON5, YAML, TOML, CSV and TSV files. The new config-file outlines list key names on a best-effort basis and can still show value text.
 - Searches over very large trees can run for a very long time.
+- A folder search skips hidden files without saying so, and drops UTF-16 files that have no byte-order mark.
+- MCP ranked search still picks files by extension.
+- The new plain-text outlines are produced for a single file, not for a folder.
 
 ### Added
 
