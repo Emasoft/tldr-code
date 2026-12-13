@@ -17,6 +17,7 @@ pub struct SmartSearchArgs {
     pub no_callgraph: bool,
     pub regex: bool,
     pub hybrid: Option<String>,
+    pub ansi: AnsiMode,
 }
 ```
 
@@ -53,6 +54,8 @@ searches for the literal string `--port` instead of being rejected as an
 unknown flag (issue #13). Registered flags (`-f`, `-k`, `-l`, `--regex`,
 ...) are still parsed as flags, not values, and the explicit escape form
 `tldr search -f json -- '--port' src/` keeps working.
+
+**Terminal captures** (`--ansi visible|codes|raw`): `visible` (default) matches the visible text, so an escape code between two letters does not hide a word; `codes` matches each decoded control sequence (`CSI 31m`, `OSC 8;;<url>`) at the line where it starts; `raw` matches the raw lines. `codes` and `raw` need `--regex`. Output escapes control characters as `\u{hex}`; a capture over 8 MiB is skipped in `codes` mode with a warning.
 
 **Example:**
 ```bash

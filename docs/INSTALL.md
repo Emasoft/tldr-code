@@ -2,35 +2,19 @@
 
 ## Requirements
 
-- **Rust** 1.70+ (for building from source)
+- **Rust** 1.88 or newer (for building from source)
 - **Git** (for version control integration features)
 - **Tree-sitter grammars** (included, pinned versions)
 
 ## Install from Binary (Recommended)
 
-Download the latest binary for macOS or Linux from [GitHub Releases](https://github.com/parcadei/tldr-code/releases). Windows users should install from source (see below).
-
-```bash
-# macOS (Apple Silicon)
-curl -L https://github.com/parcadei/tldr-code/releases/latest/download/tldr-aarch64-apple-darwin.gz | gunzip > tldr
-chmod +x tldr
-sudo mv tldr /usr/local/bin/
-
-# macOS (Intel)
-curl -L https://github.com/parcadei/tldr-code/releases/latest/download/tldr-x86_64-apple-darwin.gz | gunzip > tldr
-chmod +x tldr
-sudo mv tldr /usr/local/bin/
-
-# Linux (x86_64)
-curl -L https://github.com/parcadei/tldr-code/releases/latest/download/tldr-x86_64-unknown-linux-musl.gz | gunzip > tldr
-chmod +x tldr
-sudo mv tldr /usr/local/bin/
-
-# Linux (ARM64)
-curl -L https://github.com/parcadei/tldr-code/releases/latest/download/tldr-aarch64-unknown-linux-musl.gz | gunzip > tldr
-chmod +x tldr
-sudo mv tldr /usr/local/bin/
+```sh
+curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Emasoft/tldr-code/releases/download/v0.4.1-fork.2/tldr-cli-installer.sh | sh
 ```
+
+Installs `tldr`, `tldr-daemon` and `tldr-mcp` into `${CARGO_HOME:-$HOME/.cargo}/bin` and the `tldr-code` and `tldr-scan-workflow` agent skills into `~/.agents/skills` (`TLDR_INSTALL_NO_SKILL=1` skips them). macOS and Linux, arm64 and x86_64. Windows: extract `tldr-fork-v0.4.1-fork.2-x86_64-pc-windows-msvc.zip` from the release page onto your PATH.
+
+On Unix every command goes through a machine-wide queue and can exit 75 (busy); see [governor.md](governor.md).
 
 Verify the installation:
 
@@ -43,7 +27,7 @@ tldr --version
 ### 1. Clone the repository
 
 ```bash
-git clone https://github.com/parcadei/tldr-code.git
+git clone https://github.com/Emasoft/tldr-code.git
 cd tldr-code
 ```
 
@@ -100,7 +84,6 @@ TLDR uses pinned tree-sitter versions to ensure consistent AST parsing:
 
 **Important**: Do not use `^` or `~` version specifiers for grammars — exact versions (`=X.Y.Z`) are required to prevent AST node type mismatches.
 
-See [GRAMMAR_COMPATIBILITY.md](https://github.com/parcadei/tldr-code/blob/main/docs/GRAMMAR_COMPATIBILITY.md) for version rationale.
 
 ### Optional: Diagnostic Tools
 
@@ -108,11 +91,11 @@ Some commands (`doctor`, `diagnostics`) require external tools:
 
 | Language | Tools |
 |----------|-------|
-| Python | `pyright`, `ruff`, `mypy` |
-| TypeScript | `typescript-language-server`, `tsc` |
-| Go | `gopls`, `golangci-lint` |
-| Rust | `rustc`, `cargo` |
-| Java | `checkstyle`, `spotbugs` |
+| Python | `pyright`, `ruff` |
+| TypeScript | `tsc` |
+| Go | `go`, `golangci-lint` |
+| Rust | `cargo`, `cargo-clippy` |
+| Java | `javac`, `checkstyle` |
 
 Install with `tldr doctor --install <language>`:
 
@@ -138,12 +121,12 @@ tldr structure . --format text
 
 ### macOS
 
-- TLDR is notarized and signed where possible
+- The release binaries are not signed or notarized
 - First run may require approval in System Preferences > Security & Privacy
 
 ### Linux
 
-- Static binaries (musl target) work on most distros without glibc compatibility issues
+- Linux release binaries are glibc builds made on Ubuntu 24.04; on an older distribution build from source
 - For `daemon` commands, you may need to increase shared memory limits for large codebases
 
 ### Windows
@@ -169,6 +152,8 @@ cargo build --release
 rm ~/.local/bin/tldr
 # or
 sudo rm /usr/local/bin/tldr
+rm "${CARGO_HOME:-$HOME/.cargo}"/bin/tldr "${CARGO_HOME:-$HOME/.cargo}"/bin/tldr-daemon "${CARGO_HOME:-$HOME/.cargo}"/bin/tldr-mcp
+rm -rf ~/.agents/skills/tldr-code ~/.agents/skills/tldr-scan-workflow
 ```
 
 To also remove cached data:
@@ -177,4 +162,5 @@ To also remove cached data:
 # Remove cache directory
 rm -rf ~/.cache/tldr
 rm -rf ~/.local/share/tldr
+rm -rf ~/Library/Caches/tldr
 ```

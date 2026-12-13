@@ -53,7 +53,7 @@ Add to your Claude Code MCP configuration:
 }
 ```
 
-The server takes no command-line arguments and reads no environment variables. Every tool call carries its own `path` argument, so no project-root configuration exists at the server level.
+The server takes no command-line arguments; on unix it reads the governor variables listed under Configuration. Every tool call carries its own `path` argument, so no project-root configuration exists at the server level.
 
 #### Other MCP Clients
 
@@ -145,7 +145,7 @@ and in fact with the current MCP handler, which passes no embedding client
 
 ## Tool Definitions
 
-Tool handlers and registrations live in [`crates/tldr-mcp/src/tools/`](https://github.com/parcadei/tldr-code/tree/main/crates/tldr-mcp/src/tools):
+Tool handlers and registrations live in [`crates/tldr-mcp/src/tools/`](https://github.com/Emasoft/tldr-code/tree/main/crates/tldr-mcp/src/tools):
 
 | File | Tools handled |
 |------|---------------|

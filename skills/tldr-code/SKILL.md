@@ -52,7 +52,7 @@ function that does Y" — the table below maps each to the command that answers 
 | Get only the code that affects line N | Read the file | `tldr slice <file> <fn> <N>` — default output is NOT contiguous source (banner-warned); add `--contiguous` for a gapless view, or `tldr body` for byte-faithful source |
 | Understand one function fully | Read around it | `tldr structure <file>` + `tldr impact <fn> <path>` (fast) — or `tldr explain <file> <fn> --scope <dir>` (unscoped, it builds the FULL project call graph — see Performance) |
 | Trace how data reaches a sink | Read everything | `tldr taint <file> <fn>` / `tldr vuln <path>` |
-| Find the function that does Y | Grep keywords | `tldr semantic 'Y' <path>` |
+| Find the function that does Y | Grep keywords | `tldr search 'Y' <path>` (`tldr semantic` needs the `semantic` build) |
 | Assess a codebase's health | Skim files | `tldr health <path>` |
 | Find dead code before deleting | Manual audit | `tldr dead <path>` |
 
@@ -145,10 +145,12 @@ ask about. Times below are order-of-magnitude:
 
 | Command | Typical time | Notes |
 |---|---|---|
-| `structure`, `references`, `slice`, `complexity`, `taint`, `semantic`, `search` | **< 3 s** | fast — reach for these freely |
+| `structure`, `references`, `slice`, `complexity`, `taint`, `search` | **< 3 s** | fast — reach for these freely |
 | `impact` | **~3 s** | reverse call graph |
 | **`explain` UNSCOPED** | **grows with the whole tree** | see the measured jump below |
 | `explain --scope <dir>` / `--no-callers` | bounded / sub-second | the default posture on any real repo |
+
+These are compute times on an idle machine. A command also waits for a governor slot (up to 90 s, then exit 75) and runs at no more than 50% duty.
 
 **Root cause (verified by controlled test, pre-scoping-flags):** unscoped
 `explain` resolves the caller+callee call graph across the ENTIRE detected
@@ -171,7 +173,7 @@ individually-fast commands: `tldr structure <file>` (signature) →
 `tldr impact <fn> <path>` (callers) → `tldr references <fn> <path>`.
 
 **The daemon (`tldr daemon start` + `tldr warm`) gave NO measurable speedup** —
-re-verified on this checkout (0.4.1-fork.1): `tldr structure` over the same
+re-verified on this checkout (0.4.1-fork.1) (before the governor): `tldr structure` over the same
 tree took ~10 s cold and 11–13 s with the daemon running and warmed, and the
 daemon's request log showed the query never routed through it. Structural,
 `search`, and `semantic` commands ran the same cold or warmed, and it did NOT
@@ -180,7 +182,7 @@ is an index-reuse optimization whose payoff depends on repo size and query
 volume; **measure before assuming it helps** rather than starting it
 reflexively. (It never *hurts* correctness — it just may not pay off.)
 
-## Full command catalog (66 commands; `[aliases]` shown)
+## Full command catalog (67 commands; `[aliases]` shown)
 
 Per-command flags & detail: run `tldr <cmd> --help`, or read `references/`.
 Flags below are the non-global ones; every command also accepts `-f/--format`,
@@ -391,11 +393,11 @@ Flags below are the non-global ones; every command also accepts `-f/--format`,
 - `cache` — cache management (`stats`, `clear` — clear stops the project's daemon)
 - `warm` `[w]` — pre-warm the call-graph cache (see Performance — measure before relying on it; `--background`)
 - `stats` — tldr usage statistics
+- `governor` — `governor status` prints the slots, queue and load as JSON
 - `embed` `[emb]` * — generate embeddings for code chunks
 
 \* `semantic`, `similar`, `embed` require the `semantic` build feature — from the
-repo root, `cargo install --path crates/tldr-cli --features semantic` (the crates.io
-release may lag this checkout). The first semantic run downloads the arctic-embed-m
+repo root, `cargo install --path crates/tldr-cli --features semantic` (the crates.io `tldr-cli` is upstream, not this fork). The first semantic run downloads the arctic-embed-m
 model (~110 MB, cached).
 
 ### Anonymous callbacks
@@ -485,7 +487,7 @@ stderr means no slot freed within `TLDR_QUEUE_TIMEOUT` seconds (default 90): wai
 not loop tight. `tldr governor status` shows the slots, queue and load as JSON. `body`, and
 `structure`, `extract`, `imports` or `search` on one file of at most 2 MiB, use a reserved light
 lane, so they do not wait behind a long search (two light slots: they can still fill up). There
-is no off switch; the variables and the contract are in `docs/governor.md`.
+is no off switch; the variables and the contract are in https://github.com/Emasoft/tldr-code/blob/v0.4.1-fork.2/docs/governor.md.
 
 ## Output can contain secret values
 

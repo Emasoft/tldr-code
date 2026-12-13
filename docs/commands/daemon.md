@@ -27,9 +27,9 @@ tldr daemon start --foreground
 Flags: `-p/--project <PROJECT>` (default: current directory) and `--foreground` (run in the foreground instead of daemonizing). There are no `--tcp`, `--port`, or `--idle-timeout` flags: on Windows (or wherever Unix sockets are unavailable) the daemon automatically falls back to TCP on `127.0.0.1:<port>` with a hash-derived port (`49152 + hash % 10000`), and the idle timeout is fixed (default 300 s), not user-configurable.
 
 **How it works:**
-1. Creates a Unix domain socket at `<system-temp-dir>/tldr-{md5-8hex}-v{version}.sock` — the hash is the first 8 hex chars of the MD5 of the canonicalized project path and the version is the binary version (e.g. `/tmp/tldr-1a2b3c4d-v0.4.1.sock`). Override the socket directory with `TLDR_SOCKET_DIR` (`crates/tldr-daemon/src/server.rs:49-71`).
-2. Starts HTTP server on socket
-3. Background process caches analysis results
+1. Creates a Unix domain socket at `<system-temp-dir>/tldr-{md5-8hex}.sock` — the hash is the first 8 hex chars of the MD5 of the canonicalized project path (`crates/tldr-cli/src/commands/daemon/ipc.rs`). `TLDR_SOCKET_DIR` does not move it.
+2. Listens on the socket for newline-delimited JSON commands
+3. The background process answers from its cache only; it never computes (see below)
 
 ### daemon stop
 
@@ -52,7 +52,7 @@ tldr daemon status
 Send raw query to daemon.
 
 ```bash
-tldr daemon query '{"cmd":"stats"}'
+tldr daemon query status
 ```
 
 When the walk of a daemon request could not open a folder, the daemon answers with `{"result": <answer>, "walk_issues": [{"path": "...", "detail": "..."}]}` instead of the bare answer. Answers with no unreadable folder are unchanged. The tldr command line unwraps this reply and names the unreadable folders, as a direct run does. `tldr daemon query` prints the reply of the daemon as is, so it shows the wrapper in that case. Such an answer is not cached.
@@ -146,7 +146,7 @@ tldr warm src/ -b
 5. A daemon started by an older binary has no `cache_guard`: `tldr warm` fails with a message naming `tldr daemon stop` then `tldr daemon start`.
 6. `tldr warm` with no daemon running (and no `-b`) still writes the call-graph cache file (`.tldr/cache/call_graph.json`).
 
-**Measured reality (re-verified on this checkout, 0.4.1-fork.1):** warming gave **no measurable speedup** — `tldr structure` over the same tree took ~10 s cold and 11–13 s warm, many queries (`structure`, `search`, `semantic`) never route through the daemon, and it did not help `explain` either (the cost there is the graph computation, not a cold cache). The daemon is an index-reuse optimization whose payoff depends on repo size and query volume: it can pay off for repeated IPC-served queries, so **measure before assuming it helps** rather than starting it reflexively. It never hurts correctness — it just may not pay off.
+**Measured reality (re-verified on this checkout, 0.4.1-fork.1, before the governor):** warming gave **no measurable speedup** — `tldr structure` over the same tree took ~10 s cold and 11–13 s warm, many queries (`structure`, `search`, `semantic`) never route through the daemon, and it did not help `explain` either (the cost there is the graph computation, not a cold cache). The daemon is an index-reuse optimization whose payoff depends on repo size and query volume: it can pay off for repeated IPC-served queries, so **measure before assuming it helps** rather than starting it reflexively. It never hurts correctness — it just may not pay off.
 
 ---
 

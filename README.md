@@ -1,12 +1,12 @@
 # tldr
 
-Token-efficient code analysis for LLMs. 66 commands (63 in a default build, 3 behind the `semantic` feature) across AST, call graph, data flow, security, and quality — output optimized for machine consumption.
+Token-efficient code analysis for LLMs. 67 commands (64 in a default build, 3 behind the `semantic` feature) across AST, call graph, data flow, security, and quality — output optimized for machine consumption.
 
 > **Install this fork** (precompiled, no Rust toolchain needed):
 > ```sh
 > curl --proto '=https' --tlsv1.2 -LsSf https://github.com/Emasoft/tldr-code/releases/download/v0.4.1-fork.2/tldr-cli-installer.sh | sh
 > ```
-> …and installs the `tldr-code` agent skill into `~/.agents/skills` (skip with `TLDR_INSTALL_NO_SKILL=1`).
+> …and installs the `tldr-code` and `tldr-scan-workflow` agent skills into `~/.agents/skills` (skip with `TLDR_INSTALL_NO_SKILL=1`).
 > Windows: download `tldr-fork-v0.4.1-fork.2-x86_64-pc-windows-msvc.zip` from the [release page](https://github.com/Emasoft/tldr-code/releases/tag/v0.4.1-fork.2) and extract the three `.exe` files onto your PATH — no installer script is shipped for Windows. Build from source instead: `cargo install --path crates/tldr-cli`. Verify: `tldr --version` → `0.4.1-fork.2`.
 
 ## Why
@@ -33,16 +33,16 @@ Formats and documents are first-class targets too:
 ### Standard install (recommended)
 
 ```bash
-cargo install tldr-cli                    # crates.io release
 cargo install --path crates/tldr-cli      # this checkout, from the repo root
 ```
 
-This gives you 63 analysis commands — everything except natural-language semantic search.
+> The crates.io `tldr-cli` is the upstream project (0.4.0), not this fork.
+
+This gives you 64 analysis commands — everything except natural-language semantic search.
 
 ### With semantic search
 
 ```bash
-cargo install tldr-cli --features semantic
 cargo install --path crates/tldr-cli --features semantic   # this checkout
 ```
 
@@ -56,12 +56,12 @@ This pulls in `fastembed` + ONNX Runtime. On first run it downloads the arctic-e
 
 ### The agent skill
 
-This repo ships an agent skill under [`skills/tldr-code/`](skills/tldr-code/) — a command
+This repo ships two agent skills, [`skills/tldr-code/`](skills/tldr-code/) and [`skills/tldr-scan-workflow/`](skills/tldr-scan-workflow/). `tldr-code` is a command
 catalog, argument shapes that surprise people, the performance envelope, and the recipes worth
 reaching for. Install it from **this checkout** with the open skills CLI:
 
 ```bash
-make install-skill                          # npx skills add -g --all ./skills/tldr-code
+make install-skill                          # npx skills add -g -y --all for ./skills/tldr-code and ./skills/tldr-scan-workflow
 ```
 
 The local-path source is the point: it installs the skill matching the binary you just built, so
@@ -212,7 +212,7 @@ tldr health src/
 | `definition` | Go-to-definition: `--symbol X --file F` or `FILE LINE COLUMN`; follows relative imports |
 | `explain` | Comprehensive function analysis |
 
-\* Requires the `semantic` feature: `cargo install tldr-cli --features semantic` (or `--path crates/tldr-cli` from a checkout)
+\* Requires the `semantic` feature: `cargo install --path crates/tldr-cli --features semantic`
 
 ### Aggregated
 | Command | Description |
@@ -240,7 +240,7 @@ warning is on stderr. An answer from a running daemon or an MCP tool may not nam
 
 ## Daemon mode
 
-The daemon caches analysis results in memory for repeated queries:
+The daemon serves cached analysis results. It never computes: only entries that `tldr warm` computes enter its cache:
 
 ```bash
 tldr daemon start
@@ -249,7 +249,7 @@ tldr calls src/         # query may route through the daemon
 tldr daemon stop
 ```
 
-**Measured reality check:** in re-measurement on 0.4.1-fork.1 the daemon
+**Measured reality check:** in re-measurement on 0.4.1-fork.1 (before the governor) the daemon
 gave **no measurable speedup** — `tldr structure` over the same tree took
 ~10 s cold and 11–13 s with the daemon running and warmed, and the
 daemon's request log showed the query never routed through it. It is an

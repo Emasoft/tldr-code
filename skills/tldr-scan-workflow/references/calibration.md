@@ -5,6 +5,8 @@ Two runs over one Rust workspace (~306K lines in its largest crate) on
 whether it was **measured** or is **unmeasured**. Nothing here is estimated —
 an unmeasured row stays unmeasured until a run fills it in.
 
+These runs predate the tldr governor (0.4.1-fork.2): wall times (77 min included) contain no queue waits and no 50% duty cycle.
+
 Use these to price a fan-out before launching it, and to decide whether your
 pilot batch came in cheap or expensive.
 

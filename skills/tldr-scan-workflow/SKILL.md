@@ -54,8 +54,7 @@ excluded by construction because the list comes from `git ls-files`. Output is
 one `<id>.txt` per batch (`<lines>\t<absolute path>`) plus `index.json`
 (`[{id, kind, lines, nfiles}, …]`) — the script's `args.batches`.
 
-Rank first when the repo is large: feed a `tldr hotspots <dir>`-ordered list
-with `--no-sort` and scan the long tail last or under a budget. 67 of 220
+Rank first when the repo is large: put the hottest files at the top of the list and keep every other file after them (`tldr hotspots` prints JSON and lists only 20 files by default, so it is not the whole list), then pass `--no-sort`. 67 of 220
 batches in the measured run produced no fix at all.
 
 ## 2. Pilot one batch, then fan out
@@ -85,6 +84,9 @@ The coordinator loop, per wave:
    the run** — fix at the root (the `// why:` comment at each fix site says what
    was intended), never revert blind, then re-gate.
 3. Relaunch with `waveStart = nextWaveStart`; stop when it is `null`.
+
+Workers share one machine-wide `tldr` governor (a few heavy slots, fewer under load), so a wave of 24 queues and some calls may exit 75. Check `tldr governor status` during the pilot and lower `waveSize` if workers report busy exits.
+
 4. On the final wave pass `consolidate: true`.
 
 Waves of ~24 batches cost ~9 serialized incremental checks on a 306K-line

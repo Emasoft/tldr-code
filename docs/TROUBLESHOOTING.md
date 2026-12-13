@@ -191,7 +191,7 @@ tldr structure src/ | jq .
 tldr structure src/ -f compact
 ```
 
-3. Report issue at [GitHub](https://github.com/parcadei/tldr-code/issues)
+3. Report issue at [GitHub](https://github.com/Emasoft/tldr-code/issues)
 
 ### Text output shows garbled characters
 
@@ -349,7 +349,7 @@ TLDR_LOG=debug tldr structure src/
 
 1. Enable verbose mode
 2. Capture the exact command and error
-3. Create issue at [GitHub](https://github.com/parcadei/tldr-code/issues) with:
+3. Create issue at [GitHub](https://github.com/Emasoft/tldr-code/issues) with:
    - `tldr --version`
    - The failing command
    - Relevant output (`-v` flag)
@@ -357,4 +357,4 @@ TLDR_LOG=debug tldr structure src/
 
 ### Check known issues
 
-[GitHub Issues](https://github.com/parcadei/tldr-code/issues) — Search before creating new issue.
+[GitHub Issues](https://github.com/Emasoft/tldr-code/issues) — Search before creating new issue.
