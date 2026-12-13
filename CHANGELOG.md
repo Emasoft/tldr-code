@@ -22,6 +22,7 @@ The entries below give the detail of each change.
 - A folder search skips hidden files without saying so, and drops UTF-16 files that have no byte-order mark.
 - A terminal capture that holds a NUL byte and has its first colour code past 64 KiB is skipped without a warning.
 - MCP ranked search still picks files by extension.
+- MCP pattern search searches UTF-8 text only, and stops at 1000 files unless the caller raises `max_files`.
 - The new plain-text outlines are produced for a single file, not for a folder.
 
 ### Added
