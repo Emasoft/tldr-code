@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-13T03:28:29+0100
+updated: 2026-12-13T03:31:50+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -106,5 +106,6 @@ Fixed in d1000f6a: a walked FIFO named like the extension list no longer hangs a
 
 ## Main agent decision 2026-12-13
 
-Ship v0.4.1-fork.2 with the value exposure of XBNG9QF5 open, documented in README.md and SKILL.md (CHANGELOG entry to follow). Reason: data-file value printing (.env, JSON, YAML, TOML, CSV) is what the installed v0.4.1-fork.1 already does. NEW in fork.2 and not covered by that reason: the config outlines for .ini, .properties, .npmrc, .gitconfig and similar, whose key-only listing can still show value text in the traced shapes on XBNG9QF5; accepted as best effort because the old heading scan of those files already printed comment lines. This overrides, for this release only, the line saying the leak conditions gate push and install. The owner told this session to decide; the owner may overturn it.
+Ship v0.4.1-fork.2 with the value exposure of XBNG9QF5 open, documented in README.md and SKILL.md and in the CHANGELOG. Reason: data-file value printing (.env, JSON, YAML, TOML, CSV) is what the installed v0.4.1-fork.1 already does. NEW in fork.2 and not covered by that reason: the config outlines for .ini, .properties, .npmrc, .gitconfig and similar, whose key-only listing can still show value text in the traced shapes on XBNG9QF5; accepted as best effort because the old heading scan of those files already printed comment lines. This overrides, for this release only, the line saying the leak conditions gate push and install. The owner told this session to decide; the owner may overturn it.
 The CHANGELOG entry was added the same day (d2fb8783 and later). JSONC and JSON5 value printing is also new against v0.4.1-fork.1, per the Exposure note on XBNG9QF5.
+The pre-install memory conditions are also overridden for this release. Ranked search reading whole files was measured on 2026-12-10 (debug build, crates/, 1189 files: 157 s wall, 88 MB max RSS, per card 55TNC6W0); no release-build measurement exists. The ANSI parse costs about 25 bytes per input byte (card AFBD76TV) and applies only to files up to 8 MiB, so about 200 MB at worst for one file.
