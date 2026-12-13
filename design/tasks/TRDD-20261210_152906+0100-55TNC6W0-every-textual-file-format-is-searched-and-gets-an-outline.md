@@ -4,7 +4,7 @@ title: Every textual file format is searched and gets an outline
 column: dev
 status: tasked
 created: 2026-12-10T15:29:06+0100
-updated: 2026-12-13T02:13:33+0100
+updated: 2026-12-13T02:23:34+0100
 current-owner: main-agent@tldr-code
 created-by: main-agent@tldr-code
 task-type: bugfix
@@ -98,8 +98,12 @@ GitHub issue 33 (search --regex on ~/.zshrc never returns): re-run with the buil
 ## Issue 33 correction 2026-12-12
 
 Corrects the 2026-12-11 note: search_root_v1.rs::named_file_search_never_opens_its_siblings does test a named .zshrc, in a temp fixture (not a home folder of about 480 entries). The attribution to the named-file work is a guess; the 'curl' result was not checked against the file. Binary was the c410858a release build. Also issue 21: the absent-symbol case still runs over 150 s (governor-throttled to about 6 percent CPU at load 130-190), see reports/issues-recheck/*-issue-21-absent-symbol-correction.md.
-Ship decision 2026-12-13 (main agent, the owner told this session to decide and release): v0.4.1-fork.2 ships with the value exposure listed on XBNG9QF5 still open, documented in README and SKILL.md. Reason: the installed v0.4.1-fork.1 already prints .env values, and hiding values changes tested behaviour that needs its own change. This overrides, for this release only, the line saying the leak conditions gate push and install. The owner may overturn it.
+(2026-12-13 ship note moved to the section Main agent decision 2026-12-13.)
 
 ## FIFO findings 2026-12-12
 
 Fixed in d1000f6a: a walked FIFO named like the extension list no longer hangs a folder search (--lang). Measured on the debug build with a FIFO NAMED as the argument (15 s limit): search --regex, search, extract, imports and body hang (exit 124); structure returns at once (exit 0). Not changed: reading a named FIFO blocks like cat does, nobody reported it, and a general fix means a regular-file check at each command's read point; decide whether named non-regular files should be refused with an error before doing that.
+
+## Main agent decision 2026-12-13
+
+Ship v0.4.1-fork.2 with the value exposure of XBNG9QF5 open, documented in README.md and SKILL.md (CHANGELOG entry to follow). Reason: data-file value printing (.env, JSON, YAML, TOML, CSV) is what the installed v0.4.1-fork.1 already does. NEW in fork.2 and not covered by that reason: the config outlines for .ini, .properties, .npmrc, .gitconfig and similar, whose key-only listing can still show value text in the traced shapes on XBNG9QF5; accepted as best effort because the old heading scan of those files already printed comment lines. This overrides, for this release only, the line saying the leak conditions gate push and install. The owner told this session to decide; the owner may overturn it.
